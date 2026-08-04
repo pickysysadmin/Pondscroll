@@ -1,0 +1,22 @@
+# Xcode
+xcuserdata/
+DerivedData/
+build/
+*.xcuserstate
+*.xcresult
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+
+# macOS
+.DS_Store
+
+# Tooling
+.claude/settings.local.json
+
+# Secrets — never commit. See docs/DEV_INSTANCE.md handling in the plan.
+docs/DEV_INSTANCE.md
+.env
+.env.*
+*.local.*

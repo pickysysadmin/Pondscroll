@@ -1,0 +1,44 @@
+//
+//  Typography.swift
+//  Pondscroll
+//
+
+import SwiftUI
+
+/// Type scale for app chrome — the feed sidebar and article list.
+///
+/// All roles are built from `Font.system` with a text style, so Dynamic Type
+/// scaling comes for free. Article body typography is separate and user
+/// configurable; it lives with the reader rather than here.
+nonisolated enum Typography {
+
+    // MARK: Sidebar (Pane 1)
+
+    /// The FreshRSS host at the top of the sidebar.
+    static let serverName = Font.system(.largeTitle, weight: .bold)
+    /// "Today at 11:16" beneath the host.
+    static let syncStatus = Font.system(.subheadline)
+    /// "Unread", "Feeds" — section labels.
+    static let sidebarSection = Font.system(.title3, weight: .semibold)
+    /// Category names.
+    static let categoryName = Font.system(.body)
+    /// Feed names nested under a category.
+    static let feedName = Font.system(.body)
+    /// Unread counts, right-aligned.
+    static let unreadCount = Font.system(.body)
+
+    // MARK: Article list (Pane 2)
+
+    /// The selected category or feed name at the top of the list.
+    static let listTitle = Font.system(.largeTitle, weight: .bold)
+    /// "6 Unread Items" beneath the list title.
+    static let listSubtitle = Font.system(.subheadline)
+    /// "TODAY", "MONDAY, JULY 13, 2026" — date group headers.
+    static let dateHeader = Font.system(.caption, weight: .semibold)
+    /// Source name above an article title, rendered uppercase.
+    static let articleSource = Font.system(.caption)
+    /// Publish time, right-aligned on the article row.
+    static let articleTime = Font.system(.caption)
+    /// The article headline in the list.
+    static let articleTitle = Font.system(.title3)
+}
