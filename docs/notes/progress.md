@@ -1,7 +1,7 @@
 # Pondscroll — Chunk Progress
 
-Cross-session handoff. Read this plus the implementation plan before starting a chunk.
-Append a new entry at the bottom when a chunk lands — newest last.
+Cross-session handoff. Read this plus [the implementation plan](02-implementationPlan.md)
+before starting a chunk. Append a new entry at the bottom when a chunk lands — newest last.
 
 ---
 

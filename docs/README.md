@@ -10,7 +10,7 @@ to the app target — so design artifacts live here at the repo root instead.
 
 | Path | Contents |
 |------|----------|
-| `docs/notes/` | Requirements, idea dumps, feature specs, decisions |
+| `docs/notes/` | Requirements, idea dumps, feature specs, decisions, the implementation plan |
 | `docs/screenshots/` | Reference screenshots, mockups, inspiration |
 
 ## Conventions
