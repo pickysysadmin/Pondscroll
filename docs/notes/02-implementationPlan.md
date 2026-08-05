@@ -125,6 +125,7 @@ Pure networking, no persistence, no UI.
 - `ArticleStore` / `FeedStore` protocols plus their SwiftData implementations.
 - `ArticleQuery` value type expressing the filters Pane 2 needs: scope (all / category / feed), read filter (unread / all), search text, sort.
 - Mapping from Chunk 1's DTOs into models — the only place that conversion lives.
+- **Amend `ItemDTO` first.** It decodes `published` but neither `crawlTimeMsec` nor `timestampUsec`, so `Article.crawledAt` has nothing to map from. Add `crawlTimeMsec` — milliseconds, arrives as a string. `PondscrollTests/Fixtures/contents.json` already carries both fields, so no fixture needs re-recording.
 - `prune(readBefore:)` compares against `crawledAt`, never `publishedAt`.
 - **`FeedCategory` is built from tags whose `type` is `"folder"`**, or equivalently from the categories attached to subscriptions — not from every id shaped `user/-/label/…`. FreshRSS returns user tags in `tag/list` under exactly that shape, and `TagDTO.isCategory` keys off the shape alone, so a plain id-shape filter puts user tags in the sidebar as if they were categories.
 
@@ -153,10 +154,6 @@ Alkarex's efficiency objection is aimed at `stream/contents`, which Pondscroll n
 **This is settled. Do not "optimize" it into an `ot` pull later.**
 
 Starred state is dropped from the product, so requests 5–7 of Alkarex's seven-request sequence don't exist here. Four requests remain. `ItemDTO.isStarred` exists in Chunk 1 and deliberately has no consumer.
-
-#### Prerequisite: Chunk 1 amendment
-
-`ItemDTO` decodes `published` but neither `crawlTimeMsec` nor `timestampUsec`. Add `crawlTimeMsec` (milliseconds, arrives as a string) before anything else in this chunk — `Article.crawledAt` has nothing to map from otherwise.
 
 #### Ordering
 
