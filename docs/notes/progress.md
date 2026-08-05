@@ -517,3 +517,156 @@ filter change, keystroke, sync, read-state change, and foregrounding.
   It signs into the shared dev account and mutates read state, which is exactly what must not be
   committed to a parallelizable target.
 - `PondscrollTests` is still non-parallelizable in the shared scheme, deliberately. Unchanged.
+
+---
+
+## Chunk 6 — Pane 3 reader ✅ 2026-08-05
+
+**Landed** — the reader, and the first piece of Chunk 7's settings layer.
+
+| File | Contents |
+|---|---|
+| `Features/Articles/ReaderDocument.swift` | `ReaderFontFamily`, `ReaderTypography`, and the pure HTML/CSS/restyle-script builder |
+| `Features/Articles/ArticleWebView.swift` | One `WKWebView` wrapper for UIKit and AppKit |
+| `Features/Articles/ArticleReaderModel.swift` | Loads one article, marks it read through the queue, resolves "next" |
+| `Features/Articles/ArticleReaderView.swift` | Pane 3 — header, body, floating bottom bar, typography popover |
+| `Features/Articles/InteractivePopGesture.swift` | iOS-only shim that gives the left-edge swipe back |
+| `Features/Settings/ReaderSettings.swift` | `SettingsStoring`, its `UserDefaults` conformance, and `ReaderSettings` |
+
+`ArticleReaderPlaceholderView.swift` is deleted. `AppEnvironment` gained `reader` and `settings`;
+`Typography` gained three reader header roles.
+
+**Verified**
+
+- Builds clean, zero warnings: macOS, iPad Pro 11-inch (M5) and iPhone 17 Pro.
+- 255 unit + 5 UI tests pass on iPad and iPhone. 16 unit tests are new.
+- macOS: build clean, and the same 255 unit tests passed mid-session. **The macOS test host
+  stopped launching from the shell partway through this chunk** and the macOS UI-test runner never
+  worked from there at all — see "Two macOS verification gaps" below.
+- Live against `rss.fizi.ca` on both simulators, driven as a temporary XCUITest:
+  - Header renders real data: `August 4, 2026 at 16:39` / title / `Lawrence Abrams · BleepingComputer`.
+  - **Marks read on open.** The bar's dot flipped to "Mark as unread" on every article opened.
+  - **Next walks Pane 2's order.** Ars 13:34 → BleepingComputer 12:03 under the `all` scope,
+    i.e. across a feed boundary and in the list's order, not the store's.
+  - **Sticky read follows the reader.** After open → next → X, the row still listed and reading
+    `…, read` was the *second* article; the first had been read and superseded, so it dropped out
+    of the Unread filter. That is the specified behaviour, and it only holds because the reader
+    calls `ArticleListModel.open(_:)` on each move.
+  - **Typography applies live and persists.** 17 → 21 pt with the rendered paragraph growing
+    127 → 187 pt (iPad) and 101 → 155 pt (iPhone) **without a reload**, then 21 pt and Serif
+    still set after a terminate-and-relaunch. Reset put it back.
+  - **X and the left-edge swipe both pop.** Swipe verified on both simulators after the shim.
+  - **The iPad regression, second check.** With a real article open: 834×1210 → background →
+    foreground → rotate → 1210×834 → back to 834×1210, reader and web view still present at each
+    step. iPhone 402×874 ↔ 874×402. Frames, not screenshots.
+- **The dev account was restored.** Verification read 29 articles for real. All 29 were marked
+  unread again, one `edit-tag` per id, and the account re-checked: 46 items in the reading list,
+  46 unread — Ars 20, Krebs 10, BleepingComputer 16. Chunk 5 left 45/45 with BleepingComputer at
+  15; the extra item is one article the feed published since.
+
+**Where the typography settings live — decided with Eric**
+
+Chunk 7 owns Settings, but the reader needs persistence now. Same call Chunk 4 made with
+`AccountView`. The alternative considered was `@AppStorage` in the reader view, which is cheaper
+today and wrong by Chunk 7: the appearance section, its reset row and the iCloud mirror all need a
+single owner, and view-local storage isn't injectable so the tests would have to write the real
+`UserDefaults` from inside a test host that shares one domain with everything else.
+
+So `ReaderSettings` exists now, behind a `SettingsStoring` protocol with a `UserDefaults`
+conformance. Chunk 7 keeps the type, adds its remaining keys, and swaps in an
+`NSUbiquitousKeyValueStore` conformance under the iCloud toggle — the reader doesn't change for
+any of it. Folded into the plan's Chunk 7 section.
+
+**`@Query` call sites introduced: none.** The reader reads one article through
+`ArticleStore.article(id:)`, which already answers exactly that question, and writes read state
+only through `PendingOperationQueue`.
+
+**Two macOS verification gaps, and what they are not**
+
+Neither is caused by this chunk, and both were reproduced on unmodified Chunk 5 code:
+
+- **macOS UI tests never ran from the shell.** `xcodebuild` fails the runner with *"The test
+  runner failed to initialize for UI testing. (Underlying Error: Timed out while enabling
+  automation mode.)"* — a TCC permission the shell doesn't hold. Checked out `main` at Chunk 5 and
+  got the same thing, so it is the environment, not the reader. Xcode itself holds the permission;
+  run them from there, or from a terminal that has been granted Automation.
+- **The macOS unit-test host stopped launching partway through the session.** It ran twice
+  (255 tests, green) and then began hanging after launch with *"Unable to obtain a task name port
+  right"*, which is the debugger-attach right, not a test failure. `screencapture` was denied in
+  the same window, so the same TCC surface is involved. The macOS *build* is clean and was rebuilt
+  after the last change.
+
+The only code added after the last green macOS unit run is `InteractivePopGesture.swift`, which is
+entirely inside `#if canImport(UIKit)` and compiles to nothing on macOS.
+
+**Three defects the verification found, all fixed**
+
+- **Hiding the back button killed the left-edge swipe.** The plan asks for an X button *and* the
+  swipe; `navigationBarBackButtonHidden(true)` gives you the first at the cost of the second,
+  because UIKit ties `interactivePopGestureRecognizer` to the back button's presence. Proved by
+  A/B rather than assumed — the identical synthesized swipe pops with the button visible and does
+  nothing with it hidden, so this is not the Chunk 5 "the gesture is too slow" trap.
+  `InteractivePopGestureEnabler` re-enables the recognizer and gives it a delegate that allows the
+  gesture only when there is more than one view controller on the stack. Replacing the delegate
+  with nil instead would let a swipe fire on the root and wedge the navigation bar.
+- **A toolbar button's identifier matches twice.** `reader.close` resolves to two elements — the
+  button and its image — so `app.descendants(matching: .any)["reader.close"]` throws *"Multiple
+  matching elements found"*. Bottom-bar buttons don't do this; toolbar ones do.
+  `app.buttons["reader.close"].firstMatch` is the reliable form. Neither Chunk 4's finding
+  (a `List` row absorbs a child's identifier) nor Chunk 5's (a container overwrites its
+  descendants') covers this one.
+- **A test asserted the wrong half of sticky read.** The first pass expected both opened articles
+  to still be listed. Only the last one is sticky; the earlier one is read and unpinned, so it
+  drops out of the Unread filter — which is the design, and the assertion was wrong rather than
+  the app. Worth knowing before Chunk 10 writes the permanent version.
+
+**Notes for the next chunk**
+
+- **`ReaderSettings` is Chunk 7's to grow into**, not to replace. `SettingsStoring` has
+  `double`/`string` accessors that return nil for an unwritten key, which is the distinction
+  `UserDefaults.double(forKey:)` loses and `NSUbiquitousKeyValueStore` will need too.
+- **Theme is deliberately not a `ReaderSettings` key.** The reader's CSS follows
+  `\.colorScheme` from the SwiftUI environment, so Chunk 7's theme picker is one
+  `.preferredColorScheme` on `RootView` and the web view follows with no reader-side change.
+- **`ReaderDocument.html` and `ReaderDocument.styleScript` must set the same CSS custom
+  properties.** A test pins that they do. If they drift, a font change silently stops applying to
+  whichever property the script forgot — and only in an already-loaded article.
+- **`ArticleWebView` reloads on `documentID`, never on `html`.** `html` changes with the font
+  size, and reloading for that drops the scroll position and re-requests every image. Chunk 8's
+  original/extracted toggle is a *second value* for `documentID` — that is how it gets its reload.
+- **The full-text button is `reader.bar.fullText`, present and disabled.** Chunk 8 enables it;
+  the bar doesn't change shape.
+- **The reader's web view is `.nonPersistent()`.** Feed bodies pull images from third-party
+  hosts and nothing they set needs to outlive the read. Chunk 8's extraction web view should
+  match, which the plan already says.
+- **Link taps leave the app** rather than navigating inside the reader, including `target=_blank`
+  (`targetFrame == nil`). The delegate uses the `async` `decidePolicyFor` form: WebKit annotates
+  the completion-handler block `WK_SWIFT_UI_ACTOR`, and a signature that doesn't match exactly is
+  silently never called rather than failing to compile.
+- **The header is native SwiftUI, not injected into the document.** Its text is then a real
+  accessibility element on all three platforms, which is what makes `reader.title` assertable.
+  The cost is that it doesn't scroll away with the body — a Chunk 10 polish candidate, not a bug.
+- **Nothing calls `ArticleStore.setRead` but the sync engine.** Still true after the chunk that
+  marks read on open.
+
+**Testing notes**
+
+- **A `WKWebView` cannot be driven from these unit tests.** An offscreen load in the app host
+  never completes — the host's run loop isn't spinning the way WebKit's IPC needs — and a test
+  that awaits `didFinish` hangs forever rather than failing. A first attempt at pinning the CSS
+  against a real WebKit was abandoned for this; `ReaderDocumentTests` pins the strings, and the
+  rendered result is checked in the live UI walkthrough by watching a paragraph's frame grow.
+- `InMemorySettingsStore` in `PondscrollTests/Support/SettingsSupport.swift` exists because the
+  unit tests run inside the app host, which shares one `UserDefaults` domain with every other run
+  — a suite writing the real defaults would leak a font size into the next launch of the app.
+- `ReaderSettingsTests` checks a relaunch by building a second `ReaderSettings` over the same
+  storage, which is exactly what the next launch does.
+- **The live walkthrough ran as a temporary XCUITest and was then deleted**, same as Chunks 4 and
+  5. So was a temporary `TempRestoreTests` in the unit target, which is what marked the 29
+  articles unread again — one id per request, because Chunk 5 saw a ten-id `edit-tag` answer 200
+  having applied nine.
+- The `-parallel-testing-enabled NO` flag is still what gets a UI test's `print` output out of
+  `xcodebuild`, and `TEST_RUNNER_`-prefixed environment variables are still how credentials reach
+  the runner.
+- A simulator that has just had a build installed answers the next launch with *"Application
+  failed preflight checks … Busy"*. It is transient; re-run.

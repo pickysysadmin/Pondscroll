@@ -354,6 +354,16 @@ no read-state change. Replace it.
 
 **Verify:** read several real articles on all three platforms. Confirm font changes apply live and survive relaunch.
 
+**As built**, for the chunks that follow:
+
+- **The typography settings were brought forward from Chunk 7**, as `Features/Settings/ReaderSettings.swift`: a `SettingsStoring` protocol, a `UserDefaults` conformance, and an `@Observable ReaderSettings` owning font size and family. Chunk 7 keeps the type and grows into it — see its section below.
+- **The body web view reloads on a `documentID`, never on the HTML string.** The HTML carries the current typography inline, so it changes whenever the font does; reloading for that drops the scroll position and re-requests every image. A typography or theme change goes through `ReaderDocument.styleScript` and rewrites CSS custom properties in place. **Chunk 8's original/extracted toggle is a second `documentID` value for the same article** — that is how it gets its reload.
+- **`ReaderDocument.html` and `ReaderDocument.styleScript` must set the same custom properties**, and a test pins that they do. Drift means a font change silently stops applying to whichever property the script forgot, in already-loaded articles only.
+- **The navigation delegate uses the `async` `decidePolicyFor` form.** WebKit annotates the completion-handler block `WK_SWIFT_UI_ACTOR`; a signature that doesn't match it exactly compiles and is then never called.
+- **`navigationBarBackButtonHidden(true)` disables the left-edge swipe**, because UIKit ties `interactivePopGestureRecognizer` to the back button's presence. The plan asks for both, so `Features/Articles/InteractivePopGesture.swift` re-enables the recognizer with a delegate that allows it only when the stack has something to pop. Verified by A/B on the simulator.
+- **The header is native SwiftUI above the web view**, not injected into the document, so its text is a real accessibility element on every platform. It doesn't scroll away with the body.
+- **`@Query` call sites introduced: none.** One article by id is `ArticleStore.article(id:)`, and read state moves through `PendingOperationQueue`.
+
 ---
 
 ### Chunk 7 — Settings
@@ -361,7 +371,8 @@ no read-state change. Replace it.
 - Presented from the Pane 1 top-left icon. **On macOS, make it a `Settings` scene on ⌘, instead.** Chunk 4's sheet works but the gear lands in the unified window toolbar beside the Pane 2 title rather than over the sidebar, because `ToolbarItem(placement: .navigation)` resolves there; a `Settings` scene is the idiomatic answer and sidesteps the placement entirely.
 - **The account section already exists.** Chunk 4 built `Features/Settings/AccountView.swift` and `ServerAddress.swift`, because the Keychain is empty on a fresh install and the app was otherwise unrunnable. Keep them and build the rest of this screen around them; `AccountView` already prefills the current server and username, validates by real login, and is non-dismissible while no account exists.
 - Account: FreshRSS URL, username, API password. `https://` required — non-`https` input is rejected inline with a clear message, not a warning-and-proceed. A bare host gains `https://`; an explicit `http://` is rejected rather than upgraded, so the transport rule never surprises anyone. Validate by attempting a real login before saving.
-- Appearance: theme (automatic / light / dark), font, size, reset.
+- **The settings layer already exists in part.** Chunk 6 built `Features/Settings/ReaderSettings.swift` because the reader had to persist its font before this screen existed — the same call Chunk 4 made with `AccountView`. It holds font size and family, exposes `reset()`, and reads and writes through a `SettingsStoring` protocol with a `UserDefaultsSettingsStore` conformance. **Keep the type**: add this chunk's remaining keys to it (retention days, per-service URLs, the AI system prompt), and put the iCloud toggle behind a second `SettingsStoring` conformance over `NSUbiquitousKeyValueStore` rather than changing any call site. Note that the protocol's `double`/`string` accessors return nil for a key that was never written — the distinction `UserDefaults.double(forKey:)` loses, and one the key-value store needs too.
+- Appearance: theme (automatic / light / dark), font, size, reset. **Font size and family are done** — this section is a second surface onto `ReaderSettings`, not new storage. **Theme is not a `ReaderSettings` key**: the reader's CSS follows `\.colorScheme` from the SwiftUI environment, so the picker is one `.preferredColorScheme` on `RootView` and the web view follows with no reader-side change.
 - Cache: retention slider 0–30 days. It feeds one argument — `CachePruner(articles:retentionDays:)` in `AppEnvironment.init`, which currently passes the default 30.
 - Supplemental services: enable/disable and URL per service, same `https`-only validation.
 - Full text: Readability version row — current version, check-for-update button, rollback. Detail in Chunk 8.
@@ -378,6 +389,7 @@ no read-state change. Replace it.
 - **Remote fallbacks:** FiveFilters Full-Text RSS, Mercury Parser, readability-js, each behind a common `FullTextService` protocol.
 - Bottom-bar button behaviour: local extraction runs first. If more than one remote service is also configured, long-press or a follow-up menu offers the choice; with exactly one configured, it's used directly with no menu — per the notes.
 - Result cached to `Article.extractedHTML`, with a toggle back to the original feed content. **The store has no setter for it yet** — Chunk 8 adds one. The field already survives a re-upsert, so a re-synced article keeps its extraction.
+- **The bottom-bar button is already there**, as `reader.bar.fullText`, present and disabled — enabling it doesn't change the bar's shape. The toggle between original and extracted is a second `documentID` value handed to `ArticleWebView`, which is what makes it reload rather than restyle; the CSS and typography come along unchanged.
 
 #### Readability updater
 
@@ -425,7 +437,7 @@ The on-device model has a small context window, and long articles will exceed it
 - Accessibility: Dynamic Type, VoiceOver labels on all bar buttons.
 - Light/dark verification across every screen.
 
-Six things Chunks 4 and 5 learned the hard way, so this chunk doesn't rediscover them:
+Nine things Chunks 4, 5 and 6 learned the hard way, so this chunk doesn't rediscover them:
 
 - **Assert frames, not screenshots, for the rotation case.** An XCUITest screenshot of a landscape device is captured unrotated with black margins and reads exactly like the layout bug being tested for. `app.frame` flipping 834×1210 → 1210×834 is the decisive check.
 - **A selectable `List` row merges its whole subtree into one accessibility element**, taking a nested button's identifier and label with it. Rows carrying a control need `.accessibilityElement(children: .contain)`, and Chunk 4's sidebar rows already do.
@@ -433,6 +445,9 @@ Six things Chunks 4 and 5 learned the hard way, so this chunk doesn't rediscover
 - **`.overlay` applied *after* `.safeAreaInset` covers the inset**, and takes it out of the accessibility tree entirely. Pane 2's empty state hid its own bottom bar until the two were swapped. Order the overlay first.
 - **`XCUIElement.swipeRight()` reveals a swipe action rather than performing it**, even with `allowsFullSwipe: true` — the synthesized gesture isn't fast enough for a full swipe. Tap the revealed button by its label (`app.buttons["Read"]`). A test that swipes and then asserts is asserting on an unchanged row.
 - **AppKit reports an empty accessibility label for a `Text` in a `List` row**, even with an explicit `.accessibilityLabel`. Don't write a macOS assertion that depends on one; assert on rows that set their own label, or on identifiers alone.
+- **A toolbar button's identifier matches two elements** — the button and its image — so `app.descendants(matching: .any)["reader.close"]` throws "Multiple matching elements found". Bottom-bar buttons don't do this. Use `app.buttons["reader.close"].firstMatch` for anything in a toolbar. This is a third, separate identifier trap from the two above.
+- **A `WKWebView` cannot be driven from the unit-test target.** An offscreen load inside the app host never completes — the host's run loop isn't spinning the way WebKit's IPC needs — and a test awaiting `didFinish` hangs rather than failing. Assert on the reader's *rendered* body through XCUITest instead: a paragraph's frame growing after a font-size change is the decisive check that a restyle landed.
+- **macOS UI tests need to be run from Xcode**, or from a terminal that has been granted Automation. `xcodebuild` from a plain shell fails the runner with "Timed out while enabling automation mode"; the macOS unit-test host can hit the same TCC surface and hang after launch with "Unable to obtain a task name port right". Neither is a test failure — check where the run was launched from before debugging the app.
 
 Live UI tests need credentials, and `#filePath` doesn't help — the UI test bundle runs on the simulator, where the repo doesn't exist. `xcodebuild` forwards host environment variables prefixed `TEST_RUNNER_` into the runner with the prefix stripped, so `TEST_RUNNER_PONDSCROLL_TEST_URL=…` arrives as `PONDSCROLL_TEST_URL`. Any such test must be `.serialized` or the target made non-parallel first — `PondscrollUITests` is still parallelizable, and two workers signing into one shared account is the Chunk 3 race again.
 

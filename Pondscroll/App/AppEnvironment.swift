@@ -81,6 +81,11 @@ final class AppEnvironment {
     let favicons: FaviconLoader
     let sidebar: SidebarModel
     let articleList: ArticleListModel
+    let reader: ArticleReaderModel
+    /// Chunk 7's settings layer, as much of it as the reader needs. One owner
+    /// of the persisted values, so Chunk 7's appearance section and its iCloud
+    /// mirror have somewhere to attach.
+    let settings: ReaderSettings
 
     let isUITesting: Bool
     /// Set when the on-disk container couldn't be opened and an in-memory one
@@ -148,6 +153,11 @@ final class AppEnvironment {
         // Pane 2 gets the same queue, not the store's `setRead`. It is the only
         // thing in the app that changes read state on the user's behalf.
         self.articleList = ArticleListModel(articles: store, queue: queue)
+        // Pane 3 marks read on open, through that same queue.
+        self.reader = ArticleReaderModel(articles: store, queue: queue)
+        // Same `defaults` the sync timestamp uses, so a test that passes a
+        // scratch suite gets one for the settings too.
+        self.settings = ReaderSettings(storage: UserDefaultsSettingsStore(defaults: defaults))
 
         self.lastSyncedAt = defaults.object(forKey: Self.lastSyncDefaultsKey) as? Date
         if let stored = try? credentialStore.load() {

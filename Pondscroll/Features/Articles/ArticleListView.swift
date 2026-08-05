@@ -71,7 +71,7 @@ struct ArticleListView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationDestination(for: String.self) { id in
-            ArticleReaderPlaceholderView(articleID: id)
+            ArticleReaderView(articleID: id, path: $path)
         }
         // Overlay first, bar second. The other order puts the empty state over
         // the bottom bar — which paints across it and, worse, takes it out of

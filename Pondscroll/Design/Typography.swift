@@ -41,4 +41,18 @@ nonisolated enum Typography {
     static let articleTime = Font.system(.caption)
     /// The article headline in the list.
     static let articleTitle = Font.system(.title3)
+
+    // MARK: Reader (Pane 3)
+    //
+    // Header chrome only. The article *body* is rendered by WebKit from
+    // `ReaderDocument`'s CSS and sized by `ReaderSettings` — it doesn't see
+    // these, and it doesn't see Dynamic Type either, which is why its size is a
+    // user setting in the first place.
+
+    /// Publish date and time above the reader's headline.
+    static let readerDate = Font.system(.caption)
+    /// The headline in the reader.
+    static let readerTitle = Font.system(.title, weight: .bold)
+    /// Author and source beneath the headline.
+    static let readerByline = Font.system(.subheadline)
 }
