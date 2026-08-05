@@ -1,0 +1,146 @@
+//
+//  Snapshots.swift
+//  Pondscroll
+//
+
+import Foundation
+
+// Value copies of the `@Model` types, and the currency the store protocols deal
+// in.
+//
+// SwiftData models are reference types bound to the `ModelContext` that vended
+// them, and are not `Sendable`. Handing one across the store's actor boundary
+// wouldn't compile under Swift 6, and passing a `PersistentIdentifier` instead
+// would push refetching into every view. So the store reads inside its own
+// context and returns these.
+//
+// The plan sketched `articles(matching:) -> [Article]`. This is that, with the
+// concurrency hole closed — views still never touch a `ModelContext`.
+
+// MARK: - Category
+
+nonisolated struct CategorySnapshot: Sendable, Identifiable, Hashable {
+    /// `user/-/label/Technology`.
+    let id: String
+    let name: String
+    let isCollapsed: Bool
+    let sortIndex: Int
+}
+
+// MARK: - Feed
+
+nonisolated struct FeedSnapshot: Sendable, Identifiable, Hashable {
+    /// `feed/123`.
+    let id: String
+    let title: String
+    let siteURL: URL?
+    let feedURL: URL?
+    let iconURL: URL?
+    let iconData: Data?
+    let categoryID: String?
+    let sortIndex: Int
+}
+
+// MARK: - Article
+
+nonisolated struct ArticleSnapshot: Sendable, Identifiable, Hashable {
+    /// GReader long form.
+    let id: String
+    let feedID: String
+    let title: String
+    let author: String?
+    let url: URL?
+    /// Display only — Pane 2 grouping and the Pane 3 header.
+    let publishedAt: Date
+    /// Sync and retention only.
+    let crawledAt: Date
+    let contentHTML: String
+    let extractedHTML: String?
+    let aiSummary: String?
+    let isRead: Bool
+    let readAt: Date?
+}
+
+// MARK: - Pending operation
+
+nonisolated struct PendingOperationSnapshot: Sendable, Identifiable, Hashable {
+    let id: UUID
+    let kind: PendingOperationKind
+    let targetID: String?
+    let streamID: String?
+    let beforeTimestamp: Date?
+    let createdAt: Date
+}
+
+// MARK: - Unread counts
+
+/// Unread totals derived from `Article`, never from the server's `unread-count`
+/// endpoint — a full ids pull already yields exact counts, and the endpoint is
+/// unsafe as a skip-the-pull pre-check.
+nonisolated struct UnreadCounts: Sendable, Equatable {
+    /// Keyed by `Feed.id`. Feeds with nothing unread are absent.
+    let byFeed: [String: Int]
+    /// Keyed by `FeedCategory.id`, summed over the category's feeds.
+    let byCategory: [String: Int]
+    let total: Int
+
+    static let empty = UnreadCounts(byFeed: [:], byCategory: [:], total: 0)
+}
+
+// MARK: - Model conversion
+
+extension FeedCategory {
+    var snapshot: CategorySnapshot {
+        CategorySnapshot(id: id, name: name, isCollapsed: isCollapsed, sortIndex: sortIndex)
+    }
+}
+
+extension Feed {
+    var snapshot: FeedSnapshot {
+        FeedSnapshot(
+            id: id,
+            title: title,
+            siteURL: siteURL,
+            feedURL: feedURL,
+            iconURL: iconURL,
+            iconData: iconData,
+            categoryID: categoryID,
+            sortIndex: sortIndex
+        )
+    }
+}
+
+extension Article {
+    var snapshot: ArticleSnapshot {
+        ArticleSnapshot(
+            id: id,
+            feedID: feedID,
+            title: title,
+            author: author,
+            url: url,
+            publishedAt: publishedAt,
+            crawledAt: crawledAt,
+            contentHTML: contentHTML,
+            extractedHTML: extractedHTML,
+            aiSummary: aiSummary,
+            isRead: isRead,
+            readAt: readAt
+        )
+    }
+}
+
+extension PendingOperation {
+    /// Nil if the stored raw kind isn't one this build understands — a row
+    /// written by a newer version is skipped rather than crashing the drain.
+    var snapshot: PendingOperationSnapshot? {
+        guard let kind else { return nil }
+        return PendingOperationSnapshot(
+            id: id,
+            kind: kind,
+            targetID: targetID,
+            streamID: streamID,
+            beforeTimestamp: beforeTimestamp,
+            createdAt: createdAt
+        )
+    }
+}

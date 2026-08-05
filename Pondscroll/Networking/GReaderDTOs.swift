@@ -75,7 +75,14 @@ nonisolated struct TagDTO: Decodable, Sendable, Equatable {
     let type: String?
 
     var stream: StreamID { StreamID(id) }
+    /// Shaped like a label. **Not sufficient on its own** to decide what belongs
+    /// in the sidebar — FreshRSS returns per-article user tags under exactly the
+    /// same `user/-/label/…` shape, so filtering on this alone puts tags in the
+    /// sidebar dressed as folders. Use `isFolder` for that.
     var isCategory: Bool { stream.isCategory }
+    /// A real FreshRSS folder: label-shaped *and* declared `"folder"`. This is
+    /// what `FeedCategory` is built from.
+    var isFolder: Bool { isCategory && type == "folder" }
     /// Display name for a category tag, or `nil` if this isn't one.
     var name: String? { stream.categoryName }
 }
@@ -159,7 +166,12 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
     let id: String
     let title: String?
     let author: String?
+    /// The feed's own claim about when this was published. Display only.
     let publishedAt: Date
+    /// Milliseconds since epoch, as a string because it overflows JS numbers.
+    /// When the server discovered the item — the only monotonic timestamp in the
+    /// API, and what every sync bound and retention decision runs on.
+    let crawlTimeMsec: String?
     let origin: ItemOriginDTO
     /// Stream ids this item belongs to, plus the feed's own labels. Read and
     /// starred state are encoded here rather than as booleans.
@@ -172,6 +184,14 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
 
     /// The feed this item came from, as a stream id.
     var feedID: String { origin.streamId }
+
+    /// `crawlTimeMsec` as a date, or `nil` if the server omitted it. FreshRSS
+    /// always sends it; callers still need a fallback for servers that don't —
+    /// see `Article.init(_:)`.
+    var crawledAt: Date? {
+        guard let crawlTimeMsec, let msec = Double(crawlTimeMsec), msec > 0 else { return nil }
+        return Date(timeIntervalSince1970: msec / 1000)
+    }
 
     /// Body HTML, preferring `content` where a server sends both.
     var contentHTML: String { content?.content ?? summary?.content ?? "" }
@@ -189,6 +209,7 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case id, title, author, published, origin, categories
         case alternate, canonical, content, summary
+        case crawlTimeMsec
     }
 
     init(from decoder: Decoder) throws {
@@ -199,6 +220,7 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
         // Seconds since epoch, as a JSON number.
         let published = try container.decode(Double.self, forKey: .published)
         publishedAt = Date(timeIntervalSince1970: published)
+        crawlTimeMsec = try container.decodeIfPresent(String.self, forKey: .crawlTimeMsec)
         origin = try container.decode(ItemOriginDTO.self, forKey: .origin)
         categories = try container.decodeIfPresent([String].self, forKey: .categories) ?? []
         alternate = try container.decodeIfPresent([ItemLinkDTO].self, forKey: .alternate) ?? []

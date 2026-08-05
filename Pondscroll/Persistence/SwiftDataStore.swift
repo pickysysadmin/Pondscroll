@@ -1,0 +1,312 @@
+//
+//  SwiftDataStore.swift
+//  Pondscroll
+//
+
+import Foundation
+import SwiftData
+
+/// The SwiftData implementation of both store protocols.
+///
+/// A `@ModelActor` so every fetch and mutation happens off the main actor on a
+/// context it owns exclusively — sync writes thousands of rows and must not
+/// stall Pane 2's scrolling. Callers get value-type snapshots back; no
+/// `ModelContext` and no `@Model` instance ever crosses this boundary.
+///
+/// One actor implements both protocols because feeds, categories and articles
+/// share a container, and queries like `unreadCounts()` and a category-scoped
+/// article fetch have to join across them in a single context.
+@ModelActor
+actor SwiftDataStore: ArticleStore, FeedStore {
+
+    /// Ceiling on ids per `IN`-style predicate. A sync can hand over tens of
+    /// thousands of ids at once, and one predicate that wide is slower than
+    /// several narrow ones — and on some SQLite builds, refused outright.
+    private static let fetchBatchSize = 500
+
+    // MARK: - Articles
+
+    func articles(matching query: ArticleQuery) throws -> [ArticleSnapshot] {
+        let scopeFeedIDs: [String]
+        // Captured inverted so the predicate only ever negates a key path, not
+        // a captured value.
+        let anyFeed: Bool
+
+        switch query.scope {
+        case .all:
+            anyFeed = true
+            scopeFeedIDs = []
+        case .feed(let feedID):
+            anyFeed = false
+            scopeFeedIDs = [feedID]
+        case .category(let categoryID):
+            anyFeed = false
+            // An empty category yields an empty list rather than everything.
+            scopeFeedIDs = try feedIDs(inCategory: categoryID)
+        }
+
+        let anyReadState = query.readFilter == .all
+
+        var descriptor = FetchDescriptor<Article>(
+            predicate: #Predicate<Article> { article in
+                (anyFeed || scopeFeedIDs.contains(article.feedID))
+                    && (anyReadState || !article.isRead)
+            },
+            sortBy: [
+                SortDescriptor(
+                    \Article.publishedAt,
+                    order: query.sort == .newestFirst ? .reverse : .forward
+                )
+            ]
+        )
+
+        let search = query.normalizedSearchText
+
+        // The limit can only be pushed into the fetch when nothing filters
+        // afterwards; otherwise it would cap the candidates, not the results.
+        if search == nil, let limit = query.limit {
+            descriptor.fetchLimit = limit
+        }
+
+        var results = try modelContext.fetch(descriptor).map(\.snapshot)
+
+        if let search {
+            // Filtered in memory rather than in the predicate: SwiftData's
+            // predicate support for case- and diacritic-insensitive string
+            // matching is uneven across releases, and Pane 2's search is always
+            // scoped to the current selection, so the candidate set is small.
+            // Body text has no index that a predicate could use anyway.
+            results = results.filter {
+                $0.title.localizedStandardContains(search)
+                    || $0.contentHTML.localizedStandardContains(search)
+            }
+            if let limit = query.limit {
+                results = Array(results.prefix(limit))
+            }
+        }
+
+        return results
+    }
+
+    func article(id: String) throws -> ArticleSnapshot? {
+        guard let canonical = ItemIdentifier.canonical(id) else { return nil }
+        var descriptor = FetchDescriptor<Article>(
+            predicate: #Predicate { $0.id == canonical }
+        )
+        descriptor.fetchLimit = 1
+        return try modelContext.fetch(descriptor).first?.snapshot
+    }
+
+    func upsert(_ items: [ItemDTO]) throws {
+        // Ids are normalized up front: a row keyed on the decimal form
+        // `stream/items/ids` returns would look new on every single sync.
+        let incoming = items.compactMap { dto -> (String, ItemDTO)? in
+            guard let id = ItemIdentifier.canonical(dto.id) else { return nil }
+            return (id, dto)
+        }
+        guard !incoming.isEmpty else { return }
+
+        var known = try articles(withIDs: incoming.map(\.0))
+
+        for (id, dto) in incoming {
+            if let article = known[id] {
+                article.apply(dto)
+            } else if let article = Article(dto) {
+                modelContext.insert(article)
+                // Registered immediately so a payload repeating the same id
+                // updates the row it just inserted instead of inserting twice.
+                known[id] = article
+            }
+        }
+
+        try modelContext.save()
+    }
+
+    func setRead(_ id: String, _ isRead: Bool) throws {
+        try setRead([id], isRead)
+    }
+
+    func setRead(_ ids: [String], _ isRead: Bool) throws {
+        let canonical = ids.compactMap(ItemIdentifier.canonical)
+        guard !canonical.isEmpty else { return }
+
+        let now = Date.now
+        for article in try articles(withIDs: canonical).values where article.isRead != isRead {
+            article.isRead = isRead
+            // Only on a real transition, so re-marking a read article read
+            // doesn't reset when it was first read.
+            article.readAt = isRead ? now : nil
+        }
+
+        try modelContext.save()
+    }
+
+    func existingIDs(among ids: [String]) throws -> Set<String> {
+        let canonical = ids.compactMap(ItemIdentifier.canonical)
+        guard !canonical.isEmpty else { return [] }
+        return Set(try articles(withIDs: canonical).keys)
+    }
+
+    func unreadIDs() throws -> Set<String> {
+        var descriptor = FetchDescriptor<Article>(predicate: #Predicate { !$0.isRead })
+        // Bodies are the bulk of an article row and nothing here reads them.
+        descriptor.propertiesToFetch = [\.id]
+        return Set(try modelContext.fetch(descriptor).map(\.id))
+    }
+
+    func unreadCounts() throws -> UnreadCounts {
+        var descriptor = FetchDescriptor<Article>(predicate: #Predicate { !$0.isRead })
+        descriptor.propertiesToFetch = [\.feedID]
+        let unread = try modelContext.fetch(descriptor)
+
+        var byFeed: [String: Int] = [:]
+        for article in unread {
+            byFeed[article.feedID, default: 0] += 1
+        }
+
+        var byCategory: [String: Int] = [:]
+        for feed in try modelContext.fetch(FetchDescriptor<Feed>()) {
+            guard let categoryID = feed.categoryID, let count = byFeed[feed.id] else { continue }
+            byCategory[categoryID, default: 0] += count
+        }
+
+        return UnreadCounts(byFeed: byFeed, byCategory: byCategory, total: unread.count)
+    }
+
+    func prune(readBefore date: Date) throws {
+        // `crawledAt`, never `publishedAt` — a feed backfilling old posts would
+        // otherwise lose them on first sync, and a feed dating posts into the
+        // future would never age out at all.
+        try modelContext.delete(
+            model: Article.self,
+            where: #Predicate { $0.isRead && $0.crawledAt < date }
+        )
+        try modelContext.save()
+    }
+
+    // MARK: - Feeds and categories
+
+    func categories() throws -> [CategorySnapshot] {
+        let descriptor = FetchDescriptor<FeedCategory>(
+            sortBy: [SortDescriptor(\FeedCategory.sortIndex)]
+        )
+        return try modelContext.fetch(descriptor).map(\.snapshot)
+    }
+
+    func feeds() throws -> [FeedSnapshot] {
+        let descriptor = FetchDescriptor<Feed>(sortBy: [SortDescriptor(\Feed.sortIndex)])
+        return try modelContext.fetch(descriptor).map(\.snapshot)
+    }
+
+    func feeds(inCategory categoryID: String) throws -> [FeedSnapshot] {
+        let target: String? = categoryID
+        let descriptor = FetchDescriptor<Feed>(
+            predicate: #Predicate { $0.categoryID == target },
+            sortBy: [SortDescriptor(\Feed.sortIndex)]
+        )
+        return try modelContext.fetch(descriptor).map(\.snapshot)
+    }
+
+    func replaceCategories(from tags: [TagDTO]) throws {
+        // `isFolder`, not `isCategory`: FreshRSS returns per-article user tags
+        // under the same `user/-/label/…` shape, and those are not sidebar rows.
+        let folders = tags.filter(\.isFolder)
+
+        var known = Dictionary(
+            try modelContext.fetch(FetchDescriptor<FeedCategory>()).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var seen: Set<String> = []
+
+        for (index, dto) in folders.enumerated() {
+            seen.insert(dto.id)
+            if let category = known[dto.id] {
+                category.apply(dto, sortIndex: index)
+            } else if let category = FeedCategory(dto, sortIndex: index) {
+                modelContext.insert(category)
+                known[dto.id] = category
+            }
+        }
+
+        // A folder deleted on the server disappears here too — it's the source
+        // of truth for the tree. Feeds that referenced it get a fresh
+        // `categoryID` from the `subscription/list` pass that follows.
+        for (id, category) in known where !seen.contains(id) {
+            modelContext.delete(category)
+        }
+
+        try modelContext.save()
+    }
+
+    func replaceFeeds(from subscriptions: [SubscriptionDTO]) throws {
+        var known = Dictionary(
+            try modelContext.fetch(FetchDescriptor<Feed>()).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var seen: Set<String> = []
+
+        for (index, dto) in subscriptions.enumerated() {
+            seen.insert(dto.id)
+            if let feed = known[dto.id] {
+                feed.apply(dto, sortIndex: index)
+            } else {
+                let feed = Feed(dto, sortIndex: index)
+                modelContext.insert(feed)
+                known[dto.id] = feed
+            }
+        }
+
+        for (id, feed) in known where !seen.contains(id) {
+            // Articles go with the feed. Left behind they'd be unreachable from
+            // Pane 1 yet still counted and still occupying the cache.
+            try modelContext.delete(model: Article.self, where: #Predicate { $0.feedID == id })
+            modelContext.delete(feed)
+        }
+
+        try modelContext.save()
+    }
+
+    func setCollapsed(_ isCollapsed: Bool, categoryID: String) throws {
+        var descriptor = FetchDescriptor<FeedCategory>(
+            predicate: #Predicate { $0.id == categoryID }
+        )
+        descriptor.fetchLimit = 1
+        guard let category = try modelContext.fetch(descriptor).first else { return }
+        category.isCollapsed = isCollapsed
+        try modelContext.save()
+    }
+
+    func setIconData(_ data: Data?, feedID: String) throws {
+        var descriptor = FetchDescriptor<Feed>(predicate: #Predicate { $0.id == feedID })
+        descriptor.fetchLimit = 1
+        guard let feed = try modelContext.fetch(descriptor).first else { return }
+        feed.iconData = data
+        try modelContext.save()
+    }
+
+    // MARK: - Helpers
+
+    private func feedIDs(inCategory categoryID: String) throws -> [String] {
+        let target: String? = categoryID
+        var descriptor = FetchDescriptor<Feed>(predicate: #Predicate { $0.categoryID == target })
+        descriptor.propertiesToFetch = [\.id]
+        return try modelContext.fetch(descriptor).map(\.id)
+    }
+
+    /// Articles for the given canonical ids, keyed by id, fetched in batches.
+    private func articles(withIDs ids: [String]) throws -> [String: Article] {
+        var found: [String: Article] = [:]
+
+        for start in stride(from: 0, to: ids.count, by: Self.fetchBatchSize) {
+            let batch = Array(ids[start..<min(start + Self.fetchBatchSize, ids.count)])
+            let descriptor = FetchDescriptor<Article>(
+                predicate: #Predicate { batch.contains($0.id) }
+            )
+            for article in try modelContext.fetch(descriptor) {
+                found[article.id] = article
+            }
+        }
+
+        return found
+    }
+}

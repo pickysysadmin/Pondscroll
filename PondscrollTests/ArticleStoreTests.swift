@@ -1,0 +1,243 @@
+//
+//  ArticleStoreTests.swift
+//  PondscrollTests
+//
+
+import Testing
+import Foundation
+@testable import Pondscroll
+
+@Suite("Article store — ingest and read state")
+struct ArticleStoreTests {
+
+    // MARK: Upsert
+
+    @Test("Upserting the same article twice leaves one row")
+    func upsertIsIdempotent() async throws {
+        let store = try makeTestStore()
+        let item = Sample.item(id: Sample.itemID(1))
+
+        try await store.upsert([item])
+        try await store.upsert([item])
+
+        let articles = try await store.articles(matching: ArticleQuery(readFilter: .all))
+        #expect(articles.count == 1)
+    }
+
+    @Test("A payload repeating an id inserts it once")
+    func duplicateIDsWithinOnePayload() async throws {
+        let store = try makeTestStore()
+        let id = Sample.itemID(1)
+
+        try await store.upsert([
+            Sample.item(id: id, title: "First"),
+            Sample.item(id: id, title: "Second"),
+        ])
+
+        let articles = try await store.articles(matching: ArticleQuery(readFilter: .all))
+        #expect(articles.count == 1)
+        #expect(articles.first?.title == "Second")
+    }
+
+    @Test("Re-upserting does not clobber local read state")
+    func upsertPreservesLocalReadState() async throws {
+        // This is the whole reason upsert doesn't touch read state. The server
+        // payload here still says unread, because it was fetched before the tap
+        // was pushed. Taking its word for it silently reverts the user.
+        let store = try makeTestStore()
+        let id = Sample.itemID(1)
+
+        try await store.upsert([Sample.item(id: id, isRead: false)])
+        try await store.setRead(id, true)
+        try await store.upsert([Sample.item(id: id, title: "Updated", isRead: false)])
+
+        let article = try #require(try await store.article(id: id))
+        #expect(article.isRead)
+        // The content half of the refresh still landed.
+        #expect(article.title == "Updated")
+    }
+
+    @Test("A newly inserted article takes its read state from the payload")
+    func insertTakesServerReadState() async throws {
+        let store = try makeTestStore()
+
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), isRead: true),
+            Sample.item(id: Sample.itemID(2), isRead: false),
+        ])
+
+        let read = try #require(try await store.article(id: Sample.itemID(1)))
+        let unread = try #require(try await store.article(id: Sample.itemID(2)))
+        #expect(read.isRead)
+        #expect(read.readAt != nil)
+        #expect(!unread.isRead)
+        #expect(unread.readAt == nil)
+    }
+
+    @Test("Decimal ids are normalized to the long form on the way in")
+    func decimalIDsAreNormalized() async throws {
+        // `stream/items/ids` returns decimal and `stream/items/contents` long.
+        // Storing either verbatim makes every article look new on every sync.
+        let store = try makeTestStore()
+
+        try await store.upsert([Sample.item(id: Sample.decimalItemID(42))])
+
+        let articles = try await store.articles(matching: ArticleQuery(readFilter: .all))
+        #expect(articles.first?.id == Sample.itemID(42))
+        // Both forms find the same row.
+        #expect(try await store.article(id: Sample.decimalItemID(42)) != nil)
+        #expect(try await store.article(id: Sample.itemID(42)) != nil)
+    }
+
+    @Test("Article fields map across from the DTO")
+    func fieldsMap() async throws {
+        let store = try makeTestStore()
+        let published = TestDate.daysAgo(3)
+        let crawled = TestDate.daysAgo(1)
+
+        try await store.upsert([
+            Sample.item(
+                id: Sample.itemID(1),
+                feedID: "feed/7",
+                title: "Headline",
+                author: "Bill Toulas",
+                url: "https://example.com/story",
+                published: published,
+                crawled: crawled,
+                body: "<p>Body</p>"
+            )
+        ])
+
+        let article = try #require(try await store.article(id: Sample.itemID(1)))
+        #expect(article.feedID == "feed/7")
+        #expect(article.title == "Headline")
+        #expect(article.author == "Bill Toulas")
+        #expect(article.url?.absoluteString == "https://example.com/story")
+        #expect(abs(article.publishedAt.timeIntervalSince(published)) < 0.001)
+        #expect(abs(article.crawledAt.timeIntervalSince(crawled)) < 0.001)
+        #expect(article.contentHTML == "<p>Body</p>")
+        #expect(article.extractedHTML == nil)
+        #expect(article.aiSummary == nil)
+    }
+
+    @Test("An item without crawlTimeMsec falls back to its publish date")
+    func missingCrawlTimeFallsBack() async throws {
+        // FreshRSS always sends it. Without a fallback the article would have no
+        // sync timestamp at all, which is worse than an imprecise one.
+        let store = try makeTestStore()
+        let published = TestDate.daysAgo(5)
+
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), published: published, includeCrawlTime: false)
+        ])
+
+        let article = try #require(try await store.article(id: Sample.itemID(1)))
+        #expect(abs(article.crawledAt.timeIntervalSince(published)) < 0.001)
+    }
+
+    // MARK: Read state
+
+    @Test("Marking read and unread round-trips, and stamps readAt only on the transition")
+    func setReadRoundTrips() async throws {
+        let store = try makeTestStore()
+        let id = Sample.itemID(1)
+        try await store.upsert([Sample.item(id: id)])
+
+        try await store.setRead(id, true)
+        let afterRead = try #require(try await store.article(id: id))
+        #expect(afterRead.isRead)
+        let firstReadAt = try #require(afterRead.readAt)
+
+        // Marking an already-read article read must not move the stamp.
+        try await store.setRead(id, true)
+        let again = try #require(try await store.article(id: id))
+        #expect(again.readAt == firstReadAt)
+
+        try await store.setRead(id, false)
+        let afterUnread = try #require(try await store.article(id: id))
+        #expect(!afterUnread.isRead)
+        #expect(afterUnread.readAt == nil)
+    }
+
+    @Test("Read state can be set in bulk")
+    func setReadInBulk() async throws {
+        let store = try makeTestStore()
+        let ids = (1...5).map { Sample.itemID(Int64($0)) }
+        try await store.upsert(ids.map { Sample.item(id: $0) })
+
+        try await store.setRead(Array(ids.prefix(3)), true)
+
+        #expect(try await store.unreadIDs() == Set(ids.suffix(2)))
+    }
+
+    @Test("Setting read state on an id that isn't cached is a no-op, not an error")
+    func setReadOnUnknownID() async throws {
+        let store = try makeTestStore()
+        try await store.setRead(Sample.itemID(99), true)
+        #expect(try await store.articles(matching: ArticleQuery(readFilter: .all)).isEmpty)
+    }
+
+    // MARK: Diff support
+
+    @Test("existingIDs reports only what is cached, in either id form")
+    func existingIDsAnswersTheDiff() async throws {
+        let store = try makeTestStore()
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1)),
+            Sample.item(id: Sample.itemID(2)),
+        ])
+
+        let asked = [
+            Sample.itemID(1),
+            Sample.decimalItemID(2),
+            Sample.itemID(3),
+        ]
+        #expect(try await store.existingIDs(among: asked) == [Sample.itemID(1), Sample.itemID(2)])
+        #expect(try await store.existingIDs(among: []).isEmpty)
+    }
+
+    @Test("unreadIDs returns the long form, so it can be diffed against the server")
+    func unreadIDsAreCanonical() async throws {
+        let store = try makeTestStore()
+        try await store.upsert([
+            Sample.item(id: Sample.decimalItemID(1), isRead: false),
+            Sample.item(id: Sample.decimalItemID(2), isRead: true),
+        ])
+
+        #expect(try await store.unreadIDs() == [Sample.itemID(1)])
+    }
+
+    // MARK: Unread counts
+
+    @Test("Unread counts roll up per feed, per category and in total")
+    func unreadCountsRollUp() async throws {
+        let store = try makeTestStore()
+        try await store.replaceCategories(from: [Sample.folder("News"), Sample.folder("Empty")])
+        try await store.replaceFeeds(from: [
+            Sample.subscription(id: "feed/2", categoryID: "user/-/label/News"),
+            Sample.subscription(id: "feed/3", categoryID: "user/-/label/News"),
+            Sample.subscription(id: "feed/4", categoryID: nil),
+        ])
+
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), feedID: "feed/2"),
+            Sample.item(id: Sample.itemID(2), feedID: "feed/2"),
+            Sample.item(id: Sample.itemID(3), feedID: "feed/3"),
+            Sample.item(id: Sample.itemID(4), feedID: "feed/3", isRead: true),
+            Sample.item(id: Sample.itemID(5), feedID: "feed/4"),
+        ])
+
+        let counts = try await store.unreadCounts()
+        #expect(counts.total == 4)
+        #expect(counts.byFeed == ["feed/2": 2, "feed/3": 1, "feed/4": 1])
+        // The empty category is absent rather than zero, and the uncategorized
+        // feed contributes to the total without landing in any category.
+        #expect(counts.byCategory == ["user/-/label/News": 3])
+    }
+
+    @Test("An empty store reports no unread anything")
+    func unreadCountsOnEmptyStore() async throws {
+        let store = try makeTestStore()
+        #expect(try await store.unreadCounts() == UnreadCounts.empty)
+    }
+}

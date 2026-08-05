@@ -72,6 +72,22 @@ struct GReaderDTOTests {
         #expect(categories.allSatisfy { $0.type == "folder" })
     }
 
+    @Test("A label-shaped user tag is not a folder")
+    func userTagsAreNotFolders() throws {
+        // FreshRSS returns per-article user labels under exactly the same
+        // `user/-/label/…` shape as folders, so the shape alone can't decide
+        // what belongs in the sidebar. `isFolder` is what `FeedCategory` uses.
+        let json = Data("""
+        {"tags":[{"id":"user/-/label/News","type":"folder"},
+        {"id":"user/-/label/Security","type":"tag"},
+        {"id":"user/-/label/Untyped"}]}
+        """.utf8)
+        let list = try decoder.decode(TagListDTO.self, from: json)
+
+        #expect(list.tags.filter(\.isCategory).count == 3)
+        #expect(list.tags.filter(\.isFolder).compactMap(\.name) == ["News"])
+    }
+
     @Test("The reading-list tag is not treated as a category")
     func readingListIsNotACategory() throws {
         let list = try decoder.decode(TagListDTO.self, from: Fixture.data("tag-list"))
@@ -158,6 +174,31 @@ struct GReaderDTOTests {
         #expect(first.publishedAt == Date(timeIntervalSince1970: 1_785_879_936))
         #expect(first.url?.host() == "www.bleepingcomputer.com")
         #expect(first.contentHTML.hasPrefix("The Greatness phishing-as-a-service"))
+    }
+
+    @Test("crawlTimeMsec decodes to the date sync and retention run on")
+    func crawlTimeDecodes() throws {
+        // Milliseconds, and a string because the value overflows a JS number.
+        // `published` is the feed's own claim and is display-only.
+        let items = try decoder.decode(ItemsDTO.self, from: Fixture.data("contents")).items
+        let first = items[0]
+
+        #expect(first.crawlTimeMsec == "1785885508354")
+        let crawled = try #require(first.crawledAt)
+        #expect(abs(crawled.timeIntervalSince1970 - 1_785_885_508.354) < 0.001)
+        // The two timestamps genuinely differ — one can't stand in for the other.
+        #expect(crawled != first.publishedAt)
+    }
+
+    @Test("An item without crawlTimeMsec yields a nil crawledAt")
+    func missingCrawlTimeIsNil() throws {
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000001","published":1,
+        "origin":{"streamId":"feed/1"}}]}
+        """.utf8)
+        let items = try decoder.decode(ItemsDTO.self, from: json).items
+        #expect(items[0].crawlTimeMsec == nil)
+        #expect(items[0].crawledAt == nil)
     }
 
     @Test("FreshRSS puts the body in summary, not content")

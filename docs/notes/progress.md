@@ -99,3 +99,54 @@ These tests are read-only. Chunk 3's will not be — keep them pointed at the de
 
 - Unit tests run inside the app host, which does **not** inherit the shell environment. `PONDSCROLL_TEST_URL=… xcodebuild test` looks like it works and silently skips everything.
 - Scheme environment variables *do* arrive, but build-setting references (`$(PONDSCROLL_TEST_URL)`) aren't expanded there — they turn up as that literal string — and Xcode rewrites the shared scheme on its own schedule, dropping the variables. Hence the file.
+
+---
+
+## Chunk 2 — Persistence ✅ 2026-08-04
+
+**Landed** — `Pondscroll/Persistence/`, plus one amendment to Chunk 1's DTOs. Still no UI.
+
+| File | Contents |
+|---|---|
+| `Models.swift` | The four `@Model` types, their indexes, and `PondscrollSchema` |
+| `Snapshots.swift` | `Sendable` value copies of each model, `UnreadCounts` |
+| `ArticleQuery.swift` | Scope / read filter / search / sort / limit |
+| `Stores.swift` | `ArticleStore` and `FeedStore` protocols |
+| `DTOMapping.swift` | The only DTO → model conversion in the app |
+| `SwiftDataStore.swift` | `@ModelActor` implementing both protocols |
+
+`ItemDTO` gained `crawlTimeMsec` and a `crawledAt` accessor; `TagDTO` gained `isFolder`.
+
+**Verified**
+
+- Builds clean, zero warnings: macOS and iPad Pro 11-inch (M5) simulator.
+- 138 tests, 138 passed, 0 failed — on both platforms, live suite included. 53 of those are new.
+
+**Two deliberate departures from the plan**
+
+- **The store returns snapshots, not models.** The plan sketched `articles(matching:) -> [Article]`. SwiftData models are reference types bound to the context that vended them and are not `Sendable`, so returning one across the store's actor boundary doesn't compile under Swift 6. `Snapshots.swift` holds a value copy of each model, and the protocols deal in those. Views still never touch a `ModelContext`, which was the point of the seam.
+- **`Feed` carries `iconURL` as well as `iconData`.** The plan lists only the data. The GReader API only ever hands over a URL, so without storing it there'd be nothing to download from. `iconData` stays nil until Chunk 4 fetches it.
+
+**Notes for the next chunk**
+
+- **`upsert` never touches read state on an article already cached.** A content fetch can carry a server view of read state that predates a local tap not yet pushed, and taking its word for it silently reverts the user. Read state moves through `setRead` only — Chunk 3's reconciliation has to call it explicitly. `extractedHTML` and `aiSummary` survive a re-upsert for the same reason.
+- **The diff has two halves and a method each.** `existingIDs(among:)` is the additive one — fetch bodies only for what it doesn't return. `unreadIDs()` is the subtractive one — a local id in that set but absent from the server's unread ids has been read elsewhere. Both take and return the long form.
+- **Ids are normalized on the way in.** `upsert`, `setRead`, `article(id:)` and `existingIDs` all accept either form and canonicalize. Nothing downstream needs to think about it.
+- **Call `replaceCategories` before `replaceFeeds`.** Both are replace-not-merge, because the server owns the tree. A folder deleted server-side disappears locally; feeds that referenced it get a fresh `categoryID` from the subscription pass that follows, so the order matters.
+- **Unsubscribing a feed deletes its articles.** `replaceFeeds` cascades. Left behind they'd be unreachable from Pane 1 yet still counted.
+- **`isFolder`, not `isCategory`.** FreshRSS returns per-article user labels under the same `user/-/label/…` shape as folders. `isCategory` still means "label-shaped" and Chunk 1's tests still assert on it; `isFolder` adds the `type == "folder"` check and is what `FeedCategory` is built from. The recorded `tag-list.json` has no user tags in it, so that case is covered by a synthetic payload.
+- **`crawlTimeMsec` falls back to `published` when absent.** FreshRSS always sends it, so the fallback is defensive only — but it means an article from a server that omits it will prune on its publish date. If a second server ever gets supported, revisit.
+- **`prune(readBefore:)` is exclusive.** An article crawled exactly on the boundary survives. Retention 0 clears every read article regardless of age.
+- **`PendingOperation` exists as a model with no store protocol.** Chunk 3 owns the queue, so it adds the methods. `kind` is stored as a raw string with a computed accessor, so it stays predicable and an unknown value read back from disk yields `nil` rather than crashing the drain — `PendingOperation.snapshot` is optional for that reason.
+- **No `ModelContainer` is installed in the app yet.** `PondscrollSchema.container(inMemory:)` is the one place the model list lives; Chunk 4 wires a real one into `PondscrollApp`.
+- **Search filters in memory, not in the predicate.** SwiftData's support for case- and diacritic-insensitive string matching in predicates is uneven across releases, and body text has no index a predicate could use anyway. Pane 2's search is always scoped, so the candidate set is small. The `limit` is applied after search for the same reason — capping the fetch first would drop matches that sort late.
+- **Sorting is on `publishedAt` in both directions**, deliberately. Ordering rows by `crawledAt` under headers grouped by publish date would file articles under the wrong header.
+- **Every `@Model` class is `nonisolated`.** Same `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` consequence Chunk 0 flagged — without it the models are pinned to the main actor and unreachable from the `@ModelActor` store.
+- `#Unique` and `#Index` are used rather than `@Attribute(.unique)`. Note that `#Unique` is incompatible with a CloudKit-backed container; that's fine here, because iCloud is settings-only through `NSUbiquitousKeyValueStore` and the article cache never syncs.
+
+**Testing notes**
+
+- `PondscrollTests/Support/PersistenceSupport.swift` builds test DTOs by encoding a dictionary and decoding it, rather than through a memberwise initializer. `ItemDTO` and `SubscriptionDTO` only have `Decodable` inits, and routing test payloads down the same path a server response takes means a decoding rule can't be right for the fixtures and wrong for the tests.
+- `TestDate` pins everything to a fixed instant, so no pruning test depends on the wall clock.
+- Store tests build an in-memory container per test via `makeTestStore()`. They're not `.serialized` — each has its own container, so there's no shared state to order.
+- The two recorded fixtures get exercised through the mapping as well as the decoder: `tag-list.json` produces its four folders, `subscription-list.json` its three feeds with categories attached.
