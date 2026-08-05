@@ -114,7 +114,13 @@ struct ArticleReaderView: View {
             Text(model.article.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? "")
                 .font(Typography.readerTitle)
                 .foregroundStyle(Palette.primaryText)
-                .fixedSize(horizontal: false, vertical: true)
+                // **Not `.fixedSize(horizontal: false, vertical: true)`.** That
+                // asks the headline for its ideal height at an unspecified
+                // width, which on macOS came back tall enough to inflate the
+                // whole reader: the detail column grew past the window, the
+                // header slid above the top of it and the bottom bar below it,
+                // by a different amount for every article. iOS absorbed it.
+                .lineLimit(4)
                 .accessibilityIdentifier("reader.title")
 
             Text(byline)

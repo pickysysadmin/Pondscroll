@@ -539,11 +539,8 @@ filter change, keystroke, sync, read-state change, and foregrounding.
 **Verified**
 
 - Builds clean, zero warnings: macOS, iPad Pro 11-inch (M5) and iPhone 17 Pro.
-- 255 unit + 5 UI tests pass on iPad and iPhone. 16 unit tests are new.
-- macOS: build clean, and the same 255 unit tests passed mid-session. **The macOS test host
-  stopped launching from the shell partway through this chunk** and the macOS UI-test runner never
-  worked from there at all — see "Two macOS verification gaps" below.
-- Live against `rss.fizi.ca` on both simulators, driven as a temporary XCUITest:
+- 255 unit + 5 UI tests pass on all three: macOS, iPad and iPhone. 16 unit tests are new.
+- Live against `rss.fizi.ca` on both simulators **and on macOS**, driven as a temporary XCUITest:
   - Header renders real data: `August 4, 2026 at 16:39` / title / `Lawrence Abrams · BleepingComputer`.
   - **Marks read on open.** The bar's dot flipped to "Mark as unread" on every article opened.
   - **Next walks Pane 2's order.** Ars 13:34 → BleepingComputer 12:03 under the `all` scope,
@@ -559,10 +556,16 @@ filter change, keystroke, sync, read-state change, and foregrounding.
   - **The iPad regression, second check.** With a real article open: 834×1210 → background →
     foreground → rotate → 1210×834 → back to 834×1210, reader and web view still present at each
     step. iPhone 402×874 ↔ 874×402. Frames, not screenshots.
-- **The dev account was restored.** Verification read 29 articles for real. All 29 were marked
-  unread again, one `edit-tag` per id, and the account re-checked: 46 items in the reading list,
-  46 unread — Ars 20, Krebs 10, BleepingComputer 16. Chunk 5 left 45/45 with BleepingComputer at
-  15; the extra item is one article the feed published since.
+  - **macOS, after the layout fix below:** header, body and all four bar buttons inside the
+    window and hittable; open marked read; next moved to the following article (sticky row came
+    back as the *second* article, first dropped out); X returned to Pane 2; the rendered
+    paragraph grew 143 → 205 pt on a font-size change with no reload. Persistence was read at
+    the source afterwards — `ca.fizi.Pondscroll.reader.fontSize = 21`,
+    `…fontFamily = serif` in the app's defaults, restored to unset when the check was done.
+- **The dev account was restored, twice.** Verification read 29 articles before the macOS pass
+  and 34 by the end of it; each set was marked unread again, one `edit-tag` per id. Final check:
+  51 items in the reading list, 51 unread — Ars 22, Krebs 10, BleepingComputer 19. Chunk 5 left
+  45/45; the extra six are articles the feeds published since.
 
 **Where the typography settings live — decided with Eric**
 
@@ -581,26 +584,37 @@ any of it. Folded into the plan's Chunk 7 section.
 `ArticleStore.article(id:)`, which already answers exactly that question, and writes read state
 only through `PendingOperationQueue`.
 
-**Two macOS verification gaps, and what they are not**
+**What a blocked permission prompt looks like from a shell**
 
-Neither is caused by this chunk, and both were reproduced on unmodified Chunk 5 code:
+Worth writing down, because half a chunk was spent deciding it wasn't a code problem. macOS test
+runs from `xcodebuild` first failed with *"The test runner failed to initialize for UI testing.
+(Underlying Error: Timed out while enabling automation mode.)"*, and then the unit-test host began
+hanging after launch with *"Unable to obtain a task name port right"*. Both are the same cause: a
+macOS permission prompt waiting for an answer nobody was awake to give. Once it was allowed, all
+three targets ran green from the same shell with no code change.
 
-- **macOS UI tests never ran from the shell.** `xcodebuild` fails the runner with *"The test
-  runner failed to initialize for UI testing. (Underlying Error: Timed out while enabling
-  automation mode.)"* — a TCC permission the shell doesn't hold. Checked out `main` at Chunk 5 and
-  got the same thing, so it is the environment, not the reader. Xcode itself holds the permission;
-  run them from there, or from a terminal that has been granted Automation.
-- **The macOS unit-test host stopped launching partway through the session.** It ran twice
-  (255 tests, green) and then began hanging after launch with *"Unable to obtain a task name port
-  right"*, which is the debugger-attach right, not a test failure. `screencapture` was denied in
-  the same window, so the same TCC surface is involved. The macOS *build* is clean and was rebuilt
-  after the last change.
+Two things that were *not* the cause, checked at the time: the reader (the UI-test failure
+reproduced on unmodified Chunk 5 code) and the build (clean throughout). If this comes back, look
+for a system dialog before looking at Pondscroll.
 
-The only code added after the last green macOS unit run is `InteractivePopGesture.swift`, which is
-entirely inside `#if canImport(UIKit)` and compiles to nothing on macOS.
+**Four defects the verification found, all fixed**
 
-**Three defects the verification found, all fixed**
-
+- **`.fixedSize` on the headline pushed the whole reader out of the macOS window.** The header sat
+  above the top of the window and the bottom bar 80–500pt below it — every button present in the
+  accessibility tree, none of them clickable, and the article body scrolled where the header should
+  have been. A screenshot taken from inside the test (`XCUIScreen.main.screenshot()`, written to
+  the runner's temp directory) is what confirmed it was real and not an accessibility-frame
+  artefact. The cause was `.fixedSize(horizontal: false, vertical: true)` on the title `Text`,
+  which asks for the ideal height at an unspecified width; AppKit answered with something tall
+  enough to inflate the reader, the detail column and the window's content in turn. `.lineLimit(4)`
+  instead, and everything lands inside the window. iOS absorbed the same modifier without a mark,
+  which is why five live iOS passes never saw it.
+  **Two wrong turns on the way, both reverted:** the web view was the obvious suspect, so it
+  briefly got a `sizeThatFits` returning the proposal — which made things *worse*, because an
+  unbounded proposal comes back unbounded and the layout then grows every pass — and then a
+  container `NSView` to decouple its sizing, which changed nothing. Bisecting the view down to
+  `Color.red` plus the bar (which landed correctly) and building back up is what found it. Reach
+  for the bisect sooner.
 - **Hiding the back button killed the left-edge swipe.** The plan asks for an X button *and* the
   swipe; `navigationBarBackButtonHidden(true)` gives you the first at the cost of the second,
   because UIKit ties `interactivePopGestureRecognizer` to the back button's presence. Proved by
@@ -643,6 +657,9 @@ entirely inside `#if canImport(UIKit)` and compiles to nothing on macOS.
   (`targetFrame == nil`). The delegate uses the `async` `decidePolicyFor` form: WebKit annotates
   the completion-handler block `WK_SWIFT_UI_ACTOR`, and a signature that doesn't match exactly is
   silently never called rather than failing to compile.
+- **Don't give the reader's header `.fixedSize` vertically** — or anything else in the detail
+  column that asks for an ideal height at an unspecified width. See the defect above; it is
+  invisible on iOS and breaks the whole screen on macOS.
 - **The header is native SwiftUI, not injected into the document.** Its text is then a real
   accessibility element on all three platforms, which is what makes `reader.title` assertable.
   The cost is that it doesn't scroll away with the body — a Chunk 10 polish candidate, not a bug.
