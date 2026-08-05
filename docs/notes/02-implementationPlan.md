@@ -99,9 +99,28 @@ Views depend on the protocol, never on `ModelContext` directly. `@Query` is used
 
 ## Chunks
 
-Each chunk is a self-contained unit sized to fit inside a single Pro usage window, ends in a green build plus passing tests, and gets its own commit. **Every chunk ends by appending a short status entry to `docs/notes/progress.md`** — what landed, what's stubbed, what the next chunk needs to know. That file is the handoff: a fresh session reads it plus this plan and has full context without re-deriving anything.
+Each chunk is a self-contained unit sized to fit inside a single Pro usage window, ends in a green build plus passing tests, and gets its own commit.
 
 Chunks 1–3 have no UI at all. That's deliberate — the sync layer is where silent data loss hides, and it's far cheaper to get right against fixtures than through the UI.
+
+### Closing a chunk
+
+Two documents, two jobs. Keeping them straight is what makes a cold session cheap:
+
+- **`docs/notes/progress.md` is the record.** What landed, what's stubbed, what surprised us. Append-only, newest last.
+- **This plan is the forward-looking spec.** It has to describe the work still to come accurately, whatever it said before the code existed.
+
+So a chunk ends with three things, not one:
+
+1. **Append the status entry to `progress.md`** — what landed, what's stubbed, what the next chunk needs to know.
+2. **Fold anything that changes future work back into this plan.** A finding that lives only in `progress.md` will be missed, because a fresh session reads the plan to decide *what to build* and reads `progress.md` to learn *what happened*. Signatures that came out different, ordering that turned out load-bearing, a field or method that doesn't exist yet, a constraint the language imposed: edit the affected chunk's section, and the Architecture sections above if the shape changed. Do this even when it means contradicting text written before the code existed — especially then.
+3. **Commit**, one commit per chunk.
+
+### When a finding reaches backwards
+
+- **A finding that invalidates shipped code is a bug, not a note.** Fix it in the chunk that found it and say so in `progress.md`. Don't defer it to "the chunk that owns that file" — nothing owns a file after it lands, and a known-wrong line left in place is indistinguishable from one nobody has checked.
+- **A finding that only makes a past chunk's section here historically inaccurate is left alone.** That section described the intent at the time; `progress.md` records what actually happened. Rewriting it destroys the record without helping anyone build anything.
+- **A finding that overturns a settled decision** updates the decision table at the top of this file *and* gets called out in `progress.md`. That table is what stops a decision being relitigated three chunks later, so it can't be allowed to go stale.
 
 ---
 
