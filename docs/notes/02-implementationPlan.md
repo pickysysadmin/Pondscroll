@@ -6,7 +6,7 @@ Eric has used Reeder Classic as his daily RSS reader for over a decade. Since iO
 
 Pondscroll replaces it: a personal, single-account FreshRSS client that keeps Reeder Classic's minimalism and cuts the feature set further to just what Eric uses. One SwiftUI codebase across iPhone, iPad and Mac. Not intended for the App Store, though that may change.
 
-Requirements come from `docs/notes/01-startingPlace.md` and the annotated screenshots in `docs/screenshots/`. Nothing here has been built yet — the repo holds only Xcode's default template.
+Requirements come from `docs/notes/01-startingPlace.md` and the annotated screenshots in `docs/screenshots/`. Sync behaviour is additionally constrained by `docs/references/01-SyncBestPractices.md`, which collects the FreshRSS maintainer's and BazQux's guidance on how a GReader client should synchronise.
 
 ### Decisions settled during planning
 
@@ -20,6 +20,8 @@ Requirements come from `docs/notes/01-startingPlace.md` and the annotated screen
 | Mark read | On open; toggle via Pane 3 bottom-bar dot **and** left-to-right swipe in Pane 2. A read article stays visible and selected in Pane 2 until a different article or category is chosen |
 | iCloud | Settings only, `NSUbiquitousKeyValueStore`. Credentials in Keychain. FreshRSS remains source of truth for read state |
 | Search | Local cache only, scoped to current selection, live-filtering titles and bodies |
+| Sync strategy | Id-diff, never `ot`. The server's unread id list is the authoritative unread set; bodies are fetched only for ids the local store is missing. See [Sync strategy](#sync-strategy) for why |
+| Sync timestamps | `crawlTimeMsec` for every sync and retention decision. `published` is display-only |
 
 ### Naming
 
@@ -56,10 +58,12 @@ Anything placed inside `Pondscroll/` is auto-added to the app target — the pro
 
 - **`FeedCategory`** — `id` (`user/-/label/Technology`), `name`, `isCollapsed`, `sortIndex`
 - **`Feed`** — `id` (`feed/123`), `title`, `siteURL`, `feedURL`, `iconData`, `categoryID`, `sortIndex`
-- **`Article`** — `id` (GReader long form), `feedID`, `title`, `author`, `url`, `publishedAt`, `contentHTML`, `extractedHTML`, `aiSummary`, `isRead`, `readAt`
+- **`Article`** — `id` (GReader long form), `feedID`, `title`, `author`, `url`, `publishedAt`, `crawledAt`, `contentHTML`, `extractedHTML`, `aiSummary`, `isRead`, `readAt`
 - **`PendingOperation`** — `id`, `kind` (`markRead` / `markUnread` / `markAllRead`), `targetID`, `streamID`, `beforeTimestamp`, `createdAt`
 
-Unread counts are derived from `Article`, not stored on `Feed` — the server's counts are used only to detect drift and trigger a fuller pull.
+Unread counts are derived from `Article`, not stored on `Feed`. The server's `unread-count` response is never used to gate a pull — see Chunk 3.
+
+**`publishedAt` and `crawledAt` are not interchangeable.** `publishedAt` comes from the feed's own `published` field and is display-only: it drives Pane 2's date grouping and the Pane 3 header, nothing else. `crawledAt` comes from `crawlTimeMsec` — when the server discovered the article — and is the only monotonic timestamp in the API. Every sync bound, every `mark-all-as-read` cutoff and every retention decision uses `crawledAt`. Feeds routinely declare `published` dates months in the past or the future; using it for retention would prune a backfilling feed on first sync and never prune one that dates its posts ahead.
 
 ### Repository seam
 
@@ -117,12 +121,14 @@ Pure networking, no persistence, no UI.
 
 ### Chunk 2 — Persistence
 
-- The four `@Model` types above, with indexes on `Article.feedID`, `Article.isRead`, `Article.publishedAt`.
+- The four `@Model` types above, with indexes on `Article.feedID`, `Article.isRead`, `Article.publishedAt` and `Article.crawledAt`.
 - `ArticleStore` / `FeedStore` protocols plus their SwiftData implementations.
 - `ArticleQuery` value type expressing the filters Pane 2 needs: scope (all / category / feed), read filter (unread / all), search text, sort.
 - Mapping from Chunk 1's DTOs into models — the only place that conversion lives.
+- `prune(readBefore:)` compares against `crawledAt`, never `publishedAt`.
+- **`FeedCategory` is built from tags whose `type` is `"folder"`**, or equivalently from the categories attached to subscriptions — not from every id shaped `user/-/label/…`. FreshRSS returns user tags in `tag/list` under exactly that shape, and `TagDTO.isCategory` keys off the shape alone, so a plain id-shape filter puts user tags in the sidebar as if they were categories.
 
-**Tests:** in-memory `ModelContainer`. Upsert idempotency (same article twice doesn't duplicate or clobber local read state), query filtering for each scope/filter combination, pruning by date boundary including the `0 days` edge.
+**Tests:** in-memory `ModelContainer`. Upsert idempotency (same article twice doesn't duplicate or clobber local read state), query filtering for each scope/filter combination, pruning by date boundary including the `0 days` edge, pruning driven by `crawledAt` when `publishedAt` sits far on the other side of the boundary, and a `tag/list` payload mixing folders and user tags producing categories for the folders only.
 
 **Verify:** tests green. No UI yet.
 
@@ -130,15 +136,91 @@ Pure networking, no persistence, no UI.
 
 ### Chunk 3 — Sync engine
 
-- `SyncEngine.sync()` ordering, which matters for conflict resolution: **push pending operations first, then pull.** FreshRSS is the source of truth, so the pull overwrites local state — pushing first is what keeps local changes from being silently discarded.
-- Pull: feeds and categories → unread counts → unread IDs (paginated) → diff against local → fetch bodies for missing IDs only.
+Informed by `docs/references/01-SyncBestPractices.md` — Alkarex's recommended FreshRSS call sequence and BazQux's "The Right Way to Sync". Read that file before starting; the two sources disagree on one central point and the resolution is below.
+
+#### Sync strategy
+
+**Id-diff, never `ot`.** Each sync pulls the full list of unread item ids and treats it as the authoritative unread set. Bodies are fetched only for ids the local store doesn't already have.
+
+Alkarex recommends the cheaper-looking alternative: `stream/contents/user/-/state/com.google/reading-list` with `ot` set to the last sync time, so only new content comes back. BazQux argues that approach is broken, and the argument holds here:
+
+- Subscribing to a new feed brings in articles older than `ot`, which an `ot`-bounded pull never sees.
+- An article marked unread on the server — at any age — is likewise invisible.
+- Server-side retention and filters can move an article back into the unread set long after its crawl time.
+
+Alkarex's efficiency objection is aimed at `stream/contents`, which Pondscroll never calls. The only content request here is `stream/items/contents` for ids already known to be missing locally, which is strictly cheaper than any `ot`-bounded stream fetch. So the id-diff costs one extra ids request and wins on correctness.
+
+**This is settled. Do not "optimize" it into an `ot` pull later.**
+
+Starred state is dropped from the product, so requests 5–7 of Alkarex's seven-request sequence don't exist here. Four requests remain. `ItemDTO.isStarred` exists in Chunk 1 and deliberately has no consumer.
+
+#### Prerequisite: Chunk 1 amendment
+
+`ItemDTO` decodes `published` but neither `crawlTimeMsec` nor `timestampUsec`. Add `crawlTimeMsec` (milliseconds, arrives as a string) before anything else in this chunk — `Article.crawledAt` has nothing to map from otherwise.
+
+#### Ordering
+
+`SyncEngine.sync()` ordering matters for conflict resolution: **push pending operations first, then pull.** FreshRSS is the source of truth, so the pull overwrites local state — pushing first is what keeps local changes from being silently discarded.
+
+Pull, in order:
+
+1. `tag/list` → categories. Categories before feeds, so the feed upsert resolves `categoryID` in a single pass.
+2. `subscription/list` → feeds.
+3. `stream/items/ids` for `reading-list` with `xt=user/-/state/com.google/read` → the unread id set, paginated.
+4. `stream/items/contents` for the ids that set contains and the local store doesn't.
+
+`unread-count` is **not** part of the sync path. A full ids pull already yields exact per-feed counts, and using the endpoint as a skip-the-pull pre-check is unsafe: one article read and one arriving leaves the total unchanged. If it's kept at all it is for diagnostics and must never gate the pull.
+
+#### Reconciling read state
+
+The diff runs in both directions. The additive half — fetch bodies for ids present on the server and missing locally — is the obvious one. The other half is what actually propagates read state:
+
+**A local unread article absent from the server's unread id set is read.** Flip it. Without this, marking an article read on another device never reaches Pondscroll, and Pane 1's unread counts drift upward forever with no way to recover short of a cache wipe.
+
+One exclusion: articles carrying a queued `PendingOperation` are left out of the absence-diff for that sync. Push runs first, so a successfully-pushed change is already reflected in the ids the server returns; an op still in the queue means its push *failed*, and letting the pull act on it would silently revert the user's change.
+
+#### Bounding the pull
+
+`allItemIDs` currently pages to exhaustion with no ceiling. Add one:
+
+- A `maxUnreadIDs` constant, defaulting to 25 000 per BazQux's recommendation. Paging stops there.
+- Send `r=n` explicitly on the ids request. Default ranking is unspecified across GReader servers, and newest-first is what makes a truncated pull safe — a truncated *oldest*-first pull would drop exactly the articles the user wants.
+- Truncation is surfaced, not swallowed.
+
+#### Queue, pruning, offline
+
 - `PendingOperationQueue`: mutations write locally and enqueue immediately so the UI never waits on the network. Queue drains on next sync, survives relaunch, and drops operations the server has since confirmed.
-- `CachePruner`: deletes read articles older than the retention setting (0–30 days, default 30). Unread articles are never pruned.
+- **`mark-all-as-read` takes a real cutoff, never `.now`.** `PendingOperation.beforeTimestamp` is the maximum `crawledAt` among the articles actually visible in the scope when the user tapped. `GReaderClient.markAllAsRead` defaults `olderThan:` to `.now`; that default must not be used from the sync engine, because it marks read anything the server ingested between the tap and the request landing — articles the user never saw.
+- `CachePruner`: deletes read articles whose `crawledAt` is older than the retention setting (0–30 days, default 30). Unread articles are never pruned.
 - Offline: mutations queue silently, sync surfaces a non-blocking error state.
 
-**Tests:** a mock `GReaderClient` conforming to a protocol the real one adopts. Cover push-before-pull ordering, a conflict where local and server disagree (server must win), queue survival across a simulated relaunch, pruning leaving unread articles untouched, and a partial-failure pull leaving the store consistent.
+#### Edit token expiry
 
-**Verify:** tests green. A temporary debug command that runs a real sync against `rss.fizi.ca` and prints resulting counts.
+Chunk 1 refreshes tokens on 401 only. Per the BazQux notes the edit token expires on its own schedule — roughly 30 minutes — and its expiry is signalled by an `x-reader-google-bad-token: true` header, which may accompany a 400 or 403 rather than a 401. A long sync can therefore push a mutation with a stale token and fail in a way Chunk 1 doesn't retry.
+
+Establish what FreshRSS actually returns for a stale edit token, then widen the refresh trigger to match. Note it in `progress.md` either way, since the answer isn't documented anywhere.
+
+#### Tests
+
+Against a mock conforming to `GReaderAPI`, the protocol `GReaderClient` already adopts.
+
+- Push-before-pull ordering.
+- A conflict where local and server disagree — server wins.
+- **Read-by-absence:** a local unread article missing from the server's unread ids becomes read.
+- **The pending-op exclusion:** a failed push leaves its article untouched by the same sync's pull, rather than reverted.
+- Queue survival across a simulated relaunch.
+- Pruning leaves unread articles untouched, and prunes on `crawledAt` when `publishedAt` would give the opposite answer.
+- A partial-failure pull leaves the store consistent.
+- The ids pull stops at `maxUnreadIDs` and reports truncation.
+- `mark-all-as-read` sends the scope's newest `crawledAt`, not the current time.
+
+**Verify:** tests green. A temporary debug command that runs a real sync against `rss.fizi.ca` and prints resulting counts. **These runs mutate read state — dev account only.**
+
+#### Open decision, deferred to Chunk 5
+
+Pulling unread ids only means the "All" filter in Pane 2 shows read articles solely as long as they're still cached from when they were unread. Nothing read before install appears, and nothing read then pruned comes back. Alkarex suggests backfilling read articles when the all-view is refreshed, bounded by `n` and an `ot` of the last read-including sync — the one place `ot` is defensible, since a read backfill is a convenience rather than a correctness guarantee.
+
+Chunk 3 accepts the cache-only behaviour. Revisit once Pane 2 exists and the gap is visible in practice.
 
 ---
 
@@ -166,6 +248,7 @@ First visible app.
 - Left-to-right swipe on a row toggles read/unread.
 - **Sticky read behaviour:** when an article is opened and marked read, it stays visible and selected in Pane 2 on return even under the Unread filter, giving a last chance to mark it unread. It disappears once a different article or category is selected. Implement as a `stickyArticleID` on the list view model, layered over the query result — not as a mutation of the stored read state.
 - Search filters the local cache live over title and body within the current scope.
+- **Decide the read-backfill question Chunk 3 deferred.** The `all` filter shows read articles only while they remain cached from when they were unread — nothing read before install, nothing read then pruned. Judge here whether that's acceptable or whether the all-view needs a bounded backfill of read articles.
 
 **Verify:** run against real data. Check group boundaries around midnight, the sticky-read flow end to end, and that mark-all-as-read applies only to the current scope.
 
