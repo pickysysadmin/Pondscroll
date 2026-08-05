@@ -9,13 +9,14 @@ import Foundation
 
 /// Read-only checks against a real FreshRSS server.
 ///
-/// Credentials come from the environment and never from a file, so a fresh
-/// clone stays green and nothing secret can be committed. Set:
+/// Credentials come from `.env.local` at the repo root, or from the process
+/// environment if it happens to carry them. Both are untracked, so a fresh
+/// clone skips this suite rather than failing it.
 ///
 /// ```
-/// PONDSCROLL_TEST_URL       https://rss.example.com
-/// PONDSCROLL_TEST_USER      username
-/// PONDSCROLL_TEST_PASSWORD  API password (not the web login)
+/// PONDSCROLL_TEST_URL=https://rss.example.com
+/// PONDSCROLL_TEST_USER=username
+/// PONDSCROLL_TEST_PASSWORD=API password, not the web login
 /// ```
 ///
 /// Point these at the dev instance only — see `docs/DEV_INSTANCE.md`. Nothing
@@ -86,18 +87,65 @@ struct GReaderLiveTests {
     }
 }
 
-/// Live credentials from the environment, or `nil` when the suite should skip.
+/// Live credentials for the suite, or `nil` when it should skip.
+///
+/// The file is the primary source rather than the process environment because
+/// unit tests run inside the app host, and the app host does **not** inherit the
+/// shell's environment — `PONDSCROLL_TEST_URL=… xcodebuild test` looks like it
+/// works and silently skips everything. Scheme variables do arrive, but Xcode
+/// rewrites the shared scheme on its own schedule and drops them.
 nonisolated enum LiveCredentials {
+
+    /// Untracked, and matched by the `.env.*` rule in `.gitignore`.
+    static let fileName = ".env.local"
+
     static var current: GReaderCredentials? {
-        let environment = ProcessInfo.processInfo.environment
-        // The scheme forwards these as build-setting references, so an unset
-        // variable arrives as an empty string rather than as absent.
-        guard let urlString = environment["PONDSCROLL_TEST_URL"], !urlString.isEmpty,
+        let values = fileValues.merging(ProcessInfo.processInfo.environment) { _, environment in
+            environment
+        }
+
+        guard let urlString = values["PONDSCROLL_TEST_URL"], !urlString.isEmpty,
               let url = URL(string: urlString),
-              let username = environment["PONDSCROLL_TEST_USER"], !username.isEmpty,
-              let password = environment["PONDSCROLL_TEST_PASSWORD"], !password.isEmpty else {
+              let username = values["PONDSCROLL_TEST_USER"], !username.isEmpty,
+              let password = values["PONDSCROLL_TEST_PASSWORD"], !password.isEmpty else {
             return nil
         }
         return GReaderCredentials(serverURL: url, username: username, password: password)
+    }
+
+    /// The repo root, derived from this file's compile-time path.
+    ///
+    /// The test bundle has no idea where the checkout lives, and `#filePath`
+    /// is the only thing that does. Test-only: it bakes an absolute path from
+    /// the build machine into the binary, which is fine here and would not be
+    /// in the app.
+    static var repositoryRoot: URL {
+        URL(filePath: #filePath)          // …/PondscrollTests/GReaderLiveTests.swift
+            .deletingLastPathComponent()  // …/PondscrollTests
+            .deletingLastPathComponent()  // repo root
+    }
+
+    /// `KEY=value` lines from `.env.local`, if it exists. Blank lines and `#`
+    /// comments are ignored; surrounding quotes are stripped.
+    private static var fileValues: [String: String] {
+        let url = repositoryRoot.appending(path: fileName)
+        guard let contents = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+
+        var values: [String: String] = [:]
+        for line in contents.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
+
+            let halves = trimmed.split(separator: "=", maxSplits: 1)
+            guard halves.count == 2 else { continue }
+
+            let key = halves[0].trimmingCharacters(in: .whitespaces)
+            var value = halves[1].trimmingCharacters(in: .whitespaces)
+            if value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") {
+                value = String(value.dropFirst().dropLast())
+            }
+            values[key] = value
+        }
+        return values
     }
 }

@@ -59,8 +59,7 @@ Append a new entry at the bottom when a chunk lands — newest last.
 **Verified**
 
 - Builds clean, zero warnings: macOS and iPad Pro 11-inch (M5) simulator.
-- 85 tests, 81 passed, 4 skipped (the live suite), 0 failed — on both platforms.
-- Live suite run once against `rss.fizi.ca` with real credentials: 4/4 green. Credentials were passed through the scheme for that run and removed again — see below.
+- 85 tests, 85 passed, 0 failed — on both platforms, live suite included.
 
 **Notes for the next chunk**
 
@@ -82,11 +81,21 @@ Append a new entry at the bottom when a chunk lands — newest last.
 
 **Live integration suite**
 
-`GReaderLiveTests` reads `PONDSCROLL_TEST_URL` / `_USER` / `_PASSWORD` and skips cleanly when they're unset, so a fresh clone stays green. To actually run it:
+`GReaderLiveTests` runs automatically — no per-run setup, no scheme editing. It reads `.env.local` from the repo root:
 
-- **Xcode:** Product ▸ Scheme ▸ Edit Scheme ▸ Test ▸ Arguments — three disabled placeholder variables are committed there; fill in values and tick them on. Untick before committing.
-- **Command line:** `xcodebuild test -scheme Pondscroll -destination 'platform=macOS' -only-testing:PondscrollTests/GReaderLiveTests`, with those same scheme variables filled in.
+```
+PONDSCROLL_TEST_URL=https://rss.fizi.ca
+PONDSCROLL_TEST_USER=claude
+PONDSCROLL_TEST_PASSWORD=<API password from docs/DEV_INSTANCE.md>
+```
 
-The tests are read-only. Chunk 3's will not be — keep them pointed at the dev account.
+That file is untracked (`.env.*` in `.gitignore`) and already exists on Eric's machine. A clone without it skips the suite instead of failing, so nobody else's checkout goes red. Real environment variables still win over the file if both are set.
 
-**Gotcha worth knowing:** unit tests here run inside the app host, which does **not** inherit the shell environment. `PONDSCROLL_TEST_URL=… xcodebuild test` looks like it works and silently skips everything. The variables have to come from the scheme. Build-setting references (`$(PONDSCROLL_TEST_URL)`) don't expand there either — they arrive as that literal string.
+The suite is located via `#filePath`, which is the only thing in a test bundle that knows where the checkout lives. Verified reading it on both macOS and the iPad simulator.
+
+These tests are read-only. Chunk 3's will not be — keep them pointed at the dev account.
+
+**Two dead ends, so they don't get retried:**
+
+- Unit tests run inside the app host, which does **not** inherit the shell environment. `PONDSCROLL_TEST_URL=… xcodebuild test` looks like it works and silently skips everything.
+- Scheme environment variables *do* arrive, but build-setting references (`$(PONDSCROLL_TEST_URL)`) aren't expanded there — they turn up as that literal string — and Xcode rewrites the shared scheme on its own schedule, dropping the variables. Hence the file.
