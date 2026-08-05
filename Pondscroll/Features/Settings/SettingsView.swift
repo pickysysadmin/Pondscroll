@@ -25,6 +25,20 @@ struct SettingsView: View {
     @State private var serviceErrors: [FullTextService: String] = [:]
     @State private var isShowingAccount = false
 
+    /// Typed key, never a loaded one. **Nothing here ever reads a stored key
+    /// back out** — the row binds to `hasStoredKey`, which asks the Keychain
+    /// whether the item exists and never for its data, so the secret does not
+    /// enter the view layer at all.
+    @State private var apiKeyDraft = ""
+    @State private var hasStoredKey = false
+    @State private var keyError: String?
+
+    @State private var readabilityStatus: ReadabilityStatus?
+    /// What a check found, held until a second tap installs it.
+    @State private var pendingRelease: ReadabilityRelease?
+    @State private var readabilityMessage: String?
+    @State private var isCheckingReadability = false
+
     private var settings: ReaderSettings { environment.settings }
 
     /// The pruner owns the range; the slider only renders it.
@@ -189,20 +203,97 @@ struct SettingsView: View {
     private var fullTextSection: some View {
         Section {
             LabeledContent("Readability") {
-                Text("Bundled")
+                Text(readabilityVersionLabel)
                     .foregroundStyle(Palette.secondaryText)
                     .accessibilityIdentifier("settings.fulltext.version")
             }
-            // Present and disabled, the same shape as the reader's full-text
-            // button. Chunk 8 owns the updater, its version pinning and its
-            // SHA-256 check; a row that exists now is one less layout change then.
-            Button("Check for Update") {}
-                .disabled(true)
-                .accessibilityIdentifier("settings.fulltext.update")
+
+            // Two taps, not one. Checking and installing are separate because
+            // this downloads and then runs remote JavaScript against article
+            // HTML, and the plan's whole reason for making updates manual is
+            // that the swap should be deliberate and attributable.
+            Button(pendingRelease.map { "Update to \($0.version)" } ?? "Check for Update") {
+                Task { await runReadabilityUpdate() }
+            }
+            .disabled(isCheckingReadability)
+            .accessibilityIdentifier("settings.fulltext.update")
+
+            if readabilityStatus?.canRollBack == true {
+                Button(rollbackLabel) {
+                    Task { await rollBackReadability() }
+                }
+                .disabled(isCheckingReadability)
+                .accessibilityIdentifier("settings.fulltext.rollback")
+            }
+
+            if let message = readabilityMessage {
+                Text(message)
+                    .font(Typography.syncStatus)
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityIdentifier("settings.fulltext.status")
+            }
         } header: {
             Text("Full Text")
         } footer: {
-            Text("Article extraction runs on this device. Updating the extractor arrives with full-text support.")
+            Text("Article extraction runs on this device. Updates are checked only when you ask, and a download is verified against its published SHA-256 before it replaces anything.")
+        }
+        .task { await loadReadabilityStatus() }
+    }
+
+    private var readabilityVersionLabel: String {
+        guard let status = readabilityStatus else { return "…" }
+        return status.isBundled
+            ? "\(status.bundledVersion) (Bundled)"
+            : status.displayVersion
+    }
+
+    private var rollbackLabel: String {
+        guard let previous = readabilityStatus?.previousVersion else {
+            return "Roll Back to Bundled"
+        }
+        return "Roll Back to \(previous)"
+    }
+
+    private func loadReadabilityStatus() async {
+        readabilityStatus = await environment.extraction.library.status
+    }
+
+    /// First tap checks; a second tap installs what the check found.
+    private func runReadabilityUpdate() async {
+        isCheckingReadability = true
+        defer { isCheckingReadability = false }
+
+        do {
+            if let release = pendingRelease {
+                try await environment.extraction.library.install(release)
+                pendingRelease = nil
+                await loadReadabilityStatus()
+                readabilityMessage = "Updated to \(release.version)."
+                return
+            }
+
+            guard let release = try await environment.extraction.library.checkForUpdate() else {
+                readabilityMessage = "Readability is up to date."
+                return
+            }
+            pendingRelease = release
+            readabilityMessage = "Version \(release.version) is available."
+        } catch {
+            pendingRelease = nil
+            readabilityMessage = error.localizedDescription
+        }
+    }
+
+    private func rollBackReadability() async {
+        do {
+            let status = try await environment.extraction.library.rollBack()
+            readabilityStatus = status
+            pendingRelease = nil
+            readabilityMessage = status.isBundled
+                ? "Rolled back to the bundled extractor."
+                : "Rolled back to \(status.displayVersion)."
+        } catch {
+            readabilityMessage = error.localizedDescription
         }
     }
 
@@ -267,6 +358,59 @@ struct SettingsView: View {
                 Button("Apply") { commitDraft(service) }
                     .accessibilityIdentifier("settings.service.\(service.rawValue).apply")
             }
+
+            if service == .fiveFilters {
+                apiKeyRows
+            }
+        }
+    }
+
+    /// **Full-Text RSS only.** Mercury and readability-js accept no key, so
+    /// offering a field for one would invite a secret to be typed where it can
+    /// only be leaked.
+    ///
+    /// One control per row, per Chunk 7's finding. The field starts empty on
+    /// every appearance and is cleared after a save: what's on screen is what
+    /// the user is typing, never what is stored.
+    @ViewBuilder
+    private var apiKeyRows: some View {
+        SecureField(hasStoredKey ? "A key is stored" : "API key (optional)", text: $apiKeyDraft)
+            .autocorrectionDisabled()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            #endif
+            .onSubmit { saveAPIKey() }
+            .accessibilityIdentifier("settings.service.fiveFilters.key")
+
+        if let keyError {
+            Label(keyError, systemImage: "exclamationmark.triangle")
+                .font(Typography.syncStatus)
+                .foregroundStyle(Palette.accent)
+                .accessibilityIdentifier("settings.service.fiveFilters.keyError")
+        }
+
+        if !apiKeyDraft.isEmpty {
+            Button("Save Key") { saveAPIKey() }
+                .accessibilityIdentifier("settings.service.fiveFilters.keySave")
+        }
+
+        if hasStoredKey {
+            Button("Remove Key", role: .destructive) { saveAPIKey(clearing: true) }
+                .accessibilityIdentifier("settings.service.fiveFilters.keyRemove")
+        }
+    }
+
+    private func saveAPIKey(clearing: Bool = false) {
+        do {
+            try environment.serviceKeys.setKey(
+                clearing ? nil : apiKeyDraft,
+                for: .fiveFilters
+            )
+            apiKeyDraft = ""
+            keyError = nil
+            hasStoredKey = environment.serviceKeys.hasKey(for: .fiveFilters)
+        } catch {
+            keyError = error.localizedDescription
         }
     }
 
@@ -292,6 +436,8 @@ struct SettingsView: View {
         for service in FullTextService.allCases where serviceDrafts[service] == nil {
             serviceDrafts[service] = settings.setting(for: service).urlString
         }
+        // Existence only. The key itself is never fetched here.
+        hasStoredKey = environment.serviceKeys.hasKey(for: .fiveFilters)
     }
 
     // MARK: - AI

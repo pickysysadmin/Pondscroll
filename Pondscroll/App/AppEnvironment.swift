@@ -86,6 +86,14 @@ final class AppEnvironment {
     /// built it for the reader's font; Chunk 7 grew it into the whole Settings
     /// screen and put the iCloud mirror underneath it.
     let settings: ReaderSettings
+    /// Full-text extraction, and the Readability library behind it. Settings
+    /// reads `extraction.library` for the version row; the reader goes through
+    /// `ArticleReaderModel`.
+    let extraction: FullTextExtractor
+    /// Supplemental-service API keys. Keychain-backed, and deliberately not
+    /// reachable through `settings` — Settings binds to `hasKey(for:)`, which
+    /// answers without reading the secret.
+    let serviceKeys: any ServiceKeyStoring
 
     let isUITesting: Bool
     /// Set when the on-disk container couldn't be opened and an in-memory one
@@ -116,7 +124,8 @@ final class AppEnvironment {
         defaults: UserDefaults = .standard,
         inMemory: Bool? = nil,
         session: URLSession = .shared,
-        cloudSettings: (any KeyValueStoring)? = nil
+        cloudSettings: (any KeyValueStoring)? = nil,
+        serviceKeys: (any ServiceKeyStoring)? = nil
     ) {
         let uiTesting = ProcessInfo.processInfo.arguments.contains(Self.uiTestingArgument)
         self.isUITesting = uiTesting
@@ -187,8 +196,28 @@ final class AppEnvironment {
         // Pane 2 gets the same queue, not the store's `setRead`. It is the only
         // thing in the app that changes read state on the user's behalf.
         self.articleList = ArticleListModel(articles: store, queue: queue)
+        // The updater writes into Application Support. A test host has no such
+        // directory — Chunk 4 already found CoreData spending a page of log on
+        // failing to create one — and must not be able to install a downloaded
+        // extractor over the app's anyway, so it gets a scratch directory.
+        let readabilityDirectory: URL? = (uiTesting || Self.isHostingTests)
+            ? URL(fileURLWithPath: NSTemporaryDirectory())
+                .appendingPathComponent("PondscrollReadabilityTests", isDirectory: true)
+            : nil
+        let library = ReadabilityLibrary(session: session, directory: readabilityDirectory)
+        // Reads the service configuration at call time, so a URL typed into
+        // Settings takes effect on the next extraction with nothing rebuilt.
+        let serviceKeys = serviceKeys ?? KeychainServiceKeyStore()
+        self.serviceKeys = serviceKeys
+        let extraction = FullTextExtractor(
+            library: library,
+            settings: settings,
+            keys: serviceKeys,
+            session: session
+        )
+        self.extraction = extraction
         // Pane 3 marks read on open, through that same queue.
-        self.reader = ArticleReaderModel(articles: store, queue: queue)
+        self.reader = ArticleReaderModel(articles: store, queue: queue, extractor: extraction)
 
         self.lastSyncedAt = defaults.object(forKey: Self.lastSyncDefaultsKey) as? Date
         if let stored = try? credentialStore.load() {

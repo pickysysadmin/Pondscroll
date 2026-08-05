@@ -30,6 +30,14 @@ nonisolated protocol ArticleStore: Sendable {
     func setRead(_ id: String, _ isRead: Bool) async throws
     func setRead(_ ids: [String], _ isRead: Bool) async throws
 
+    /// Caches a full-text extraction against an article, or clears it with nil.
+    ///
+    /// Separate from `upsert` because it isn't ingest: the value doesn't come
+    /// from the server and must survive a re-fetch that does. `Article.apply`
+    /// leaves `extractedHTML` alone for exactly that reason, so a re-synced
+    /// article keeps the work already spent extracting it.
+    func setExtractedHTML(_ html: String?, id: String) async throws
+
     /// Which of `ids` are already cached. The additive half of Chunk 3's diff:
     /// bodies are fetched only for the ids this doesn't return.
     func existingIDs(among ids: [String]) async throws -> Set<String>

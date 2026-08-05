@@ -1,0 +1,212 @@
+//
+//  ExtractionWiringTests.swift
+//  PondscrollTests
+//
+
+import Testing
+import Foundation
+@testable import Pondscroll
+
+/// The store's half of Chunk 8, and the rule that makes caching an extraction
+/// worth doing at all: it has to survive the next sync.
+@Suite("Extraction storage")
+struct ExtractedHTMLStoreTests {
+
+    private func seed(_ store: SwiftDataStore, id: String) async throws {
+        try await store.upsert([
+            Sample.item(id: id, title: "Original title", body: "<p>feed stub</p>")
+        ])
+    }
+
+    @Test("The setter writes and clears")
+    func setsAndClears() async throws {
+        let store = try makeTestStore()
+        let id = Sample.itemID(1)
+        try await seed(store, id: id)
+
+        try await store.setExtractedHTML("<p>full text</p>", id: id)
+        #expect(try await store.article(id: id)?.extractedHTML == "<p>full text</p>")
+
+        try await store.setExtractedHTML(nil, id: id)
+        #expect(try await store.article(id: id)?.extractedHTML == nil)
+    }
+
+    /// Ids arrive in two forms across the API, and the reader holds whichever
+    /// one the list handed it.
+    @Test("Either id form reaches the same row")
+    func acceptsEitherIDForm() async throws {
+        let store = try makeTestStore()
+        try await seed(store, id: Sample.itemID(7))
+
+        try await store.setExtractedHTML("<p>full text</p>", id: Sample.decimalItemID(7))
+        #expect(try await store.article(id: Sample.itemID(7))?.extractedHTML == "<p>full text</p>")
+    }
+
+    @Test("An id that isn't cached is a no-op rather than a throw")
+    func unknownIDIsIgnored() async throws {
+        let store = try makeTestStore()
+        try await store.setExtractedHTML("<p>x</p>", id: Sample.itemID(404))
+        #expect(try await store.article(id: Sample.itemID(404)) == nil)
+    }
+
+    /// The whole reason `setExtractedHTML` isn't part of `upsert`: extraction
+    /// costs a page fetch and a full DOM parse, and a re-sync of the same
+    /// article must not throw that away.
+    @Test("An extraction survives the article being re-synced")
+    func survivesAReupsert() async throws {
+        let store = try makeTestStore()
+        let id = Sample.itemID(1)
+        try await seed(store, id: id)
+        try await store.setExtractedHTML("<p>full text</p>", id: id)
+
+        try await store.upsert([
+            Sample.item(id: id, title: "Retitled by the server", body: "<p>new stub</p>")
+        ])
+
+        let article = try await store.article(id: id)
+        #expect(article?.title == "Retitled by the server")
+        #expect(article?.contentHTML == "<p>new stub</p>")
+        #expect(article?.extractedHTML == "<p>full text</p>")
+    }
+}
+
+/// Which extractors the bottom bar is allowed to offer.
+@Suite("Extraction sources")
+@MainActor
+struct ExtractionSourceTests {
+
+    private func extractor(_ settings: ReaderSettings) -> FullTextExtractor {
+        FullTextExtractor(
+            library: ReadabilityLibrary(
+                catalogue: FakeReadabilityCatalogue(
+                    ReadabilityRelease(
+                        version: "0.0.0",
+                        sha256: "",
+                        scriptURL: URL(string: "https://example.com/Readability.js")!
+                    )
+                ),
+                session: StubURLProtocol.makeSession(),
+                directory: URL(fileURLWithPath: NSTemporaryDirectory())
+                    .appendingPathComponent("sources-\(UUID().uuidString)")
+            ),
+            settings: settings,
+            keys: InMemoryServiceKeyStore(),
+            session: StubURLProtocol.makeSession()
+        )
+    }
+
+    @Test("With nothing configured, on-device is the only source")
+    func localOnly() {
+        #expect(extractor(makeSettings()).availableSources == [.local])
+    }
+
+    @Test("A configured, enabled service joins the list")
+    func usableServiceAppears() {
+        let settings = makeSettings(services: [.fiveFilters: "rss-ft.example.com"])
+        #expect(extractor(settings).availableSources == [.local, .remote(.fiveFilters)])
+    }
+
+    /// `isUsable` is the rule, and it is the one place it lives: a switched-on
+    /// service with no parsable URL has nothing to call.
+    @Test("A service with a URL but switched off doesn't")
+    func disabledServiceIsExcluded() {
+        let settings = makeSettings(services: [.mercury: "mercury.example.com"])
+        settings.setService(.mercury, enabled: false)
+        #expect(extractor(settings).availableSources == [.local])
+    }
+
+    @Test("Order follows the enum, so the menu doesn't reshuffle itself")
+    func orderIsStable() {
+        let settings = makeSettings(services: [
+            .readabilityJS: "readability.example.com",
+            .fiveFilters: "rss-ft.example.com",
+        ])
+        #expect(extractor(settings).availableSources
+            == [.local, .remote(.fiveFilters), .remote(.readabilityJS)])
+    }
+
+    /// Settings can be open beside the reader on iPad and Mac, so a service can
+    /// vanish between the menu appearing and the tap landing.
+    @Test("Choosing a service that's since been cleared fails readably")
+    func unconfiguredServiceIsRefused() async throws {
+        let extractor = extractor(makeSettings())
+        await #expect(throws: ExtractionError.serviceUnavailable(FullTextService.mercury.displayName)) {
+            try await extractor.extract(
+                from: URL(string: "https://example.com/a")!,
+                using: .remote(.mercury)
+            )
+        }
+    }
+}
+
+/// Where a service API key goes, and — more to the point — where it doesn't.
+@Suite("Service API keys")
+struct ServiceKeyStoreTests {
+
+    /// A per-run service string, so a failed run can't leave an item behind that
+    /// the next one reads.
+    private func store() -> KeychainServiceKeyStore {
+        KeychainServiceKeyStore(service: "ca.fizi.Pondscroll.tests.\(UUID().uuidString)")
+    }
+
+    @Test("A key round-trips through the Keychain")
+    func roundTrips() throws {
+        let store = store()
+        #expect(!store.hasKey(for: .fiveFilters))
+
+        try store.setKey("s3cret", for: .fiveFilters)
+        #expect(store.hasKey(for: .fiveFilters))
+        #expect(store.key(for: .fiveFilters) == "s3cret")
+
+        try store.setKey("rotated", for: .fiveFilters)
+        #expect(store.key(for: .fiveFilters) == "rotated")
+
+        try store.setKey(nil, for: .fiveFilters)
+        #expect(!store.hasKey(for: .fiveFilters))
+        #expect(store.key(for: .fiveFilters) == nil)
+    }
+
+    @Test("An empty string removes the key rather than storing one")
+    func emptyClears() throws {
+        let store = store()
+        try store.setKey("s3cret", for: .fiveFilters)
+        try store.setKey("   ", for: .fiveFilters)
+        #expect(!store.hasKey(for: .fiveFilters))
+    }
+
+    @Test("Keys are per service and don't bleed across")
+    func perService() throws {
+        let store = store()
+        try store.setKey("one", for: .fiveFilters)
+        #expect(store.key(for: .mercury) == nil)
+        #expect(!store.hasKey(for: .readabilityJS))
+    }
+
+    /// Chunk 7 verified four ways that nothing credential-shaped reaches the
+    /// key-value store. A service key is a credential by the same argument, and
+    /// `Key.synced` is the complete list of what the mirror carries — so this
+    /// pins that no key of any kind was added to it.
+    @Test("No service key is a settings key")
+    @MainActor
+    func keysAreNotSettings() throws {
+        let recorded = FakeKeyValueStore()
+        let settings = ReaderSettings(
+            storage: KeyValueSettingsStore(store: recorded),
+            cloud: nil
+        )
+        settings.setServiceURL("rss-ft.example.com", for: .fiveFilters)
+        settings.setService(.fiveFilters, enabled: true)
+
+        let secrets = ["password", "passwd", "credential", "token", "auth", "secret", "key"]
+        for written in recorded.writtenKeys {
+            // "key" would match `.serviceURL`'s own name in a naive check, so
+            // the assertion is on the *last* path component, which is where a
+            // credential field would show up.
+            let leaf = written.split(separator: ".").last.map(String.init) ?? written
+            #expect(!secrets.contains(leaf.lowercased()))
+        }
+        #expect(ReaderSettings.Key.synced.allSatisfy { key in
+            !secrets.contains(key.split(separator: ".").last.map(String.init)?.lowercased() ?? "")
+        })
+    }
+}

@@ -1,0 +1,96 @@
+{
+	"type": "npm",
+	"name": "@mozilla/readability",
+	"version": "0.6.0",
+	"default": "/index.min.js",
+	"files": [
+		{
+			"type": "file",
+			"name": ".prettierrc.js",
+			"hash": "6fI4c1yLvOZtafWnZxVZ7qcM2wBrKEINEkyqKH1BvBY=",
+			"size": 351
+		},
+		{
+			"type": "file",
+			"name": "CHANGELOG.md",
+			"hash": "ziJKHNtqsCXEQiC+7bPJDbW9Qip2VobWUL+NC2OtuE8=",
+			"size": 5667
+		},
+		{
+			"type": "file",
+			"name": "CODE_OF_CONDUCT.md",
+			"hash": "kC1TV682NCZjHZB+ZB4iCz7IkDkWR0P4RCs/EgR5t88=",
+			"size": 691
+		},
+		{
+			"type": "file",
+			"name": "CONTRIBUTING.md",
+			"hash": "IegCzN+jj9pPaiy1L4706pDnd51C/cvMLftOBaDhAZ8=",
+			"size": 3086
+		},
+		{
+			"type": "file",
+			"name": "eslint.config.mjs",
+			"hash": "9WT8cFkP1aTKK2zPOh1SuBMg/eclf9yF2MOLqm9AAUQ=",
+			"size": 1109
+		},
+		{
+			"type": "file",
+			"name": "index.d.ts",
+			"hash": "7zo1iN2S1ysl19vE3f2L+dfO90e+zf3g+qH2vOgILhM=",
+			"size": 1865
+		},
+		{
+			"type": "file",
+			"name": "index.js",
+			"hash": "AMWZnGW3dfbD+I5m9vzXhop282LlQFZ9q8kFFtJbSIU=",
+			"size": 192
+		},
+		{
+			"type": "file",
+			"name": "JSDOMParser.js",
+			"hash": "a46uRpOfGH70Vlxn9FKpCYIR2uqA5Qya6nTXIBW3NoA=",
+			"size": 37140
+		},
+		{
+			"type": "file",
+			"name": "LICENSE.md",
+			"hash": "pbHoGBdRzgW4W3v6qDK3hehwhiUKUUjmedF8qb3PqVg=",
+			"size": 553
+		},
+		{
+			"type": "file",
+			"name": "package.json",
+			"hash": "A8DQ9Hhvc/GSgCS6oXn35aNj2p+Bk2glPeTD1xLd9jI=",
+			"size": 1159
+		},
+		{
+			"type": "file",
+			"name": "Readability.js",
+			"hash": "NNyrPQgy0AGfApkO7WthJOAp6MMrnwxvJVBUT/jf8XQ=",
+			"size": 89980
+		},
+		{
+			"type": "file",
+			"name": "Readability-readerable.js",
+			"hash": "qY0ogFgEwZhs7tRwZ4o/QJ8VDufx0if4yCOcAF0h3mU=",
+			"size": 4271
+		},
+		{
+			"type": "file",
+			"name": "README.md",
+			"hash": "C5KZu8KU3KvKco9QY7uHIPjcyHt6SY8xshjXva+j/CM=",
+			"size": 7376
+		},
+		{
+			"type": "file",
+			"name": "SECURITY.md",
+			"hash": "OWZRI5yKjBAUIOfIJHjsgdKIzHW17Py0Hc7EE3aRn2A=",
+			"size": 1134
+		}
+	],
+	"links": {
+		"stats": "https://data.jsdelivr.com/v1/stats/packages/npm/@mozilla/readability@0.6.0",
+		"entrypoints": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.6.0/entrypoints"
+	}
+}

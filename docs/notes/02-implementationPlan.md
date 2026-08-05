@@ -43,7 +43,8 @@ Pondscroll/
 ├── Networking/           GReaderClient, Endpoints, DTOs, AuthStore, FaviconLoader
 ├── Persistence/          Models (SwiftData), Stores (protocols), SwiftDataStore
 ├── Sync/                 SyncEngine, PendingOperationQueue, CachePruner
-├── Extraction/           FullTextExtractor, LocalReadability, RemoteServices
+├── Extraction/           ArticleExtracting, LocalReadability, RemoteExtractionService,
+│                         FullTextExtractor, ReadabilityLibrary
 ├── Intelligence/         ArticleSummarizer
 ├── Features/
 │   ├── Feeds/            Pane 1
@@ -86,6 +87,7 @@ protocol ArticleStore: Sendable {
     func upsert(_ items: [ItemDTO]) async throws
     func setRead(_ id: String, _ isRead: Bool) async throws
     func setRead(_ ids: [String], _ isRead: Bool) async throws
+    func setExtractedHTML(_ html: String?, id: String) async throws   // Chunk 8
     func existingIDs(among ids: [String]) async throws -> Set<String>
     func unreadIDs(inScope scope: ArticleQuery.Scope) async throws -> Set<String>
     func newestCrawledAt(inScope scope: ArticleQuery.Scope) async throws -> Date?
@@ -419,8 +421,8 @@ no read-state change. Replace it.
 Updating is **manual and user-initiated**. Not on launch: a launch-time fetch would either block startup or swap the engine mid-session, leaving no way to tell which version produced a bad extraction. Fetching and executing remote JavaScript is also a supply-chain surface, and that JS runs against article HTML — worth keeping deliberate and auditable.
 
 - The bundled copy in `Resources/` is a permanent floor. Always present, works offline, never deleted by an update.
-- Settings row shows the active version and offers a check against the mozilla/readability GitHub releases API. **The row is already on screen** as `settings.fulltext.version` ("Bundled") and `settings.fulltext.update`, present and disabled — the same shape as the reader's full-text button, so enabling it doesn't change the section's layout.
-- Downloads the pinned release asset and **verifies its SHA-256 before accepting**. On mismatch, refuse and keep the current version.
+- Settings row shows the active version and offers a check for a newer one. **The row is already on screen** as `settings.fulltext.version` ("Bundled") and `settings.fulltext.update`, present and disabled — the same shape as the reader's full-text button, so enabling it doesn't change the section's layout.
+- Downloads the pinned asset and **verifies its SHA-256 before accepting**. On mismatch, refuse and keep the current version.
 - Downloaded versions land in Application Support. The previous version is retained so rollback is one tap; rollback to bundled is always available as a floor.
 - Extraction runs in a non-persistent `WKWebsiteDataStore`, so injected script can't reach cookies or site storage.
 
@@ -430,6 +432,36 @@ Optional later addition, not in this chunk: a silent background *check* that bad
 
 **Verify:** run against a real partial-text feed from the test account and compare local extraction against the FiveFilters instance at `rss-ft.fizi.ca`. Exercise update and rollback end to end.
 
+**As built**, for the chunks that follow:
+
+- **The GitHub releases API this section named does not exist for this library.** `mozilla/readability`
+  publishes no GitHub releases at all — `releases/latest` is a 404 and every tag carries zero
+  assets — so there is no release asset to pin. The updater uses **jsDelivr** instead, which has the
+  shape this section actually wanted: `data.jsdelivr.com` lists versions *and* declares a base64
+  SHA-256 per published file, `cdn.jsdelivr.net` serves the bytes. Metadata host and content host
+  are separate, so the digest is a claim about the file rather than a checksum over it. Swapping
+  the source later is a second `ReadabilityCataloguing` conformance and nothing else.
+- **Which version is installed lives on disk, not in `SettingsStoring`.** A `manifest.json` beside
+  the downloaded scripts. It is a property of *this device's* file system, and mirroring it through
+  iCloud would tell another device it was running a file it hasn't got.
+- **`ReadabilityLibrary.bundledVersion` and the file in `Resources/` move together.** Bumping one
+  without the other reports a version the app isn't running.
+- **The reader's full-text control is a `Button` with a `.contextMenu`, not a `Menu` with a
+  `primaryAction`.** The `Menu` form was built first and is unusable on macOS: AppKit has no long
+  press, a `Menu` opens only from its indicator, and `.menuStyle(.button)` in a 44×44 glass capsule
+  draws no indicator — so every remote service was unreachable there. `.contextMenu` is long-press
+  on iOS and right-click on macOS from one declaration.
+- **The calling protocol is `ArticleExtracting`; `ExtractionSource` is what the user picks.** The
+  latter is `FullTextService.allCases` filtered by `isUsable`, plus a `.local` case the
+  configuration enum doesn't have. `LocalReadabilityExtractor` deliberately doesn't conform to
+  `ArticleExtracting` — that protocol is `nonisolated` and `Sendable`, which suits the remote value
+  types, and local extraction has to stay on the main actor for the whole of its work.
+- **The reader's seam is `FullTextExtracting`**, so `ArticleReaderModel`'s tests drive the whole
+  extract-cache-toggle flow without a `WKWebView` — which the unit-test target cannot run at all.
+- **`Article.aiSummary` needs the setter `extractedHTML` just got.** `setAISummary(_:id:)` beside
+  `setExtractedHTML(_:id:)`, for the same reason and with the same re-upsert guarantee.
+- **`@Query` call sites introduced: none.**
+
 ---
 
 ### Chunk 9 — Apple Intelligence summary
@@ -437,7 +469,7 @@ Optional later addition, not in this chunk: a silent background *check* that bad
 - `FoundationModels`: `SystemLanguageModel.default.availability` gates the feature. Hide the button entirely when unavailable rather than showing a dead control, and distinguish the unavailable reasons (`deviceNotEligible`, `appleIntelligenceNotEnabled`, `modelNotReady`) in any message shown.
 - `LanguageModelSession(instructions:)` seeded with the user's configurable system prompt from Chunk 7 — `settings.aiSystemPrompt`, with `ReaderSettings.defaultAISystemPrompt` behind it and `resetAISystemPrompt()` on the Settings row. Already built and persisted; Chunk 9 only reads it.
 - Stream the response into the sheet via `streamResponse(to:)` so output appears progressively.
-- Cache to `Article.aiSummary`. Same as `extractedHTML`: no store setter yet, and the field survives a re-upsert. On-device only — no third-party API surface, per the notes.
+- Cache to `Article.aiSummary`. The field survives a re-upsert, and Chunk 8's `ArticleStore.setExtractedHTML(_:id:)` is the template for the setter this one still needs — same signature, same reason it isn't part of `upsert`. On-device only — no third-party API surface, per the notes.
 
 #### Length pre-check
 
@@ -471,7 +503,7 @@ Two things Chunk 7 leaves open for this chunk:
   predates Chunk 7 — reproduced against Chunk 6's committed code with the account sheet — and the
   likely fix is clearing Pane 2's list selection when the reader pops.
 
-Seventeen things Chunks 4 through 7 learned the hard way, so this chunk doesn't rediscover them:
+Twenty-three things Chunks 4 through 8 learned the hard way, so this chunk doesn't rediscover them:
 
 - **Assert frames, not screenshots, for the rotation case.** An XCUITest screenshot of a landscape device is captured unrotated with black margins and reads exactly like the layout bug being tested for. `app.frame` flipping 834×1210 → 1210×834 is the decisive check.
 - **A selectable `List` row merges its whole subtree into one accessibility element**, taking a nested button's identifier and label with it. Rows carrying a control need `.accessibilityElement(children: .contain)`, and Chunk 4's sidebar rows already do.
@@ -490,6 +522,12 @@ Seventeen things Chunks 4 through 7 learned the hard way, so this chunk doesn't 
 - **Assert on a theme by measuring the screen.** `XCUIScreen.main.screenshot().pngRepresentation` drawn into a 1×1 `CGContext` gives a mean colour, and light-vs-dark becomes a number. Nothing else about a theme change is assertable.
 - **`preferredColorScheme` is a preference, not an environment value.** It travels up to whatever hosts the view, and a sheet is hosted separately from the window's root — set it in one place and the other stays light. Pondscroll sets it on the `WindowGroup`'s content and on the sheet's.
 - **`⌘W` in a macOS UI test closes whichever window is key**, which was the main one, and the app then relaunches with no windows and every query empty. Close a specific window by its own close button; `⌘N` recovers a windowless app.
+- **AppKit reports empty accessibility labels for the rendered web document as well** as for a `Text` in a `List` row, so summing `staticTexts.label.count` gives 0 on macOS for a page visibly full of text. Element *count* under `reader.body` still moves and stands in. On iOS the label sum works and is document-wide rather than viewport-wide, which is why iPhone and iPad return identical numbers for the same article.
+- **A `Form` is lazy in *both* directions.** Chunk 7's finding covered rows below the fold; Chunk 8's Full Text section sits *above* the services section, so a `scrollTo` that only swipes up finds one and loses the other. Search both ways.
+- **A `Form` toggle can be present, enabled, hittable, and still ignore `.tap()`.** The identifier is on the `Toggle`, whose frame is the whole row, so the tap lands on the *label* — and a `Form` toggle only flips from its switch. Use `coordinate(withNormalizedOffset:)` at the trailing edge. This is the fourth XCUITest gesture that silently under-tests, after `swipeRight()`, the slider ends and the identifier traps.
+- **`typeText` of a repeated delete key does not clear a field.** Sixty deletes in one call removed a handful of characters and the rest of the typing appended to the remainder. Check the value after each keystroke, or `⌘A` then delete on macOS.
+- **`app.buttons[…]` misses a control whose element type changes with state.** Pondscroll's full-text control was a `Button` with no service configured and a `Menu` with one, and AppKit exposes those as different types — found on iOS, missed on macOS, same app. `descendants(matching: .any)[…].firstMatch` works everywhere; `XCUIElement.elementType` is the tell.
+- **Enumerating `app.buttons` while a menu is open throws** — "No matches found for Element at index N", because elements go away mid-enumeration. Keep diagnostics on stable queries.
 
 Live UI tests need credentials, and `#filePath` doesn't help — the UI test bundle runs on the simulator, where the repo doesn't exist. `xcodebuild` forwards host environment variables prefixed `TEST_RUNNER_` into the runner with the prefix stripped, so `TEST_RUNNER_PONDSCROLL_TEST_URL=…` arrives as `PONDSCROLL_TEST_URL`. Any such test must be `.serialized` or the target made non-parallel first — `PondscrollUITests` is still parallelizable, and two workers signing into one shared account is the Chunk 3 race again.
 
@@ -514,6 +552,10 @@ One known gap:
 - **No favicon-less feed.** All three feeds have icons, so Pane 1's icon fallback isn't covered by live data — Eric checked and hasn't got a feed without one. Covered synthetically in Chunk 4 by `FeedIconTests` and `FaviconLoaderTests`, which are the only coverage the fallback and the bad-bytes paths get anywhere.
 
 Category name spelling was a typo in the notes only; the FreshRSS side is correct. Fixtures still get generated from `tag/list` rather than transcribed, so the authoritative strings come from the API either way.
+
+**The API password is the `API Key` line in that file, not the `Password` line.** `ClientLogin`
+answers 401 for the latter; `.env.local` has always carried the right one. Chunk 8 lost time to
+reading the file top-to-bottom.
 
 Despite the file being gitignored, tests never hardcode credentials. The live integration suite reads `PONDSCROLL_TEST_URL`, `PONDSCROLL_TEST_USER` and `PONDSCROLL_TEST_PASSWORD` from the environment and skips cleanly when they're unset, so a fresh clone stays green and no secret can leak through a committed test file.
 

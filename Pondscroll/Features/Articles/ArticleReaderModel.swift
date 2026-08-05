@@ -24,18 +24,36 @@ final class ArticleReaderModel {
 
     private let articles: any ArticleStore
     private let queue: PendingOperationQueue
+    private let extractor: any FullTextExtracting
 
     private(set) var article: ArticleSnapshot?
     private(set) var failure: String?
+
+    /// Whether the body on screen is the extraction or the feed's own content.
+    ///
+    /// Set on open from whether an extraction is already cached: having
+    /// extracted an article once, coming back to it and getting the stub again
+    /// would be a regression rather than a choice.
+    private(set) var isShowingExtracted = false
+    private(set) var isExtracting = false
+    /// Kept apart from `failure`, which means "this article couldn't be opened"
+    /// and blanks the whole screen. A failed extraction leaves the original
+    /// perfectly readable.
+    private(set) var extractionFailure: String?
 
     /// Same guard as `ArticleListModel.load()`. The next-article button can
     /// retrigger `open(_:)` faster than the store answers, and the completion
     /// order isn't the order the calls were made in.
     private var loadToken = 0
 
-    init(articles: any ArticleStore, queue: PendingOperationQueue) {
+    init(
+        articles: any ArticleStore,
+        queue: PendingOperationQueue,
+        extractor: any FullTextExtracting
+    ) {
         self.articles = articles
         self.queue = queue
+        self.extractor = extractor
     }
 
     /// Loads an article and marks it read.
@@ -48,6 +66,8 @@ final class ArticleReaderModel {
         if article?.id != id {
             article = nil
             failure = nil
+            extractionFailure = nil
+            isShowingExtracted = false
         }
 
         do {
@@ -67,9 +87,84 @@ final class ArticleReaderModel {
             guard token == loadToken else { return }
             article = snapshot
             failure = nil
+            isShowingExtracted = snapshot.extractedHTML != nil
         } catch {
             guard token == loadToken else { return }
             failure = error.localizedDescription
+        }
+    }
+
+    // MARK: - Full text
+
+    /// The body the web view should be showing.
+    var bodyHTML: String {
+        guard let article else { return "" }
+        if isShowingExtracted, let extracted = article.extractedHTML { return extracted }
+        return article.contentHTML
+    }
+
+    /// What `ArticleWebView` reloads on.
+    ///
+    /// **Two values per article, not one.** Chunk 6 made the web view reload on
+    /// `documentID` and never on the HTML string, because the string changes
+    /// with every font-size tap and reloading for that would drop the scroll
+    /// position and re-request every image. Switching between the original and
+    /// the extraction is the one body change that *does* need a reload, so it
+    /// gets its own id.
+    var documentID: String {
+        guard let article else { return "" }
+        return isShowingExtracted ? "\(article.id)|extracted" : "\(article.id)|original"
+    }
+
+    var hasExtraction: Bool { article?.extractedHTML != nil }
+
+    /// Local first, then whatever remote services Settings has usable.
+    var availableSources: [ExtractionSource] { extractor.availableSources }
+
+    /// The bottom-bar button's primary tap.
+    ///
+    /// Toggles when there's something to toggle between, and otherwise runs the
+    /// on-device extractor — which is what "local extraction runs first" means
+    /// in practice. The remote services are a long-press away.
+    func toggleFullText() async {
+        if isShowingExtracted {
+            isShowingExtracted = false
+            extractionFailure = nil
+        } else if hasExtraction {
+            isShowingExtracted = true
+            extractionFailure = nil
+        } else {
+            await extract(using: .local)
+        }
+    }
+
+    /// Runs one extractor and caches what it returns.
+    ///
+    /// The result goes through `ArticleStore.setExtractedHTML` and the snapshot
+    /// is re-read, rather than being held in the view model: the cache is what
+    /// survives closing the reader, and re-reading is what keeps the two from
+    /// disagreeing. A failure leaves the original body showing and says why.
+    func extract(using source: ExtractionSource) async {
+        guard let current = article, !isExtracting else { return }
+        guard let url = current.url else {
+            extractionFailure = ExtractionError.noArticleURL.localizedDescription
+            return
+        }
+
+        isExtracting = true
+        extractionFailure = nil
+        defer { isExtracting = false }
+
+        do {
+            let extracted = try await extractor.extract(from: url, using: source)
+            try await articles.setExtractedHTML(extracted.html, id: current.id)
+            // The reader may have moved on to another article while this ran.
+            guard article?.id == current.id else { return }
+            article = try await articles.article(id: current.id) ?? current
+            isShowingExtracted = true
+        } catch {
+            guard article?.id == current.id else { return }
+            extractionFailure = error.localizedDescription
         }
     }
 

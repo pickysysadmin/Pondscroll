@@ -91,7 +91,24 @@ struct ArticleReaderView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            bottomBar
+            VStack(spacing: Spacing.small) {
+                // Above the bar rather than over the body: a failed extraction
+                // leaves the original perfectly readable, so it must not cover
+                // it. `failure` is the other thing — that one blanks the screen.
+                if let message = model.extractionFailure {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .font(Typography.syncStatus)
+                        .foregroundStyle(Palette.secondaryText)
+                        // Not `.fixedSize` vertically — see the headline above.
+                        .lineLimit(3)
+                        .padding(.horizontal, Spacing.medium)
+                        .padding(.vertical, Spacing.small)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(.horizontal, Spacing.large)
+                        .accessibilityIdentifier("reader.fullText.error")
+                }
+                bottomBar
+            }
         }
         .task(id: articleID) {
             await model.open(articleID)
@@ -158,11 +175,12 @@ struct ArticleReaderView: View {
     private func articleBody(for article: ArticleSnapshot?) -> some View {
         if let article {
             ArticleWebView(
-                // Chunk 8's original/extracted toggle becomes a second value
-                // here, which is what makes it reload rather than restyle.
-                documentID: article.id,
+                // Two values per article: `…|original` and `…|extracted`. That
+                // is what makes the full-text toggle reload the body while a
+                // font change still only restyles it.
+                documentID: model.documentID,
                 html: ReaderDocument.html(
-                    body: article.contentHTML,
+                    body: model.bodyHTML,
                     typography: settings.typography,
                     isDark: colorScheme == .dark
                 ),
@@ -197,20 +215,7 @@ struct ArticleReaderView: View {
 
             Spacer(minLength: 0)
 
-            // Stubbed: `Article.extractedHTML` exists but the store has no
-            // setter for it, and extraction itself is Chunk 8. Shown disabled
-            // rather than hidden so the bar doesn't change shape when it lands.
-            Button {} label: {
-                Image(systemName: "doc.plaintext")
-                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .disabled(true)
-            .foregroundStyle(Palette.tertiaryText)
-            .accessibilityLabel("Full text")
-            .accessibilityHint("Available once full-text extraction is built.")
-            .accessibilityIdentifier("reader.bar.fullText")
+            fullTextButton
 
             Spacer(minLength: 0)
 
@@ -238,6 +243,95 @@ struct ArticleReaderView: View {
         .padding(.bottom, Spacing.small)
         // No identifier on this container: one here would overwrite every
         // button's, exactly as it did in Pane 2's bar.
+    }
+
+    // MARK: Full text
+
+    /// Tap runs the on-device extractor, or toggles once there's an extraction
+    /// to toggle to. Long-press picks a different extractor.
+    ///
+    /// A plain `Button` with a `.contextMenu`, **not a `Menu` with a
+    /// `primaryAction`.** The `Menu` form was tried first and is unusable on the
+    /// Mac: AppKit has no long press, a `Menu` there opens only from its
+    /// indicator, and `.menuStyle(.button)` inside a 44×44 glass capsule draws
+    /// no indicator at all — so the click just re-ran the primary action and
+    /// every remote service was unreachable. Verified by driving all three: the
+    /// menu opened on both simulators and never on the Mac, for the same code.
+    ///
+    /// `.contextMenu` is long-press on iOS and right-click on macOS from one
+    /// declaration, and it leaves the bar exactly the shape it was.
+    ///
+    /// The menu is attached only when a remote service is configured: with
+    /// nothing to choose between, an empty menu is worse than none.
+    private var fullTextButton: some View {
+        Button {
+            Task { await model.toggleFullText() }
+        } label: {
+            fullTextLabel
+        }
+        .buttonStyle(.plain)
+        .modifier(FullTextButtonChrome(model: model))
+        .contextMenu {
+            if !remoteSources.isEmpty {
+                ForEach(model.availableSources) { source in
+                    Button {
+                        Task { await model.extract(using: source) }
+                    } label: {
+                        Label(source.displayName, systemImage: source.systemImage)
+                    }
+                    .accessibilityIdentifier("reader.fullText.\(source.id)")
+                }
+                if model.isShowingExtracted {
+                    Button("Show Original") {
+                        Task { await model.toggleFullText() }
+                    }
+                    .accessibilityIdentifier("reader.fullText.original")
+                }
+            }
+        }
+    }
+
+    /// Only the remotes: `.local` is always available and is the primary action,
+    /// so it never decides whether a menu is worth showing.
+    private var remoteSources: [ExtractionSource] {
+        model.availableSources.filter { $0 != .local }
+    }
+
+    @ViewBuilder
+    private var fullTextLabel: some View {
+        Group {
+            if model.isExtracting {
+                ProgressView()
+                    #if os(macOS)
+                    .controlSize(.small)
+                    #endif
+            } else {
+                Image(systemName: model.isShowingExtracted ? "doc.plaintext.fill" : "doc.plaintext")
+            }
+        }
+        .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+        .contentShape(.rect)
+    }
+
+    /// The state that has to be identical on both shapes of the button, in one
+    /// place so they can't drift.
+    private struct FullTextButtonChrome: ViewModifier {
+        let model: ArticleReaderModel
+
+        private var isDisabled: Bool {
+            model.article?.url == nil || model.isExtracting
+        }
+
+        func body(content: Content) -> some View {
+            content
+                .disabled(isDisabled)
+                .foregroundStyle(
+                    isDisabled ? Palette.tertiaryText
+                        : model.isShowingExtracted ? Palette.accent : Palette.secondaryText
+                )
+                .accessibilityLabel(model.isShowingExtracted ? "Show original" : "Full text")
+                .accessibilityIdentifier("reader.bar.fullText")
+        }
     }
 
     @ViewBuilder

@@ -17,16 +17,21 @@ struct ArticleReaderModelTests {
     private struct Harness {
         let store: SwiftDataStore
         let queue: PendingOperationQueue
+        let extractor: FakeFullTextExtractor
         let model: ArticleReaderModel
     }
 
     private func harness() throws -> Harness {
         let store = try makeTestStore()
         let queue = PendingOperationQueue(articles: store, operations: store)
+        // The real extractor drives a `WKWebView` for its local case, which this
+        // target cannot run at all — see `FakeFullTextExtractor`.
+        let extractor = FakeFullTextExtractor()
         return Harness(
             store: store,
             queue: queue,
-            model: ArticleReaderModel(articles: store, queue: queue)
+            extractor: extractor,
+            model: ArticleReaderModel(articles: store, queue: queue, extractor: extractor)
         )
     }
 
@@ -170,5 +175,142 @@ struct ArticleReaderModelTests {
 
         // The read article sits between them in the cache and is skipped.
         #expect(ArticleReaderModel.next(after: first, in: groups(unreadOnly)) == thirdUnread)
+    }
+
+    // MARK: - Full text
+
+    private func seedWithURL(_ store: SwiftDataStore, _ number: Int64) async throws -> String {
+        let id = Sample.itemID(number)
+        try await store.upsert([
+            Sample.item(
+                id: id,
+                url: "https://example.com/article/\(number)",
+                body: "<p>the feed's short stub</p>"
+            )
+        ])
+        return id
+    }
+
+    @Test("Tapping full text with nothing cached runs the on-device extractor")
+    func firstTapExtractsLocally() async throws {
+        let harness = try harness()
+        let id = try await seedWithURL(harness.store, 1)
+        await harness.model.open(id)
+
+        #expect(!harness.model.isShowingExtracted)
+        await harness.model.toggleFullText()
+
+        #expect(harness.extractor.calls.map(\.source) == [.local])
+        #expect(harness.model.isShowingExtracted)
+        #expect(harness.model.bodyHTML == "<p>extracted</p>")
+    }
+
+    /// The result has to reach the cache, not just the view model — that is what
+    /// survives closing the reader.
+    @Test("An extraction is written through the store")
+    func extractionIsCached() async throws {
+        let harness = try harness()
+        let id = try await seedWithURL(harness.store, 1)
+        await harness.model.open(id)
+        await harness.model.extract(using: .local)
+
+        let stored = try await harness.store.article(id: id)
+        #expect(stored?.extractedHTML == "<p>extracted</p>")
+        #expect(harness.model.article?.extractedHTML == "<p>extracted</p>")
+    }
+
+    /// Chunk 6 made `ArticleWebView` reload on `documentID` and never on the
+    /// HTML string, so the toggle only reloads if it moves this value.
+    @Test("The document id differs between the original and the extraction")
+    func documentIDFlips() async throws {
+        let harness = try harness()
+        let id = try await seedWithURL(harness.store, 1)
+        await harness.model.open(id)
+
+        let original = harness.model.documentID
+        await harness.model.extract(using: .local)
+        let extracted = harness.model.documentID
+
+        #expect(original != extracted)
+        #expect(original.hasPrefix(id))
+        #expect(extracted.hasPrefix(id))
+    }
+
+    @Test("Tapping again goes back to the feed's own content, and back once more")
+    func togglesBothWays() async throws {
+        let harness = try harness()
+        let id = try await seedWithURL(harness.store, 1)
+        await harness.model.open(id)
+        await harness.model.extract(using: .local)
+
+        await harness.model.toggleFullText()
+        #expect(!harness.model.isShowingExtracted)
+        #expect(harness.model.bodyHTML == "<p>the feed's short stub</p>")
+
+        await harness.model.toggleFullText()
+        #expect(harness.model.isShowingExtracted)
+        // Once cached, toggling back doesn't extract again.
+        #expect(harness.extractor.calls.count == 1)
+    }
+
+    /// Having extracted an article once, coming back to the stub would be a
+    /// regression rather than a choice.
+    @Test("Reopening an article that was extracted shows the extraction")
+    func reopeningShowsTheExtraction() async throws {
+        let harness = try harness()
+        let first = try await seedWithURL(harness.store, 1)
+        let second = try await seedWithURL(harness.store, 2)
+
+        await harness.model.open(first)
+        await harness.model.extract(using: .local)
+
+        await harness.model.open(second)
+        #expect(!harness.model.isShowingExtracted)
+
+        await harness.model.open(first)
+        #expect(harness.model.isShowingExtracted)
+        #expect(harness.extractor.calls.count == 1)
+    }
+
+    @Test("A chosen remote service is the one called")
+    func remoteSourceIsHonoured() async throws {
+        let harness = try harness()
+        harness.extractor.availableSources = [.local, .remote(.fiveFilters)]
+        let id = try await seedWithURL(harness.store, 1)
+        await harness.model.open(id)
+
+        await harness.model.extract(using: .remote(.fiveFilters))
+        #expect(harness.extractor.calls.map(\.source) == [.remote(.fiveFilters)])
+        #expect(harness.model.availableSources == [.local, .remote(.fiveFilters)])
+    }
+
+    /// A failed extraction must leave the original readable — which is why this
+    /// sets `extractionFailure` and not `failure`, the one that blanks the
+    /// whole screen.
+    @Test("A failed extraction leaves the original body showing")
+    func failureKeepsTheOriginal() async throws {
+        let harness = try harness()
+        harness.extractor.result = .failure(ExtractionError.noArticleFound)
+        let id = try await seedWithURL(harness.store, 1)
+        await harness.model.open(id)
+
+        await harness.model.toggleFullText()
+
+        #expect(harness.model.extractionFailure != nil)
+        #expect(harness.model.failure == nil)
+        #expect(!harness.model.isShowingExtracted)
+        #expect(harness.model.bodyHTML == "<p>the feed's short stub</p>")
+    }
+
+    @Test("An article with no link says so rather than calling an extractor")
+    func noURLIsRefusedEarly() async throws {
+        let harness = try harness()
+        let id = try await seed(harness.store, 1)
+        await harness.model.open(id)
+
+        await harness.model.toggleFullText()
+
+        #expect(harness.extractor.calls.isEmpty)
+        #expect(harness.model.extractionFailure != nil)
     }
 }

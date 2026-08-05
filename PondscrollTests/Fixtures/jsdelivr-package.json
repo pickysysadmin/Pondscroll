@@ -1,0 +1,76 @@
+{
+	"type": "npm",
+	"name": "@mozilla/readability",
+	"tags": {
+		"latest": "0.6.0"
+	},
+	"versions": [
+		{
+			"version": "0.6.0",
+			"links": {
+				"self": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.6.0",
+				"entrypoints": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.6.0/entrypoints",
+				"stats": "https://data.jsdelivr.com/v1/stats/packages/npm/@mozilla/readability@0.6.0"
+			}
+		},
+		{
+			"version": "0.5.0",
+			"links": {
+				"self": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.5.0",
+				"entrypoints": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.5.0/entrypoints",
+				"stats": "https://data.jsdelivr.com/v1/stats/packages/npm/@mozilla/readability@0.5.0"
+			}
+		},
+		{
+			"version": "0.4.4",
+			"links": {
+				"self": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.4.4",
+				"entrypoints": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.4.4/entrypoints",
+				"stats": "https://data.jsdelivr.com/v1/stats/packages/npm/@mozilla/readability@0.4.4"
+			}
+		},
+		{
+			"version": "0.4.3",
+			"links": {
+				"self": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.4.3",
+				"entrypoints": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.4.3/entrypoints",
+				"stats": "https://data.jsdelivr.com/v1/stats/packages/npm/@mozilla/readability@0.4.3"
+			}
+		},
+		{
+			"version": "0.4.2",
+			"links": {
+				"self": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.4.2",
+				"entrypoints": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.4.2/entrypoints",
+				"stats": "https://data.jsdelivr.com/v1/stats/packages/npm/@mozilla/readability@0.4.2"
+			}
+		},
+		{
+			"version": "0.4.1",
+			"links": {
+				"self": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.4.1",
+				"entrypoints": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.4.1/entrypoints",
+				"stats": "https://data.jsdelivr.com/v1/stats/packages/npm/@mozilla/readability@0.4.1"
+			}
+		},
+		{
+			"version": "0.4.0",
+			"links": {
+				"self": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.4.0",
+				"entrypoints": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.4.0/entrypoints",
+				"stats": "https://data.jsdelivr.com/v1/stats/packages/npm/@mozilla/readability@0.4.0"
+			}
+		},
+		{
+			"version": "0.3.0",
+			"links": {
+				"self": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.3.0",
+				"entrypoints": "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@0.3.0/entrypoints",
+				"stats": "https://data.jsdelivr.com/v1/stats/packages/npm/@mozilla/readability@0.3.0"
+			}
+		}
+	],
+	"links": {
+		"stats": "https://data.jsdelivr.com/v1/stats/packages/npm/@mozilla/readability"
+	}
+}

@@ -882,3 +882,179 @@ recorded for Chunk 10; the fix is likely clearing the list selection when the re
   make a live UI test usable.
 - `FakeKeyValueStore` in `PondscrollTests/Support/SettingsSupport.swift` records every key ever
   written, which is what the credential checks assert on.
+
+---
+
+## Chunk 8 — Full-text extraction ✅ 2026-08-05
+
+**Landed** — on-device Mozilla Readability, the three self-hosted services behind it, the manual
+Readability updater with a real SHA-256 gate, and the reader's original/extracted toggle.
+
+| File | Contents |
+|---|---|
+| `Extraction/ArticleExtracting.swift` | `ExtractedArticle`, `ArticleExtracting`, `ExtractionError`, `ExtractionSource` |
+| `Extraction/LocalReadability.swift` | `LocalReadabilityExtractor` and its offscreen `WKWebView` load observer |
+| `Extraction/RemoteExtractionService.swift` | One type, three request shapes, one union response |
+| `Extraction/FullTextExtractor.swift` | `FullTextExtracting` + the concrete chooser |
+| `Extraction/ReadabilityLibrary.swift` | Script storage, jsDelivr catalogue, install, rollback |
+| `Networking/ServiceKeyStore.swift` | `ServiceKeyStoring` + `KeychainServiceKeyStore` |
+| `Resources/Readability.js` | Mozilla Readability 0.6.0, Apache 2.0, the permanent floor |
+
+`ArticleStore` gained `setExtractedHTML(_:id:)`. `ArticleReaderModel` gained the extraction state
+machine and `documentID` / `bodyHTML`. `AppEnvironment` gained `extraction` and `serviceKeys`.
+`SettingsView`'s full-text rows are live and its services section grew a Full-Text RSS key row.
+
+**The plan named an API that doesn't exist**
+
+`mozilla/readability` publishes **no GitHub releases at all** — `releases/latest` answers 404 and
+every tag carries zero assets — so there was no "pinned release asset" to download or verify.
+Replaced with jsDelivr, which has the shape the plan actually wanted: `data.jsdelivr.com` lists
+versions *and* declares a base64 SHA-256 per published file, and `cdn.jsdelivr.net` serves the
+bytes. Two hosts, so the digest is a claim made about the file rather than a checksum computed
+over it. Verified by hand before building: the declared hash for
+`@mozilla/readability@0.6.0/Readability.js` equals `openssl dgst -sha256` of what the CDN serves,
+byte for byte.
+
+**What unit tests can cover, decided before building**
+
+Chunk 6 established that a `WKWebView` cannot be driven from `PondscrollTests`, and local
+extraction *is* an offscreen `WKWebView` load. So the split was chosen up front rather than
+discovered:
+
+- **Unit-tested (51 new tests):** the three services' request shapes and response decoding against
+  fixtures recorded off the dev instance; the API-key parameter and its absence on the other two;
+  `https`-only rejection at both ends; digest match → install, mismatch → refuse, truncated body →
+  refuse, 503 → refuse; rollback to the previous version and to the bundled floor; jsDelivr
+  metadata decoding; `setExtractedHTML` and its survival across a re-upsert; the reader's
+  extract-cache-toggle flow against a fake extractor including the `documentID` flip; the Keychain
+  key store; which services reach the menu.
+- **Only provable in the running app:** that local Readability recovers a partial-text body. Done
+  as a temporary XCUITest, since deleted.
+- **Deliberately not written:** the plan's "saved HTML fixtures from partial-text feeds, asserting
+  extraction recovers the body". Those fixtures would have had no runner. The recorded *service*
+  responses are the fixtures that earn their place instead.
+
+**Verified**
+
+- Builds clean, zero warnings: macOS, iPad Pro 11-inch (M5), iPhone 17 Pro.
+- 328 unit tests pass on all three (51 new). 5 UI tests on the simulators, 4 on macOS.
+- Live against `rss.fizi.ca` on both simulators **and macOS**, as a temporary XCUITest since
+  deleted:
+  - **Local extraction recovers the article.** Rendered-text length on the same article: 1080 →
+    2679 (Ars), 221 → 4399 and 364 → 1767 (Bleeping Computer), 942 → 5267. On macOS a screenshot
+    from inside the test is what showed it, because AppKit reports empty labels for the rendered
+    body — see below.
+  - **The toggle is exactly reversible.** 1080 → 2679 → 1080 → 2679 across taps, with the button's
+    accessibility label flipping `Full text` ↔ `Show original` each time.
+  - **Update and rollback, end to end, over the real network.** `0.5.0 (Bundled)` → "Version 0.6.0
+    is available." → download from `cdn.jsdelivr.net`, SHA-256 verified, "Updated to 0.6.0." →
+    version row `0.6.0` → "Roll Back to Bundled" → `0.5.0 (Bundled)`. On all three platforms.
+    `bundledVersion` was temporarily set to `0.5.0` for these runs so 0.6.0 counted as newer, and
+    put back to `0.6.0` afterwards — the bundled *file* was 0.6.0 throughout.
+  - **Full-Text RSS against local, on the same article.** Ars "Texas halts data center
+    connections": feed stub 1213 → FiveFilters 8304, local Readability 2345. That gap is not a
+    defect: the same Mozilla engine running server-side at `readability.fizi.ca` answers 2410 on
+    that URL, so Pondscroll's on-device extraction is faithful to upstream and FiveFilters simply
+    has an Ars-specific site config. A short Ars piece (`EVgo`, whole page ~3975 characters) came
+    back at 1450 against readability-js's 1508 — again matching, and correctly so.
+  - **The API key row is Full-Text RSS's alone.** `settings.service.mercury.key` does not exist.
+    The field's value read back as the placeholder, never a key.
+  - **Nothing was left configured**, and the dev account was restored: 66 items, 66 unread, the
+    same as before the chunk. (The plan said 53; the feeds have published since.)
+
+**The API key is in the Keychain, and Settings can't read it back**
+
+`KeychainServiceKeyStore` writes one generic-password item per service under
+`ca.fizi.Pondscroll.serviceKey` — a different `kSecAttrService` from `KeychainCredentialStore`'s,
+so clearing the account can't take service keys with it. The settings row binds to
+`hasKey(for:)`, which asks the Keychain for the item's **attributes** and never passes
+`kSecReturnData`; the secret is not copied into the view layer at all. `key(for:)` exists and has
+exactly one caller — `FullTextExtractor`, immediately before the request that needs it. The
+`SecureField` starts empty on every appearance and is cleared after a save, so what's on screen is
+what the user is typing.
+
+Checked on the real machine after the live run: the Mac's `Honk-Tech.Pondscroll` defaults hold
+`appearance.theme`, `cache.retentionDays`, `lastSyncedAt`, `reader.fontFamily`, `reader.fontSize`
+and nothing matching `passw|token|secret|auth|credential`. `ReaderSettings.Key.synced` is
+unchanged at 11 keys, and `keysAreNotSettings` pins that no key of any kind was added to it.
+
+**Two defects the verification found, both fixed**
+
+- **On macOS the remote services were unreachable.** The first build used a SwiftUI `Menu` with a
+  `primaryAction` — tap runs local, long-press picks a service. AppKit has no long press, a `Menu`
+  there opens only from its indicator, and `.menuStyle(.button)` inside a 44×44 glass capsule
+  draws no indicator at all, so the click just re-ran the primary action and no remote service
+  could ever be chosen. Proved by driving all three: the menu opened on both simulators and never
+  on the Mac, for the same code. Replaced with a plain `Button` plus `.contextMenu`, which is
+  long-press on iOS and right-click on macOS from one declaration and leaves the bar the shape it
+  was. `XCUIElement.elementType` was the tell — 16 (`menuButton`) where a `Menu` rendered, 9
+  (`button`) where the plain one did.
+- **A `Form` toggle can be present, enabled, hittable, and still not respond to `.tap()`.** Three
+  runs "tapped" the Full-Text RSS switch without moving it. The identifier is on the `Toggle`,
+  whose frame is the whole row, so `.tap()` lands on the *label* — and a `Form` toggle only flips
+  from its switch. `coordinate(withNormalizedOffset:)` at the trailing edge is what moves it. This
+  is the harness, not the app, but it would have silently under-verified the whole remote path.
+
+**A finding that reads like a regression and isn't**
+
+On one Ars article local extraction *shrank* the rendered text, 1531 → 1450. The article is
+genuinely that short — its whole page carries ~3975 characters and server-side readability-js
+extracts 1508 — so the feed's stub was already nearly the entire piece. Worth knowing before
+someone reads a single shrinking number as a broken extractor.
+
+**Extraction is quieter than the reader**
+
+The page's own JavaScript never runs (`allowsContentJavaScript = false`; `evaluateJavaScript` is
+unaffected), a compiled `WKContentRuleList` blocks every subresource, the data store is
+`.nonPersistent()` matching the reader's, and the navigation delegate allows only the main-frame
+`loadHTMLString` that starts the load. Reading an article's text doesn't announce itself to a
+dozen third parties, and it's faster for the same reason.
+
+**`@Query` call sites introduced: none.** The reader still reaches one article through
+`ArticleStore.article(id:)`, and the extraction is written through `setExtractedHTML`.
+
+**Notes for the next chunk**
+
+- **`Article.aiSummary` needs the same treatment `extractedHTML` just got.** Add
+  `setAISummary(_:id:)` beside `setExtractedHTML(_:id:)` on `ArticleStore`; the field already
+  survives a re-upsert for the same reason, because `Article.apply` doesn't touch it.
+- **`FullTextService` is Chunk 7's configuration enum and `ExtractionSource` is the reader's
+  choice.** They are not the same list — the second has a `.local` case. If Chunk 9 adds a
+  summarize control to the bar, it needs neither.
+- **The bottom bar is now four controls and one of them carries a `.contextMenu`.** Adding a fifth
+  is a spacing question, not a structural one.
+- **`ReadabilityLibrary.bundledVersion` and the file in `Resources/` move together.** Bumping one
+  without the other reports a version the app isn't running.
+- **The Readability manifest is on disk, not in `SettingsStoring`.** Which build is installed is a
+  property of *this device's* file system, and mirroring it through iCloud would tell another
+  device it was running a file it hasn't got.
+
+**Testing notes**
+
+- **AppKit reports empty accessibility labels for the rendered web document too**, not just for a
+  `Text` in a `List` row. Summing `staticTexts.label.count` gives 0 on macOS for a page that is
+  visibly full of text. Element *count* under `reader.body` still moves (4 → 70) and stands in;
+  the screenshot is what actually settles it. On iOS the label sum works and is document-wide
+  rather than viewport-wide — iPhone and iPad returned identical numbers for the same article.
+- **A `Form` is lazy in *both* directions.** Chunk 7 learned that a row below the fold doesn't
+  exist; Chunk 8's Full Text section sits *above* the services section, so a `scrollTo` that only
+  swipes up finds one and loses the other. Search both ways.
+- **`typeText` of a repeated delete key doesn't clear a field.** Sixty deletes in one call removed
+  a handful of characters and the rest of the typing appended to what was left, producing
+  `https://rss-ft.fizi.carss-ft.fizi.ca`. Check the value after each keystroke, or `⌘A` then
+  delete on macOS.
+- **A live walkthrough that runs against the app's real defaults inherits the previous run's
+  state.** That is what made the field-clearing bug matter at all. `xcrun simctl spawn <device>
+  defaults delete Honk-Tech.Pondscroll <key>` resets a simulator between runs.
+- **`app.buttons[…]` is not enough for a control whose type changes with state.** The full-text
+  control was a `Button` with no service configured and a `Menu` with one, and AppKit exposes those
+  as different element types — so a `.buttons` query found it on iOS and missed it on macOS, for
+  the same app. `descendants(matching: .any)[…].firstMatch` works everywhere.
+- **Enumerating `app.buttons` while a menu is open throws.** "No matches found for Element at index
+  14" — elements go away mid-enumeration. Keep diagnostics on stable queries.
+- The temporary walkthrough was deleted, same as Chunks 4–7. `-parallel-testing-enabled NO` and
+  `TEST_RUNNER_`-prefixed variables are still what make a live UI test usable, and the transient
+  *"Application failed preflight checks … Busy"* still just needs a re-run (or a simulator reboot).
+- **The dev instance's API password is the `API Key` line in `docs/DEV_INSTANCE.md`, not the
+  `Password` line.** `ClientLogin` answers 401 for the latter. `.env.local` has always had this
+  right; a session reading the doc top-to-bottom will not.

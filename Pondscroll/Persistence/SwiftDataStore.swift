@@ -124,6 +124,13 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
         try modelContext.save()
     }
 
+    func setExtractedHTML(_ html: String?, id: String) throws {
+        guard let canonical = ItemIdentifier.canonical(id),
+              let article = try articles(withIDs: [canonical])[canonical] else { return }
+        article.extractedHTML = html
+        try modelContext.save()
+    }
+
     func existingIDs(among ids: [String]) throws -> Set<String> {
         let canonical = ids.compactMap(ItemIdentifier.canonical)
         guard !canonical.isEmpty else { return [] }
