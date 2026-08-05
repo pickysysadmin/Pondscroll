@@ -1,0 +1,199 @@
+//
+//  SyncEngine.swift
+//  Pondscroll
+//
+
+import Foundation
+
+/// What one `sync()` did.
+nonisolated struct SyncReport: Sendable, Equatable {
+    /// Queued operations the server accepted.
+    var pushedOperations = 0
+    /// Operations still queued afterwards. Non-zero means a push failed.
+    var pendingOperations = 0
+    /// Why the push stopped, if it did. The pull ran regardless.
+    var pushFailure: String?
+
+    /// Unread ids the server returned.
+    var serverUnreadCount = 0
+    /// True when the ids pull hit its ceiling. The list is then the newest
+    /// `maxUnreadIDs` rather than the whole unread set, and read-by-absence is
+    /// suppressed for the sync — see `reconcile`.
+    var isTruncated = false
+
+    /// Article bodies fetched and written.
+    var fetchedArticles = 0
+    /// Articles the server said were read that this device still had unread.
+    var markedRead = 0
+    /// Articles the server said were unread that this device had read.
+    var markedUnread = 0
+
+    var didPushFail: Bool { pushFailure != nil }
+}
+
+/// Pushes local changes, then makes the local cache match the server.
+///
+/// **Id-diff, never `ot`.** Every sync pulls the full list of unread item ids
+/// and treats it as the authoritative unread set; bodies are fetched only for
+/// ids the store doesn't already have. An `ot`-bounded pull looks cheaper and is
+/// wrong — it never sees a newly subscribed feed's back catalogue, an article
+/// re-marked unread at any age, or an article a server-side filter moved back
+/// into the unread set. This is settled; see the implementation plan.
+actor SyncEngine {
+
+    /// Ids per `stream/items/contents` round trip. The client batches at the
+    /// same size internally; the engine batches too so that memory stays bounded
+    /// on a first sync of tens of thousands of articles, and so a failure
+    /// halfway through leaves the batches before it already saved.
+    static let contentBatchSize = 100
+
+    private let api: any GReaderAPI
+    private let articles: any ArticleStore
+    private let feeds: any FeedStore
+    private let queue: PendingOperationQueue
+    private let pruner: CachePruner?
+    private let maxUnreadIDs: Int
+    private let pageSize: Int
+
+    init(
+        api: any GReaderAPI,
+        articles: any ArticleStore,
+        feeds: any FeedStore,
+        queue: PendingOperationQueue,
+        pruner: CachePruner? = nil,
+        maxUnreadIDs: Int = GReaderClient.maxUnreadIDs,
+        pageSize: Int = GReaderClient.defaultPageSize
+    ) {
+        self.api = api
+        self.articles = articles
+        self.feeds = feeds
+        self.queue = queue
+        self.pruner = pruner
+        self.maxUnreadIDs = maxUnreadIDs
+        self.pageSize = pageSize
+    }
+
+    /// One full synchronisation.
+    ///
+    /// Push runs first and its failures are reported rather than thrown. Pull
+    /// failures throw: a half-applied pull is the caller's problem to surface,
+    /// and everything written before the failure is already committed.
+    @discardableResult
+    func sync(now: Date = .now) async throws -> SyncReport {
+        var report = SyncReport()
+
+        // Push before pull. FreshRSS is the source of truth and the pull
+        // overwrites local read state, so an unpushed local change would be
+        // silently discarded if the order were reversed.
+        let push = await queue.drain(pushingTo: api)
+        report.pushedOperations = push.pushed
+        report.pendingOperations = push.remaining
+        report.pushFailure = push.failure
+
+        try await pullFeedTree()
+        let pull = try await pullUnreadIDs(into: &report)
+        try await fetchMissingBodies(for: pull.ids, into: &report)
+        try await reconcile(serverUnread: pull, into: &report)
+
+        try await pruner?.prune(now: now)
+
+        return report
+    }
+
+    // MARK: - Pull
+
+    /// `tag/list` then `subscription/list`, in that order.
+    ///
+    /// Both are replace-not-merge — the server owns the tree, so a folder or
+    /// subscription deleted there disappears here, and an unsubscribed feed
+    /// takes its articles with it. That's what makes the order load-bearing:
+    /// run them the other way round and every feed briefly points at a
+    /// `categoryID` that no longer exists.
+    private func pullFeedTree() async throws {
+        try await feeds.replaceCategories(from: api.tags())
+        try await feeds.replaceFeeds(from: api.subscriptions())
+    }
+
+    /// The authoritative unread set.
+    ///
+    /// `unread-count` is deliberately not consulted, here or anywhere: one
+    /// article read and one arriving leaves the total unchanged, so using it to
+    /// skip the pull loses both changes.
+    private func pullUnreadIDs(into report: inout SyncReport) async throws -> ItemIDList {
+        let pull = try await api.allItemIDs(
+            in: .readingList,
+            excluding: .read,
+            pageSize: pageSize,
+            maximum: maxUnreadIDs
+        )
+        report.serverUnreadCount = pull.ids.count
+        report.isTruncated = pull.isTruncated
+        return pull
+    }
+
+    /// Bodies for the ids the store doesn't have — the additive half of the diff.
+    private func fetchMissingBodies(for serverIDs: [String], into report: inout SyncReport) async throws {
+        let cached = try await articles.existingIDs(among: serverIDs)
+        let missing = serverIDs.filter { !cached.contains($0) }
+
+        for start in stride(from: 0, to: missing.count, by: Self.contentBatchSize) {
+            let batch = Array(missing[start..<min(start + Self.contentBatchSize, missing.count)])
+            let items = try await api.contents(ids: batch)
+            try await articles.upsert(items)
+            report.fetchedArticles += items.count
+        }
+    }
+
+    /// Makes local read state match the server's.
+    ///
+    /// `upsert` will not do this — it deliberately leaves read state alone on an
+    /// article already cached, because a content fetch can carry a server view
+    /// that predates a local tap. Read state moves through `setRead` only, and
+    /// this is where it's called.
+    private func reconcile(serverUnread pull: ItemIDList, into report: inout SyncReport) async throws {
+        let serverIDs = Set(pull.ids)
+
+        // Articles carrying a queued operation are left out of both halves. Push
+        // ran first, so anything still in the queue is a push that *failed*, and
+        // the server's answer therefore predates the user's change. Acting on it
+        // would revert them.
+        let excluded = Set(
+            try await queue.pending().compactMap { operation -> String? in
+                switch operation.kind {
+                case .markRead, .markUnread: operation.targetID
+                case .markAllRead: nil
+                }
+            }
+        )
+
+        let localUnread = try await articles.unreadIDs()
+
+        // Present in the server's unread set but read here: marked unread on
+        // another device. Without this the article never comes back — it's
+        // already cached, so no body fetch touches it, and `upsert` wouldn't
+        // change its read state if it did.
+        let cached = try await articles.existingIDs(among: pull.ids)
+        let toMarkUnread = cached.subtracting(localUnread).subtracting(excluded)
+        if !toMarkUnread.isEmpty {
+            try await articles.setRead(Array(toMarkUnread), false)
+            report.markedUnread = toMarkUnread.count
+        }
+
+        // Absent from the server's unread set but unread here: read elsewhere.
+        // Without this, marking an article read on another device never reaches
+        // Pondscroll and Pane 1's counts drift upward forever.
+        //
+        // Only sound when the list is complete. A truncated pull is missing the
+        // *oldest* unread ids — `r=n` guarantees that much — and treating their
+        // absence as "read" would silently mark read everything past the
+        // ceiling. Skip the pass instead; the next sync with a smaller unread
+        // set picks it up.
+        guard !pull.isTruncated else { return }
+
+        let toMarkRead = localUnread.subtracting(serverIDs).subtracting(excluded)
+        if !toMarkRead.isEmpty {
+            try await articles.setRead(Array(toMarkRead), true)
+            report.markedRead = toMarkRead.count
+        }
+    }
+}

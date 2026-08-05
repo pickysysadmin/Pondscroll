@@ -17,7 +17,7 @@ import SwiftData
 /// share a container, and queries like `unreadCounts()` and a category-scoped
 /// article fetch have to join across them in a single context.
 @ModelActor
-actor SwiftDataStore: ArticleStore, FeedStore {
+actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
 
     /// Ceiling on ids per `IN`-style predicate. A sync can hand over tens of
     /// thousands of ids at once, and one predicate that wide is slower than
@@ -27,24 +27,7 @@ actor SwiftDataStore: ArticleStore, FeedStore {
     // MARK: - Articles
 
     func articles(matching query: ArticleQuery) throws -> [ArticleSnapshot] {
-        let scopeFeedIDs: [String]
-        // Captured inverted so the predicate only ever negates a key path, not
-        // a captured value.
-        let anyFeed: Bool
-
-        switch query.scope {
-        case .all:
-            anyFeed = true
-            scopeFeedIDs = []
-        case .feed(let feedID):
-            anyFeed = false
-            scopeFeedIDs = [feedID]
-        case .category(let categoryID):
-            anyFeed = false
-            // An empty category yields an empty list rather than everything.
-            scopeFeedIDs = try feedIDs(inCategory: categoryID)
-        }
-
+        let (anyFeed, scopeFeedIDs) = try resolve(query.scope)
         let anyReadState = query.readFilter == .all
 
         var descriptor = FetchDescriptor<Article>(
@@ -147,11 +130,31 @@ actor SwiftDataStore: ArticleStore, FeedStore {
         return Set(try articles(withIDs: canonical).keys)
     }
 
-    func unreadIDs() throws -> Set<String> {
-        var descriptor = FetchDescriptor<Article>(predicate: #Predicate { !$0.isRead })
+    func unreadIDs(inScope scope: ArticleQuery.Scope) throws -> Set<String> {
+        let (anyFeed, scopeFeedIDs) = try resolve(scope)
+        var descriptor = FetchDescriptor<Article>(
+            predicate: #Predicate<Article> { article in
+                (anyFeed || scopeFeedIDs.contains(article.feedID)) && !article.isRead
+            }
+        )
         // Bodies are the bulk of an article row and nothing here reads them.
         descriptor.propertiesToFetch = [\.id]
         return Set(try modelContext.fetch(descriptor).map(\.id))
+    }
+
+    func newestCrawledAt(inScope scope: ArticleQuery.Scope) throws -> Date? {
+        let (anyFeed, scopeFeedIDs) = try resolve(scope)
+        var descriptor = FetchDescriptor<Article>(
+            predicate: #Predicate<Article> { article in
+                (anyFeed || scopeFeedIDs.contains(article.feedID)) && !article.isRead
+            },
+            sortBy: [SortDescriptor(\Article.crawledAt, order: .reverse)]
+        )
+        // The whole scope reduced to one row — the alternative is fetching every
+        // article in it and taking a maximum in the caller.
+        descriptor.fetchLimit = 1
+        descriptor.propertiesToFetch = [\.crawledAt]
+        return try modelContext.fetch(descriptor).first?.crawledAt
     }
 
     func unreadCounts() throws -> UnreadCounts {
@@ -181,6 +184,53 @@ actor SwiftDataStore: ArticleStore, FeedStore {
             model: Article.self,
             where: #Predicate { $0.isRead && $0.crawledAt < date }
         )
+        try modelContext.save()
+    }
+
+    // MARK: - Pending operations
+
+    func pendingOperations() throws -> [PendingOperationSnapshot] {
+        let descriptor = FetchDescriptor<PendingOperation>(
+            sortBy: [SortDescriptor(\PendingOperation.createdAt)]
+        )
+        // `compactMap`, not `map`: a row written by a newer build with a `kind`
+        // this one doesn't know is skipped rather than crashing the drain.
+        return try modelContext.fetch(descriptor).compactMap(\.snapshot)
+    }
+
+    func enqueue(_ operation: PendingOperationSnapshot) throws {
+        if let targetID = operation.targetID {
+            // Last tap wins. Without this, toggling one article back and forth
+            // queues a round trip per tap and the queue grows without bound.
+            let target: String? = targetID
+            try modelContext.delete(
+                model: PendingOperation.self,
+                where: #Predicate { $0.targetID == target }
+            )
+        }
+
+        modelContext.insert(
+            PendingOperation(
+                id: operation.id,
+                kind: operation.kind,
+                targetID: operation.targetID,
+                streamID: operation.streamID,
+                beforeTimestamp: operation.beforeTimestamp,
+                createdAt: operation.createdAt
+            )
+        )
+        try modelContext.save()
+    }
+
+    func removeOperations(_ ids: [UUID]) throws {
+        guard !ids.isEmpty else { return }
+        for start in stride(from: 0, to: ids.count, by: Self.fetchBatchSize) {
+            let batch = Array(ids[start..<min(start + Self.fetchBatchSize, ids.count)])
+            try modelContext.delete(
+                model: PendingOperation.self,
+                where: #Predicate { batch.contains($0.id) }
+            )
+        }
         try modelContext.save()
     }
 
@@ -285,6 +335,22 @@ actor SwiftDataStore: ArticleStore, FeedStore {
     }
 
     // MARK: - Helpers
+
+    /// A scope as the two values an article predicate needs.
+    ///
+    /// `anyFeed` is captured inverted so the predicate only ever negates a key
+    /// path, not a captured value — `#Predicate` handles that far better.
+    private func resolve(_ scope: ArticleQuery.Scope) throws -> (anyFeed: Bool, feedIDs: [String]) {
+        switch scope {
+        case .all:
+            return (true, [])
+        case .feed(let feedID):
+            return (false, [feedID])
+        case .category(let categoryID):
+            // An empty category yields an empty list rather than everything.
+            return (false, try feedIDs(inCategory: categoryID))
+        }
+    }
 
     private func feedIDs(inCategory categoryID: String) throws -> [String] {
         let target: String? = categoryID

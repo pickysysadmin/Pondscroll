@@ -77,9 +77,18 @@ protocol ArticleStore: Sendable {
     func setRead(_ id: String, _ isRead: Bool) async throws
     func setRead(_ ids: [String], _ isRead: Bool) async throws
     func existingIDs(among ids: [String]) async throws -> Set<String>
-    func unreadIDs() async throws -> Set<String>
+    func unreadIDs(inScope scope: ArticleQuery.Scope) async throws -> Set<String>
+    func newestCrawledAt(inScope scope: ArticleQuery.Scope) async throws -> Date?
     func unreadCounts() async throws -> UnreadCounts
     func prune(readBefore date: Date) async throws
+}
+
+// `unreadIDs()` — the whole cache — is a protocol extension over `.all`.
+
+protocol PendingOperationStore: Sendable {
+    func pendingOperations() async throws -> [PendingOperationSnapshot]
+    func enqueue(_ operation: PendingOperationSnapshot) async throws
+    func removeOperations(_ ids: [UUID]) async throws
 }
 
 protocol FeedStore: Sendable {
@@ -93,7 +102,7 @@ protocol FeedStore: Sendable {
 }
 ```
 
-**The store deals in snapshots, not `@Model` instances.** SwiftData models are reference types bound to the context that vended them and are not `Sendable`, so returning one across the store's actor boundary doesn't compile under Swift 6. `ArticleSnapshot`, `FeedSnapshot` and `CategorySnapshot` are value copies. `SwiftDataStore` is a `@ModelActor` implementing both protocols — one actor, because feeds, categories and articles share a container and queries like `unreadCounts()` join across them.
+**The store deals in snapshots, not `@Model` instances.** SwiftData models are reference types bound to the context that vended them and are not `Sendable`, so returning one across the store's actor boundary doesn't compile under Swift 6. `ArticleSnapshot`, `FeedSnapshot` and `CategorySnapshot` are value copies. `SwiftDataStore` is a `@ModelActor` implementing all three protocols — one actor, because feeds, categories, articles and the operation queue share a container and queries like `unreadCounts()` join across them.
 
 Views depend on the protocol, never on `ModelContext` directly. `@Query` is used only where a view genuinely needs live SwiftData observation, and those call sites are listed in the chunk that introduces them so they're easy to find if the store is ever swapped.
 
@@ -214,31 +223,40 @@ The diff runs in both directions, and Chunk 2 provides a method for each half. T
 
 **A local unread article absent from the server's unread id set is read.** Flip it with `setRead(_:_:)`. Without this, marking an article read on another device never reaches Pondscroll, and Pane 1's unread counts drift upward forever with no way to recover short of a cache wipe.
 
-**`upsert` will not do this for you.** It deliberately leaves read state alone on an article already cached, because a content fetch can carry a server view of read state that predates a local tap not yet pushed. Read state moves through `setRead` only, and the sync engine has to call it explicitly. Both methods take either id form and canonicalize, so nothing here needs to think about decimal versus long.
+**And the mirror of it: a cached article the server *does* list as unread but which is read locally goes back to unread.** "Authoritative unread set" means both directions or neither. Without this half, an article marked unread on another device never returns — it's already cached, so no body fetch touches it, and `upsert` wouldn't change its read state if one did. This is exactly the case BazQux cites as the reason `ot` can't work, so dropping it would give back the correctness the id-diff was chosen for.
 
-One exclusion: articles carrying a queued `PendingOperation` are left out of the absence-diff for that sync. Push runs first, so a successfully-pushed change is already reflected in the ids the server returns; an op still in the queue means its push *failed*, and letting the pull act on it would silently revert the user's change.
+**`upsert` will not do either of these for you.** It deliberately leaves read state alone on an article already cached, because a content fetch can carry a server view of read state that predates a local tap not yet pushed. Read state moves through `setRead` only, and the sync engine has to call it explicitly. Both methods take either id form and canonicalize, so nothing here needs to think about decimal versus long.
+
+One exclusion: articles carrying a queued `PendingOperation` are left out of **both** halves for that sync. Push runs first, so a successfully-pushed change is already reflected in the ids the server returns; an op still in the queue means its push *failed*, and letting the pull act on it would silently revert the user's change.
 
 #### Bounding the pull
 
-`allItemIDs` currently pages to exhaustion with no ceiling. Add one:
+`allItemIDs` returns an `ItemIDList` — the ids plus an `isTruncated` flag — rather than a bare `[String]`, because a caller cannot tell a complete list from a capped one and the difference decides what reconciliation is allowed to do.
 
-- A `maxUnreadIDs` constant, defaulting to 25 000 per BazQux's recommendation. Paging stops there.
+- A `maxUnreadIDs` constant, defaulting to 25 000 per BazQux's recommendation. Paging stops there, and `n` is capped to the remaining headroom so the last page can't be fetched and thrown away.
 - Send `r=n` explicitly on the ids request. Default ranking is unspecified across GReader servers, and newest-first is what makes a truncated pull safe — a truncated *oldest*-first pull would drop exactly the articles the user wants.
 - Truncation is surfaced, not swallowed.
+- **A truncated pull suppresses the read-by-absence half of reconciliation.** The ids past the ceiling are the oldest unread ones, and treating their absence as "read on the server" would mark read everything the user hasn't got to yet — the single worst thing this app can do. The presence half still runs; it only acts on ids the server explicitly listed. The next sync, against a smaller unread set, picks up what was skipped.
 
 #### Queue, pruning, offline
 
 - `PendingOperationQueue`: mutations write locally and enqueue immediately so the UI never waits on the network. Queue drains on next sync, survives relaunch, and drops operations the server has since confirmed.
 - **The `PendingOperation` model exists but has no store protocol.** Chunk 2 built the `@Model` and its snapshot; the enqueue / list / delete methods are Chunk 3's to add to the persistence seam. `kind` is stored as a raw string, so `PendingOperation.snapshot` is optional — an unrecognised value read back from disk yields `nil` and gets skipped rather than crashing the drain.
-- **`mark-all-as-read` takes a real cutoff, never `.now`.** `PendingOperation.beforeTimestamp` is the maximum `crawledAt` among the articles actually visible in the scope when the user tapped. `GReaderClient.markAllAsRead` defaults `olderThan:` to `.now`; that default must not be used from the sync engine, because it marks read anything the server ingested between the tap and the request landing — articles the user never saw. **The store has no query for that maximum yet** — Chunk 3 adds one taking an `ArticleQuery.Scope`, rather than fetching the whole scope and reducing in the engine.
+- **`mark-all-as-read` takes a real cutoff, never `.now`.** `PendingOperation.beforeTimestamp` is the maximum `crawledAt` among the articles actually visible in the scope when the user tapped, from `ArticleStore.newestCrawledAt(inScope:)`. `GReaderClient.markAllAsRead` no longer has a default for `olderThan:` at all — `.now` marks read anything the server ingested between the tap and the request landing, and the surest way not to use a dangerous default is not to have one.
+- **The mutation is scope-wide, so the local write must be too.** `PendingOperationQueue.markAllRead(in:)` takes an `ArticleQuery.Scope`, not an `ArticleQuery`: the server call cannot honour a search filter or a row limit, so neither may the local half, or the two would disagree about which articles were marked.
 - `CachePruner`: calls `ArticleStore.prune(readBefore:)`, which deletes read articles whose `crawledAt` is older than the retention setting (0–30 days, default 30) and never touches unread ones at any age. The boundary is exclusive: an article crawled exactly on it survives.
 - Offline: mutations queue silently, sync surfaces a non-blocking error state.
 
-#### Edit token expiry
+#### Edit token expiry — settled
 
-Chunk 1 refreshes tokens on 401 only. Per the BazQux notes the edit token expires on its own schedule — roughly 30 minutes — and its expiry is signalled by an `x-reader-google-bad-token: true` header, which may accompany a 400 or 403 rather than a 401. A long sync can therefore push a mutation with a stale token and fail in a way Chunk 1 doesn't retry.
+Established against `rss.fizi.ca` rather than assumed. BazQux's 30-minute expiring token with an `x-reader-google-bad-token` header describes Google Reader and BazQux, **not FreshRSS**:
 
-Establish what FreshRSS actually returns for a stale edit token, then widen the refresh trigger to match. Note it in `progress.md` either way, since the answer isn't documented anywhere.
+- FreshRSS's edit token is derived from the account, not from a session. It is byte-identical on re-fetch and after a fresh `ClientLogin`, and does not expire on a timer.
+- A wrong token returns **401** with `google-bad-token: true` — that header name, not the `x-reader-` one BazQux documents.
+- That header is not an edit-token signal at all: FreshRSS attaches it to every 401, including a plain `GET` with no `Authorization` header. It carries no information beyond the status.
+- FreshRSS does not enforce the token: `edit-tag` with `T` missing or empty returns 200 and applies the mutation. Pondscroll keeps sending it anyway, because other GReader servers do enforce it.
+
+So Chunk 1's 401 path already covers FreshRSS. The trigger is widened only defensively: a 400 or 403 carrying either bad-token header also refreshes and retries once, for a server that follows the Google Reader convention. A plain 403 without the header stays a plain failure.
 
 #### Tests
 
@@ -275,7 +293,8 @@ First visible app.
 - Categories collapsible, showing category unread count; feeds nested beneath with favicon left of the name and their own unread count.
 - Sidebar data comes from `FeedStore.categories()` and `feeds(inCategory:)`; every count on the screen — per feed, per category, total — comes from the single `ArticleStore.unreadCounts()` call, never from the server's `unread-count`. Disclosure state round-trips through `setCollapsed(_:categoryID:)`, which survives a category refresh.
 - **Favicons are Chunk 4's job to download.** `Feed.iconURL` arrives from `subscription/list`; `Feed.iconData` is nil until something fetches it and calls `setIconData(_:feedID:)`. Cache it — the store already drops the cached bytes by itself whenever the icon URL changes, so a refetch only happens when the icon actually moves. The fallback for a feed with no icon at all still needs a synthetic fixture; the dev instance has no favicon-less feed.
-- Pull-to-refresh triggers `SyncEngine.sync()`.
+- Pull-to-refresh triggers `SyncEngine.sync()`. **Nothing constructs the sync objects yet** — Chunk 3 built `SyncEngine`, `PendingOperationQueue` and `CachePruner` but wired none of them into the app, for the same reason the `ModelContainer` isn't installed. All four go together, hanging off the one `SwiftDataStore`, which conforms to all three store protocols. `CachePruner` takes a retention in days; pass the default 30 until Chunk 7's slider exists.
+- `sync()` returns a `SyncReport`. The last-sync time, the total unread and the non-blocking error state all read off it: `pushFailure` non-nil means the server refused a queued change and it is still queued, and `isTruncated` means the unread list was capped at 25 000. A thrown error means the pull failed outright.
 - Liquid Glass materials for chrome, per Apple's iOS 26 guidance. No decorative animation — navigation stays instant.
 - **List the `@Query` call sites here** if any are introduced, per the repository-seam rule. The sidebar can be driven entirely through the store protocols, so the expectation is none.
 
@@ -289,7 +308,8 @@ First visible app.
 - Date group headers in small text: `TODAY`, `YESTERDAY`, then `MONDAY, JULY 13, 2026`.
 - Rows: favicon, feed name in caps, publish time right-aligned, title. No image previews, no text preview — matching the reference screenshots.
 - Bottom bar, three positions (Reeder's star filter is dropped): mark-all-as-read on the left with a confirmation, unread/all filter toggle centred, search on the right.
-- Left-to-right swipe on a row toggles read/unread.
+- Left-to-right swipe on a row toggles read/unread. **Every read-state change goes through `PendingOperationQueue`, never through `ArticleStore.setRead` directly** — the store call writes locally without queueing a push, so the change would be reverted by the next sync's read-by-absence pass.
+- Mark-all-as-read calls `PendingOperationQueue.markAllRead(in:)` with the current scope. It resolves its own cutoff and returns nil when the scope has nothing unread, which is also the right moment to skip the confirmation. It ignores the search field by design — see the Chunk 3 note.
 - **Sticky read behaviour:** when an article is opened and marked read, it stays visible and selected in Pane 2 on return even under the Unread filter, giving a last chance to mark it unread. It disappears once a different article or category is selected. Implement as a `stickyArticleID` on the list view model, layered over the query result — not as a mutation of the stored read state.
 - Search filters the local cache live over title and body within the current scope. `ArticleQuery` already expresses all of this — scope, read filter, search text, sort, limit — so the view model builds one value and re-runs the fetch. Matching is case- and diacritic-insensitive, and happens in memory after the scoped fetch rather than in the predicate; the `limit` is applied after search for the same reason.
 - **Decide the read-backfill question Chunk 3 deferred.** The `all` filter shows read articles only while they remain cached from when they were unread — nothing read before install, nothing read then pruned. Judge here whether that's acceptable or whether the all-view needs a bounded backfill of read articles.
@@ -406,6 +426,7 @@ Despite the file being gitignored, tests never hardcode credentials. The live in
 ## Verification throughout
 
 - Build via `BuildProject`; tests via `RunSomeTests` / `RunAllTests`.
+- **`PondscrollTests` is not parallelizable** in the shared scheme. Xcode's parallel workers run the same test in more than one host process, and the live suites mutate one shared FreshRSS account — two workers toggling the same article race each other and one of them fails. `PondscrollUITests` is left parallelizable.
 - From Chunk 4 on, every chunk is exercised manually against the test account on at least two platforms. Final checks before a chunk is called done can use the real account where read state isn't mutated.
 - The iPad regression that motivated the project — background, foreground, rotate with an article open — gets checked at Chunk 4, Chunk 6 and Chunk 10.
 

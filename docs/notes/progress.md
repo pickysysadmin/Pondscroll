@@ -150,3 +150,115 @@ These tests are read-only. Chunk 3's will not be — keep them pointed at the de
 - `TestDate` pins everything to a fixed instant, so no pruning test depends on the wall clock.
 - Store tests build an in-memory container per test via `makeTestStore()`. They're not `.serialized` — each has its own container, so there's no shared state to order.
 - The two recorded fixtures get exercised through the mapping as well as the decoder: `tag-list.json` produces its four folders, `subscription-list.json` its three feeds with categories attached.
+
+---
+
+## Chunk 3 — Sync engine ✅ 2026-08-04
+
+**Landed** — `Pondscroll/Sync/`, plus amendments to Chunk 1's client and Chunk 2's seam. Still no UI.
+
+| File | Contents |
+|---|---|
+| `SyncEngine.swift` | `SyncReport` and the `actor SyncEngine` that produces it |
+| `PendingOperationQueue.swift` | `PushReport`, local-write-then-enqueue, and the drain |
+| `CachePruner.swift` | Retention in days over `ArticleStore.prune(readBefore:)` |
+
+Networking gained `ItemIDList`, a `maxUnreadIDs` ceiling, `r=n`, and a wider token-refresh
+trigger. Persistence gained `unreadIDs(inScope:)`, `newestCrawledAt(inScope:)` and the
+`PendingOperationStore` protocol, all implemented on `SwiftDataStore`.
+
+**Verified**
+
+- Builds clean, zero warnings: macOS and iPad Pro 11-inch (M5) simulator.
+- 168 tests, 168 passed, 0 failed — on both platforms, live suites included. 30 of those are new.
+- A real sync against `rss.fizi.ca`: 4 categories, 3 feeds, 45 unread ids, 45 bodies fetched,
+  local unread 45, nothing marked read or unread. Account left exactly as found.
+
+**The edit-token question, answered**
+
+This was open research, so here is what the dev instance actually does. BazQux's 30-minute
+expiring token with an `x-reader-google-bad-token` header describes Google Reader and BazQux,
+**not FreshRSS**:
+
+- **FreshRSS's edit token doesn't expire.** It's derived from the account, not a session —
+  byte-identical on re-fetch and after a fresh `ClientLogin`. (It also arrives padded with a
+  run of `Z`s, which is cosmetic but startling the first time.)
+- **A wrong token is a 401**, carrying `google-bad-token: true`. Not `x-reader-google-bad-token`,
+  and not a 400 or 403.
+- **That header means nothing on its own.** FreshRSS attaches it to *every* 401, including a
+  plain `GET` with no `Authorization` header at all. Don't build a check that keys off it alone.
+- **FreshRSS doesn't enforce the token.** `edit-tag` with `T` missing or empty returns 200 and
+  applies the mutation. We keep sending it because other GReader servers do enforce it.
+
+So Chunk 1's 401 path already handled FreshRSS correctly and nothing was broken. The trigger was
+widened defensively anyway: a 400 or 403 carrying either header spelling now refreshes and
+retries once. A plain 403 stays a plain failure, and there's a test pinning both.
+
+**Three things that came out different from the plan**
+
+- **Reconciliation runs in both directions, not one.** The plan spelled out read-by-absence.
+  Its mirror — an article the server lists as unread that this device has read — needs the same
+  treatment, or an article marked unread on another device never comes back: it's already
+  cached, so no body fetch touches it, and `upsert` wouldn't change read state if one did. That
+  is precisely the case BazQux cites against `ot`, so leaving it out would have given back the
+  correctness the id-diff was chosen for. Folded into the plan.
+- **A truncated pull must not mark anything read by absence.** With `r=n` the ids past the
+  ceiling are the *oldest* unread, so reading their absence as "read on the server" would mark
+  read everything the user hasn't got to yet. The absence pass is skipped entirely when
+  `isTruncated`; the presence pass still runs, since it only acts on ids the server listed.
+  Also folded in.
+- **`allItemIDs` returns `ItemIDList`, not `[String]`.** A bare array can't say whether it's the
+  whole stream or the first 25 000, and that distinction decides the above. Chunk 1's live test
+  and three client tests were updated.
+
+**Notes for the next chunk**
+
+- **Nothing is wired into the app.** `SyncEngine`, `PendingOperationQueue` and `CachePruner`
+  exist and are tested but nothing constructs them, the same way no `ModelContainer` is
+  installed. All four go together in Chunk 4, hanging off one `SwiftDataStore` — it now conforms
+  to `ArticleStore`, `FeedStore` **and** `PendingOperationStore`.
+- **Never call `ArticleStore.setRead` from the UI.** It writes locally without queueing a push,
+  so the next sync's absence pass reverts it. Read-state changes go through
+  `PendingOperationQueue`; that's what the seam is for.
+- **`markAllAsRead` has no default date any more.** The old `olderThan: Date = .now` was a
+  loaded gun — `.now` also marks read whatever the server ingested between the tap and the
+  request landing. The cutoff comes from `newestCrawledAt(inScope:)`.
+- **`markAllRead(in:)` takes a Scope, not an `ArticleQuery`.** The server call can't honour a
+  search filter or a row limit, so the local half mustn't either, or the two disagree about
+  which articles were marked. It returns nil when the scope has nothing unread — a good moment
+  for Pane 2 to skip its confirmation dialog.
+- **Enqueue coalesces on `targetID`.** Toggling one article three times leaves one operation,
+  not three. `markAllRead` has no target and is never coalesced.
+- **The drain stops at the first failure rather than skipping past it.** Mark-all-as-read
+  followed by un-reading one article means something different from the reverse, and the server
+  can't reconstruct the intent. Batching likewise never reorders across a kind boundary.
+- **Push failures are reported, not thrown.** Offline is the normal state for a reader; the pull
+  still runs. `SyncReport.pushFailure` and `pendingOperations` are what a UI error state reads.
+  A *pull* failure does throw.
+- **`unread-count` is still never called from the sync path.** It's in the client and has no
+  consumer, which is correct.
+- **Chunk 5's deferred read-backfill question is still deferred.** Nothing here changed it.
+
+**Testing notes**
+
+- `PondscrollTests/Support/MockGReaderAPI.swift` is a locked class rather than an actor, so a
+  test can configure it and read its call log synchronously — `await mock.setTags(…)` on every
+  line buries what the test is about. Its `Call` enum is `Equatable` and ordering assertions
+  (push before pull, categories before feeds) read straight off the log.
+- The sync tests use the real `SwiftDataStore`, not a fake. Most of what they check is how the
+  engine and the store divide the work, and a fake store would let a mistake about that pass.
+- `SyncLiveTests` is the plan's "temporary debug command that runs a real sync and prints
+  resulting counts", as a test — there's no executable target to hang a command off, and a test
+  already has the credential handling solved. `xcodebuild` only forwards the `print` when the
+  test target isn't parallelized; Xcode's console always shows it.
+- **`PondscrollTests` is no longer parallelizable in the shared scheme.** Xcode's parallel
+  workers ran the same test in two host processes, and both of them raced to toggle the same
+  article on the shared dev account — `markReadRoundTrips` failed in one worker and passed in
+  the other while `xcodebuild` still exited 0. `PondscrollUITests` is left parallelizable. The
+  whole unit suite runs in about 1.5 seconds either way.
+- `#require` can't wrap a call to `firstIndex(where:)` or `lastIndex(where:)`: the macro's
+  expansion resolves the throwing overload and then complains the call isn't marked `try`.
+  Compute the index into a local first.
+- A ceiling test needs fixtures with *changing* continuations. Pointing every page at
+  `ids-page1` trips the repeated-continuation guard before the ceiling, and the test passes for
+  the wrong reason.

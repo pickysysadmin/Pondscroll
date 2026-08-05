@@ -1,0 +1,341 @@
+//
+//  SyncEngineTests.swift
+//  PondscrollTests
+//
+
+import Testing
+import Foundation
+import SwiftData
+@testable import Pondscroll
+
+/// The sync engine against a mock server and a real in-memory store.
+///
+/// The store is the real `SwiftDataStore` rather than a fake, because most of
+/// what these tests are checking is exactly how the engine and the store divide
+/// the work — a fake store would let a mistake about that pass.
+@Suite("Sync engine")
+struct SyncEngineTests {
+
+    // MARK: - Rig
+
+    private struct Rig {
+        let api = MockGReaderAPI()
+        let store: SwiftDataStore
+        let queue: PendingOperationQueue
+        let engine: SyncEngine
+
+        init(maxUnreadIDs: Int = GReaderClient.maxUnreadIDs, retentionDays: Int? = nil) throws {
+            let store = try makeTestStore()
+            let queue = PendingOperationQueue(articles: store, operations: store)
+            let pruner = retentionDays.map { CachePruner(articles: store, retentionDays: $0) }
+
+            self.store = store
+            self.queue = queue
+            engine = SyncEngine(
+                api: api,
+                articles: store,
+                feeds: store,
+                queue: queue,
+                pruner: pruner,
+                maxUnreadIDs: maxUnreadIDs
+            )
+        }
+    }
+
+    /// Seeds the store with an article and returns its long-form id.
+    @discardableResult
+    private func seed(
+        _ store: SwiftDataStore,
+        _ number: Int64,
+        feedID: String = "feed/2",
+        isRead: Bool = false,
+        crawled: Date = TestDate.reference,
+        published: Date = TestDate.reference
+    ) async throws -> String {
+        let id = Sample.itemID(number)
+        try await store.upsert([
+            Sample.item(id: id, feedID: feedID, published: published, crawled: crawled, isRead: isRead)
+        ])
+        return id
+    }
+
+    // MARK: - Ordering
+
+    @Test("Pending operations are pushed before anything is pulled")
+    func pushRunsBeforePull() async throws {
+        let rig = try Rig()
+        let id = try await seed(rig.store, 1)
+        try await rig.queue.setRead(id, true)
+
+        rig.api.unreadIDsResult = []
+
+        _ = try await rig.engine.sync()
+
+        let calls = rig.api.calls
+        let pushIndex = calls.lastIndex(where: \.isPush)
+        let pullIndex = calls.firstIndex(where: \.isPull)
+        let lastPush = try #require(pushIndex)
+        let firstPull = try #require(pullIndex)
+        // The pull overwrites local read state, so a change that hasn't reached
+        // the server yet would be discarded if this order were reversed.
+        #expect(lastPush < firstPull)
+    }
+
+    @Test("Categories are replaced before feeds")
+    func categoriesReplacedBeforeFeeds() async throws {
+        let rig = try Rig()
+        rig.api.tagsResult = [Sample.folder("Technology")]
+        rig.api.subscriptionsResult = [
+            Sample.subscription(id: "feed/2", categoryID: StreamID.category("Technology").rawValue)
+        ]
+
+        _ = try await rig.engine.sync()
+
+        let calls = rig.api.calls
+        let tags = try #require(calls.firstIndex(of: .tags))
+        let subscriptions = try #require(calls.firstIndex(of: .subscriptions))
+        // Both calls are replace-not-merge, so reversing them leaves every feed
+        // pointing at a category that was just deleted.
+        #expect(tags < subscriptions)
+
+        let feeds = try await rig.store.feeds()
+        #expect(feeds.first?.categoryID == StreamID.category("Technology").rawValue)
+    }
+
+    // MARK: - The additive diff
+
+    @Test("Bodies are fetched only for ids the store doesn't have")
+    func onlyMissingBodiesAreFetched() async throws {
+        let rig = try Rig()
+        let cached = try await seed(rig.store, 1)
+        let fresh = Sample.itemID(2)
+
+        rig.api.unreadIDsResult = [cached, fresh]
+        rig.api.contentsResult = [fresh: Sample.item(id: fresh, title: "New")]
+
+        let report = try await rig.engine.sync()
+
+        #expect(report.fetchedArticles == 1)
+        let requested = rig.api.calls.compactMap { call -> [String]? in
+            if case .contents(let ids) = call { return ids }
+            return nil
+        }
+        #expect(requested == [[fresh]])
+    }
+
+    // MARK: - Reconciling read state
+
+    @Test("A local unread article absent from the server's ids becomes read")
+    func readByAbsence() async throws {
+        let rig = try Rig()
+        let readElsewhere = try await seed(rig.store, 1)
+        let stillUnread = try await seed(rig.store, 2)
+
+        // The server lists only one of the two as unread. The other was read on
+        // another device, and nothing else in the sync would ever tell us.
+        rig.api.unreadIDsResult = [stillUnread]
+
+        let report = try await rig.engine.sync()
+
+        #expect(report.markedRead == 1)
+        #expect(try await rig.store.article(id: readElsewhere)?.isRead == true)
+        #expect(try await rig.store.article(id: stillUnread)?.isRead == false)
+    }
+
+    @Test("A locally-read article the server still lists as unread goes back to unread")
+    func unreadByPresence() async throws {
+        let rig = try Rig()
+        let readHere = try await seed(rig.store, 1, isRead: true)
+
+        rig.api.unreadIDsResult = [readHere]
+
+        let report = try await rig.engine.sync()
+
+        // Marked unread on another device. It's already cached, so no body fetch
+        // touches it, and `upsert` wouldn't change read state if one did.
+        #expect(report.markedUnread == 1)
+        #expect(try await rig.store.article(id: readHere)?.isRead == false)
+    }
+
+    @Test("The server wins where local and server disagree")
+    func serverWinsOnConflict() async throws {
+        let rig = try Rig()
+        let localUnread = try await seed(rig.store, 1)
+        let localRead = try await seed(rig.store, 2, isRead: true)
+
+        // Exactly inverted from the local state, and with nothing queued the
+        // server's view is the correct one.
+        rig.api.unreadIDsResult = [localRead]
+
+        _ = try await rig.engine.sync()
+
+        #expect(try await rig.store.article(id: localUnread)?.isRead == true)
+        #expect(try await rig.store.article(id: localRead)?.isRead == false)
+    }
+
+    @Test("The unread ids win over read state in a content payload")
+    func idsWinOverContentPayloadReadState() async throws {
+        let rig = try Rig()
+        let id = Sample.itemID(1)
+
+        // The ids call says unread; the body that comes back for it says read.
+        // The two requests aren't atomic, so this race is normal — and only the
+        // ids list is authoritative.
+        rig.api.unreadIDsResult = [id]
+        rig.api.contentsResult = [id: Sample.item(id: id, title: "Fresh", isRead: true)]
+
+        let report = try await rig.engine.sync()
+
+        #expect(report.fetchedArticles == 1)
+        #expect(try await rig.store.article(id: id)?.isRead == false)
+    }
+
+    // MARK: - The pending-operation exclusion
+
+    @Test("A failed push leaves its article untouched by the same sync's pull")
+    func failedPushIsNotRevertedByThePull() async throws {
+        let rig = try Rig()
+        let id = try await seed(rig.store, 1, isRead: true)
+
+        // The user marked it unread locally; the push fails, so the server still
+        // thinks it's read and omits it from the unread ids.
+        try await rig.queue.setRead(id, false)
+        rig.api.setReadError = GReaderError.httpFailure(status: 503)
+        rig.api.unreadIDsResult = []
+
+        let report = try await rig.engine.sync()
+
+        #expect(report.didPushFail)
+        #expect(report.pendingOperations == 1)
+        // Reverting here would throw away the user's change and look like a bug
+        // in the app rather than an unreachable server.
+        #expect(report.markedRead == 0)
+        #expect(try await rig.store.article(id: id)?.isRead == false)
+    }
+
+    @Test("A successful push lets the same sync's pull act normally")
+    func successfulPushClearsTheExclusion() async throws {
+        let rig = try Rig()
+        let pushed = try await seed(rig.store, 1)
+        let readElsewhere = try await seed(rig.store, 2)
+
+        try await rig.queue.setRead(pushed, true)
+        rig.api.unreadIDsResult = []
+
+        let report = try await rig.engine.sync()
+
+        #expect(report.pushedOperations == 1)
+        #expect(report.pendingOperations == 0)
+        // Nothing is queued any more, so the absence diff is free to work on the
+        // other article.
+        #expect(report.markedRead == 1)
+        #expect(try await rig.store.article(id: readElsewhere)?.isRead == true)
+    }
+
+    // MARK: - Bounding the pull
+
+    @Test("The ids pull stops at the ceiling and reports truncation")
+    func truncationIsSurfaced() async throws {
+        let rig = try Rig(maxUnreadIDs: 3)
+        rig.api.unreadIDsResult = (1...10).map { Sample.itemID(Int64($0)) }
+        rig.api.contentsResult = Dictionary(
+            uniqueKeysWithValues: (1...10).map { (Sample.itemID(Int64($0)), Sample.item(id: Sample.itemID(Int64($0)))) }
+        )
+
+        let report = try await rig.engine.sync()
+
+        #expect(report.isTruncated)
+        #expect(report.serverUnreadCount == 3)
+        #expect(rig.api.calls.contains(.allItemIDs(stream: StreamID.readingList.rawValue, maximum: 3)))
+    }
+
+    @Test("A truncated pull does not mark anything read by absence")
+    func truncationSuppressesTheAbsenceDiff() async throws {
+        let rig = try Rig(maxUnreadIDs: 1)
+        let inWindow = try await seed(rig.store, 1)
+        let beyondWindow = try await seed(rig.store, 2)
+
+        rig.api.unreadIDsResult = [inWindow, beyondWindow]
+
+        let report = try await rig.engine.sync()
+
+        #expect(report.isTruncated)
+        // `r=n` means the ids past the ceiling are the *oldest* unread ones.
+        // Reading their absence as "read on the server" would quietly mark read
+        // everything the user hasn't got to yet.
+        #expect(report.markedRead == 0)
+        #expect(try await rig.store.article(id: beyondWindow)?.isRead == false)
+    }
+
+    // MARK: - Failure
+
+    @Test("A pull that fails part way leaves the store consistent")
+    func partialPullLeavesStoreConsistent() async throws {
+        let rig = try Rig()
+        let ids = (1...150).map { Sample.itemID(Int64($0)) }
+        rig.api.unreadIDsResult = ids
+        rig.api.contentsResult = Dictionary(
+            uniqueKeysWithValues: ids.map { ($0, Sample.item(id: $0)) }
+        )
+        // The first batch of 100 lands, the second fails.
+        rig.api.contentsErrorAfterBatches = 1
+
+        await #expect(throws: GReaderError.httpFailure(status: 503)) {
+            _ = try await rig.engine.sync()
+        }
+
+        // The saved batch is intact and readable, not half-written; the rest is
+        // simply absent and the next sync fetches it.
+        let cached = try await rig.store.existingIDs(among: ids)
+        #expect(cached.count == 100)
+        #expect(try await rig.store.article(id: ids[0])?.title == "Title")
+        // Read state was not touched, because reconciliation never ran.
+        #expect(try await rig.store.unreadIDs().count == 100)
+    }
+
+    @Test("A failed feed-tree call aborts the pull rather than half-applying it")
+    func feedTreeFailureAborts() async throws {
+        let rig = try Rig()
+        rig.api.tagsResult = [Sample.folder("Technology")]
+        rig.api.subscriptionsError = GReaderError.httpFailure(status: 500)
+
+        await #expect(throws: GReaderError.httpFailure(status: 500)) {
+            _ = try await rig.engine.sync()
+        }
+
+        // No ids request was made, so nothing could have been reconciled against
+        // a feed list that was never replaced.
+        #expect(!rig.api.calls.contains { if case .allItemIDs = $0 { true } else { false } })
+    }
+
+    // MARK: - Pruning
+
+    @Test("Sync prunes read articles past retention and leaves unread ones alone")
+    func syncPrunesOnCrawledAt() async throws {
+        let rig = try Rig(retentionDays: 30)
+
+        // Read and long since crawled: goes.
+        let oldRead = try await seed(
+            rig.store, 1, isRead: true,
+            crawled: TestDate.daysAgo(40), published: TestDate.daysAgo(40)
+        )
+        // Unread and just as old: stays, at any age.
+        let oldUnread = try await seed(
+            rig.store, 2, crawled: TestDate.daysAgo(40), published: TestDate.daysAgo(40)
+        )
+        // Read, crawled recently, but the feed dates it a year back. Pruning on
+        // `publishedAt` would take it; pruning on `crawledAt` keeps it.
+        let recentlyCrawled = try await seed(
+            rig.store, 3, isRead: true,
+            crawled: TestDate.daysAgo(2), published: TestDate.daysAgo(365)
+        )
+
+        rig.api.unreadIDsResult = [oldUnread]
+
+        _ = try await rig.engine.sync(now: TestDate.reference)
+
+        #expect(try await rig.store.article(id: oldRead) == nil)
+        #expect(try await rig.store.article(id: oldUnread) != nil)
+        #expect(try await rig.store.article(id: recentlyCrawled) != nil)
+    }
+}

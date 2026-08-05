@@ -5,6 +5,24 @@
 
 import Foundation
 
+/// The result of following continuations for a stream's ids.
+///
+/// A bare `[String]` can't say whether the list is the whole stream or the first
+/// `maximum` of it, and that distinction is load-bearing: the sync engine's
+/// read-by-absence pass treats "not in this list" as "read on the server", which
+/// is only true when the list is complete.
+nonisolated struct ItemIDList: Sendable, Equatable {
+    /// Long form, in the order the server returned them — newest first, because
+    /// every ids request sends `r=n`.
+    let ids: [String]
+
+    /// True when paging stopped at the caller's ceiling rather than at the end
+    /// of the stream, so the oldest ids in the stream are missing.
+    let isTruncated: Bool
+
+    static let empty = ItemIDList(ids: [], isTruncated: false)
+}
+
 /// The FreshRSS surface the rest of the app depends on.
 ///
 /// Chunk 3's sync engine talks to this rather than to `GReaderClient` directly,
@@ -27,13 +45,22 @@ nonisolated protocol GReaderAPI: Sendable {
         continuation: String?
     ) async throws -> ItemIDsDTO
 
-    /// Every id in a stream, following continuations to exhaustion.
-    func allItemIDs(in stream: StreamID, excluding: StreamID?, pageSize: Int) async throws -> [String]
+    /// Every id in a stream, following continuations until the stream ends or
+    /// `maximum` ids have been collected — whichever comes first.
+    func allItemIDs(
+        in stream: StreamID,
+        excluding: StreamID?,
+        pageSize: Int,
+        maximum: Int
+    ) async throws -> ItemIDList
 
     /// Article bodies. Ids may be in either form; batching is handled internally.
     func contents(ids: [String]) async throws -> [ItemDTO]
 
     func setRead(_ ids: [String], isRead: Bool) async throws
+
+    /// Marks a stream read up to `date`. There is deliberately no default for
+    /// `date` — see the note on the implementation.
     func markAllAsRead(in stream: StreamID, olderThan date: Date) async throws
 }
 
@@ -49,6 +76,17 @@ actor GReaderClient: GReaderAPI {
     /// `stream/items/contents` takes repeated `i=` params. 100 keeps the POST
     /// body well inside any proxy's limits while still cutting round trips hard.
     static let contentsBatchSize = 100
+
+    /// Ceiling on ids collected in one pull, per BazQux's recommendation — an
+    /// account can hold a million unread items and paging all of them would
+    /// spend the user's battery to no purpose. Combined with `r=n` this keeps
+    /// the newest ids, which is what makes a truncated pull tolerable.
+    static let maxUnreadIDs = 25_000
+
+    /// Response headers that mean "your token is stale", across the servers that
+    /// bother to send one. FreshRSS sends the first (verified against
+    /// `rss.fizi.ca`); the Google Reader and BazQux docs describe the second.
+    static let badTokenHeaders = ["google-bad-token", "x-reader-google-bad-token"]
 
     private let endpoint: GReaderEndpoint
     private let credentials: GReaderCredentials
@@ -135,10 +173,17 @@ actor GReaderClient: GReaderAPI {
     // MARK: - Transport
 
     /// Runs a request with the auth header attached, refreshing both tokens and
-    /// retrying exactly once on a 401.
+    /// retrying exactly once when the server says a token was no good.
     ///
     /// The request is rebuilt on retry rather than reused, because a mutation's
-    /// `T=` lives in the body and a stale one is precisely what caused the 401.
+    /// `T=` lives in the body and a stale one is precisely what caused the
+    /// rejection.
+    ///
+    /// A 401 always counts. A 400 or 403 counts only when the response carries a
+    /// bad-token header: FreshRSS answers 401 for every credential problem
+    /// including a stale edit token, but the Google Reader lineage documents 400
+    /// and 403 for the same condition, and paying one extra round trip on a
+    /// server that does is cheaper than dropping the user's mutation.
     private func authenticatedData(
         needsEditToken: Bool = false,
         build: (String?) throws -> URLRequest
@@ -153,9 +198,10 @@ actor GReaderClient: GReaderAPI {
             request.setValue("GoogleLogin auth=\(auth)", forHTTPHeaderField: "Authorization")
 
             let (data, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let http = response as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
 
-            if status == 401 {
+            if Self.signalsStaleToken(status: status, response: http) {
                 guard !hasRetried else { throw GReaderError.unauthorized }
                 hasRetried = true
                 authToken = nil
@@ -166,6 +212,17 @@ actor GReaderClient: GReaderAPI {
                 throw GReaderError.httpFailure(status: status)
             }
             return data
+        }
+    }
+
+    /// Whether a response means "re-fetch your tokens and try again".
+    static func signalsStaleToken(status: Int, response: HTTPURLResponse?) -> Bool {
+        if status == 401 { return true }
+        guard status == 400 || status == 403, let response else { return false }
+        // `value(forHTTPHeaderField:)` is case-insensitive, which matters —
+        // FreshRSS sends the header lowercased over HTTP/2.
+        return badTokenHeaders.contains {
+            response.value(forHTTPHeaderField: $0)?.lowercased() == "true"
         }
     }
 
@@ -209,6 +266,11 @@ actor GReaderClient: GReaderAPI {
             var query: [(String, String)] = [
                 ("s", stream.rawValue),
                 ("n", String(limit)),
+                // Newest first, explicitly. Default ranking is unspecified across
+                // GReader servers, and it's what makes a truncated pull safe —
+                // truncating an oldest-first pull drops the ids the user
+                // actually wants to see.
+                ("r", "n"),
             ]
             if let excluding { query.append(("xt", excluding.rawValue)) }
             if let continuation { query.append(("c", continuation)) }
@@ -220,16 +282,19 @@ actor GReaderClient: GReaderAPI {
     func allItemIDs(
         in stream: StreamID,
         excluding: StreamID? = nil,
-        pageSize: Int = GReaderClient.defaultPageSize
-    ) async throws -> [String] {
+        pageSize: Int = GReaderClient.defaultPageSize,
+        maximum: Int = GReaderClient.maxUnreadIDs
+    ) async throws -> ItemIDList {
         var ids: [String] = []
         var continuation: String?
 
-        repeat {
+        while ids.count < maximum {
             let page = try await itemIDs(
                 in: stream,
                 excluding: excluding,
-                limit: pageSize,
+                // Never ask for more than the ceiling allows, so the last page
+                // can't overshoot and get thrown away.
+                limit: min(pageSize, maximum - ids.count),
                 continuation: continuation
             )
             ids.append(contentsOf: page.canonicalIDs)
@@ -237,12 +302,15 @@ actor GReaderClient: GReaderAPI {
             // A server that echoes the same continuation forever would otherwise
             // spin here; treat a repeat as the end of the stream.
             guard let next = page.continuation, next != continuation, !page.itemRefs.isEmpty else {
-                break
+                return ItemIDList(ids: ids, isTruncated: false)
             }
             continuation = next
-        } while true
+        }
 
-        return ids
+        // Fell out at the ceiling with a continuation still in hand, so the
+        // stream has more. Say so rather than passing off a partial list as
+        // complete — the sync engine changes what it does with it.
+        return ItemIDList(ids: Array(ids.prefix(maximum)), isTruncated: true)
     }
 
     func contents(ids: [String]) async throws -> [ItemDTO] {
@@ -283,7 +351,13 @@ actor GReaderClient: GReaderAPI {
     ///
     /// `ts` is **nanoseconds** here, unlike `newestItemTimestampUsec` elsewhere
     /// in the API. Sending microseconds marks a few decades' worth of nothing.
-    func markAllAsRead(in stream: StreamID, olderThan date: Date = .now) async throws {
+    ///
+    /// `date` has no default on purpose. `.now` would also mark read everything
+    /// the server ingested between the user's tap and the request landing —
+    /// articles they never saw. Callers pass the newest `crawledAt` in the scope
+    /// they were actually looking at; `PendingOperationQueue` is the one that
+    /// works it out.
+    func markAllAsRead(in stream: StreamID, olderThan date: Date) async throws {
         let nanoseconds = Int64((date.timeIntervalSince1970 * 1_000_000_000).rounded())
         _ = try await authenticatedData(needsEditToken: true) { token in
             self.endpoint.post(

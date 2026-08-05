@@ -157,6 +157,47 @@ struct GReaderClientTests {
         #expect(StubURLProtocol.requests.count == 4)
     }
 
+    @Test("A 403 carrying a bad-token header refreshes the tokens and retries")
+    func badTokenHeaderTriggersRefresh() async throws {
+        // FreshRSS answers 401 for a stale edit token — verified against the dev
+        // instance — but the Google Reader lineage documents 400/403 with this
+        // header, and a server that does must not silently lose the mutation.
+        let attempts = LockedCounter()
+        StubURLProtocol.install { request in
+            if request.path.hasSuffix("accounts/ClientLogin") {
+                return .ok(Fixture.data("client-login", extension: "txt"))
+            }
+            if request.path.hasSuffix("/reader/api/0/token") {
+                return .ok(Fixture.data("edit-token", extension: "txt"))
+            }
+            return attempts.next() == 0
+                ? StubExchange(
+                    status: 403,
+                    body: Data("Unauthorized!".utf8),
+                    headers: ["google-bad-token": "true"]
+                  )
+                : .ok("OK")
+        }
+        let client = try makeClient()
+
+        try await client.setRead(["tag:google.com,2005:reader/item/00065840df55c158"], isRead: true)
+
+        // Two edit-token fetches: the cached one is discarded on the refusal.
+        #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("/token") }.count == 2)
+        #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("edit-tag") }.count == 2)
+    }
+
+    @Test("A 403 without a bad-token header is a plain failure, not a retry")
+    func plainForbiddenDoesNotRetry() async throws {
+        installRoutes(["subscription/list": .status(403, "Forbidden")])
+        let client = try makeClient()
+
+        await #expect(throws: GReaderError.httpFailure(status: 403)) {
+            _ = try await client.subscriptions()
+        }
+        #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("ClientLogin") }.count == 1)
+    }
+
     // MARK: Reads
 
     @Test("Server errors surface with their status")
@@ -216,12 +257,14 @@ struct GReaderClientTests {
         }
         let client = try makeClient()
 
-        let ids = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 3)
+        let pull = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 3)
+        let ids = pull.ids
 
         // 3 + 3 from the paged fixtures, then 10 from the terminating one.
         #expect(ids.count == 16)
         #expect(Set(ids).count == 16)
         #expect(ids.allSatisfy { $0.hasPrefix(ItemIdentifier.longPrefix) })
+        #expect(!pull.isTruncated)
 
         let idRequests = StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }
         #expect(idRequests.count == 3)
@@ -235,8 +278,9 @@ struct GReaderClientTests {
         installRoutes(["stream/items/ids": .ok(Fixture.data("ids-empty"))])
         let client = try makeClient()
 
-        let ids = try await client.allItemIDs(in: .category("Category&3"), excluding: .read)
-        #expect(ids.isEmpty)
+        let pull = try await client.allItemIDs(in: .category("Category&3"), excluding: .read)
+        #expect(pull.ids.isEmpty)
+        #expect(!pull.isTruncated)
         #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }.count == 1)
     }
 
@@ -247,9 +291,60 @@ struct GReaderClientTests {
         installRoutes(["stream/items/ids": .ok(Fixture.data("ids-page1"))])
         let client = try makeClient()
 
-        let ids = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 3)
-        #expect(ids.count == 6)
+        let pull = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 3)
+        #expect(pull.ids.count == 6)
+        #expect(!pull.isTruncated)
         #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }.count == 2)
+    }
+
+    @Test("Paging stops at the ceiling and says the list is truncated")
+    func pagingStopsAtMaximum() async throws {
+        // Two pages, each with a fresh continuation, so nothing but the ceiling
+        // can end this — which is the point.
+        let page = LockedCounter()
+        StubURLProtocol.install { request in
+            if request.path.hasSuffix("accounts/ClientLogin") {
+                return .ok(Fixture.data("client-login", extension: "txt"))
+            }
+            return page.next() == 0
+                ? .ok(Fixture.data("ids-page1"))
+                : .ok(Fixture.data("ids-page2"))
+        }
+        let client = try makeClient()
+
+        let pull = try await client.allItemIDs(
+            in: .readingList,
+            excluding: .read,
+            pageSize: 3,
+            maximum: 5
+        )
+
+        // Six ids came back for a ceiling of five — a server is free to ignore
+        // `n`, so the overshoot is trimmed rather than trusted.
+        #expect(pull.ids.count == 5)
+        #expect(pull.isTruncated)
+
+        // The second request asks for 2, not 3: the ceiling caps `n` so the
+        // server isn't asked for ids that would be discarded.
+        let idRequests = StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }
+        #expect(idRequests.count == 2)
+        #expect(idRequests[0].query?.contains("n=3") == true)
+        #expect(idRequests[1].query?.contains("n=2") == true)
+    }
+
+    @Test("Ids are always requested newest-first")
+    func idsRequestSendsNewestFirstRanking() async throws {
+        installRoutes(["stream/items/ids": .ok(Fixture.data("ids-empty"))])
+        let client = try makeClient()
+
+        _ = try await client.allItemIDs(in: .readingList, excluding: .read)
+
+        let request = try #require(
+            StubURLProtocol.requests.last { $0.path.hasSuffix("stream/items/ids") }
+        )
+        // Without this a truncated pull would keep the oldest ids and drop the
+        // newest — the opposite of what the user wants.
+        #expect(request.query?.contains("r=n") == true)
     }
 
     @Test("Contents are requested as repeated i= parameters")

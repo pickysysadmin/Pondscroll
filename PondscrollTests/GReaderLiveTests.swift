@@ -59,10 +59,12 @@ struct GReaderLiveTests {
 
         // A small page size on purpose — this is the only way to exercise
         // continuation handling against a server rather than a fixture.
-        let ids = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 5)
+        let pull = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 5)
+        let ids = pull.ids
         try #require(!ids.isEmpty, "The test account has no unread items to page through.")
         #expect(Set(ids).count == ids.count)
         #expect(ids.allSatisfy { $0.hasPrefix(ItemIdentifier.longPrefix) })
+        #expect(!pull.isTruncated, "The dev account is nowhere near the 25 000 ceiling.")
 
         let items = try await client.contents(ids: Array(ids.prefix(3)))
         #expect(items.count == min(3, ids.count))

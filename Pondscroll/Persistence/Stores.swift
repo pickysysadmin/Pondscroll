@@ -34,10 +34,18 @@ nonisolated protocol ArticleStore: Sendable {
     /// bodies are fetched only for the ids this doesn't return.
     func existingIDs(among ids: [String]) async throws -> Set<String>
 
-    /// Every locally-unread article id. The subtractive half of the diff — an
-    /// id in here but absent from the server's unread set has been read
-    /// elsewhere.
-    func unreadIDs() async throws -> Set<String>
+    /// Locally-unread article ids within a scope. The subtractive half of the
+    /// diff — an id in here but absent from the server's unread set has been
+    /// read elsewhere.
+    func unreadIDs(inScope scope: ArticleQuery.Scope) async throws -> Set<String>
+
+    /// The newest `crawledAt` among the scope's unread articles, or nil when it
+    /// has none.
+    ///
+    /// This is the cutoff `mark-all-as-read` sends. Unread only, because those
+    /// are the only articles the mutation changes, and `crawledAt` because it's
+    /// the timestamp the server's `ts` parameter is measured against.
+    func newestCrawledAt(inScope scope: ArticleQuery.Scope) async throws -> Date?
 
     /// Per-feed, per-category and total unread, derived from `Article`.
     func unreadCounts() async throws -> UnreadCounts
@@ -49,6 +57,37 @@ nonisolated protocol ArticleStore: Sendable {
     /// old posts would otherwise be pruned on first sync, and a feed dating its
     /// posts into the future would never be pruned at all.
     func prune(readBefore date: Date) async throws
+}
+
+extension ArticleStore {
+    /// Every locally-unread article id, across all feeds.
+    func unreadIDs() async throws -> Set<String> {
+        try await unreadIDs(inScope: .all)
+    }
+}
+
+// MARK: - Pending operations
+
+/// The queue's half of the seam.
+///
+/// Chunk 2 built the `@Model` and its snapshot but no protocol, because the
+/// queue that drains it is Chunk 3's.
+nonisolated protocol PendingOperationStore: Sendable {
+
+    /// Queued operations in the order they were made. A row whose stored `kind`
+    /// this build doesn't recognise is skipped rather than crashing the drain.
+    func pendingOperations() async throws -> [PendingOperationSnapshot]
+
+    /// Adds an operation, replacing any existing one for the same `targetID`.
+    ///
+    /// Replacing rather than appending is what keeps a user tapping read /
+    /// unread / read from queueing three round trips for one article — the last
+    /// tap is the only one the server needs to hear about. `markAllRead` has no
+    /// target and is never coalesced: each carries its own scope and cutoff.
+    func enqueue(_ operation: PendingOperationSnapshot) async throws
+
+    /// Drops operations the server has confirmed.
+    func removeOperations(_ ids: [UUID]) async throws
 }
 
 // MARK: - Feeds and categories
