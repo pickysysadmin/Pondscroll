@@ -57,7 +57,7 @@ Anything placed inside `Pondscroll/` is auto-added to the app target — the pro
 ### Data model (SwiftData)
 
 - **`FeedCategory`** — `id` (`user/-/label/Technology`), `name`, `isCollapsed`, `sortIndex`
-- **`Feed`** — `id` (`feed/123`), `title`, `siteURL`, `feedURL`, `iconData`, `categoryID`, `sortIndex`
+- **`Feed`** — `id` (`feed/123`), `title`, `siteURL`, `feedURL`, `iconURL`, `iconData`, `categoryID`, `sortIndex`. Both icon fields: the API only ever hands over a URL, so `iconData` stays nil until Chunk 4 downloads it
 - **`Article`** — `id` (GReader long form), `feedID`, `title`, `author`, `url`, `publishedAt`, `crawledAt`, `contentHTML`, `extractedHTML`, `aiSummary`, `isRead`, `readAt`
 - **`PendingOperation`** — `id`, `kind` (`markRead` / `markUnread` / `markAllRead`), `targetID`, `streamID`, `beforeTimestamp`, `createdAt`
 
@@ -67,14 +67,33 @@ Unread counts are derived from `Article`, not stored on `Feed`. The server's `un
 
 ### Repository seam
 
+As built in Chunk 2:
+
 ```swift
 protocol ArticleStore: Sendable {
-    func articles(matching: ArticleQuery) async throws -> [Article]
-    func upsert(_ articles: [ArticleDTO]) async throws
+    func articles(matching query: ArticleQuery) async throws -> [ArticleSnapshot]
+    func article(id: String) async throws -> ArticleSnapshot?
+    func upsert(_ items: [ItemDTO]) async throws
     func setRead(_ id: String, _ isRead: Bool) async throws
-    func prune(readBefore: Date) async throws
+    func setRead(_ ids: [String], _ isRead: Bool) async throws
+    func existingIDs(among ids: [String]) async throws -> Set<String>
+    func unreadIDs() async throws -> Set<String>
+    func unreadCounts() async throws -> UnreadCounts
+    func prune(readBefore date: Date) async throws
+}
+
+protocol FeedStore: Sendable {
+    func categories() async throws -> [CategorySnapshot]
+    func feeds() async throws -> [FeedSnapshot]
+    func feeds(inCategory categoryID: String) async throws -> [FeedSnapshot]
+    func replaceCategories(from tags: [TagDTO]) async throws
+    func replaceFeeds(from subscriptions: [SubscriptionDTO]) async throws
+    func setCollapsed(_ isCollapsed: Bool, categoryID: String) async throws
+    func setIconData(_ data: Data?, feedID: String) async throws
 }
 ```
+
+**The store deals in snapshots, not `@Model` instances.** SwiftData models are reference types bound to the context that vended them and are not `Sendable`, so returning one across the store's actor boundary doesn't compile under Swift 6. `ArticleSnapshot`, `FeedSnapshot` and `CategorySnapshot` are value copies. `SwiftDataStore` is a `@ModelActor` implementing both protocols — one actor, because feeds, categories and articles share a container and queries like `unreadCounts()` join across them.
 
 Views depend on the protocol, never on `ModelContext` directly. `@Query` is used only where a view genuinely needs live SwiftData observation, and those call sites are listed in the chunk that introduces them so they're easy to find if the store is ever swapped.
 
@@ -161,18 +180,22 @@ Starred state is dropped from the product, so requests 5–7 of Alkarex's seven-
 
 Pull, in order:
 
-1. `tag/list` → categories. Categories before feeds, so the feed upsert resolves `categoryID` in a single pass.
-2. `subscription/list` → feeds.
+1. `tag/list` → `FeedStore.replaceCategories(from:)`. Categories before feeds, so the feed pass resolves `categoryID` against folders that already exist.
+2. `subscription/list` → `FeedStore.replaceFeeds(from:)`.
 3. `stream/items/ids` for `reading-list` with `xt=user/-/state/com.google/read` → the unread id set, paginated.
-4. `stream/items/contents` for the ids that set contains and the local store doesn't.
+4. `stream/items/contents` for the ids that set contains and `ArticleStore.existingIDs(among:)` doesn't return.
+
+Both feed-tree calls are **replace, not merge** — the server owns the tree, so a folder or subscription deleted there disappears locally, and an unsubscribed feed takes its articles with it. That makes the ordering load-bearing: run them the other way round and every feed briefly points at a `categoryID` that no longer exists.
 
 `unread-count` is **not** part of the sync path. A full ids pull already yields exact per-feed counts, and using the endpoint as a skip-the-pull pre-check is unsafe: one article read and one arriving leaves the total unchanged. If it's kept at all it is for diagnostics and must never gate the pull.
 
 #### Reconciling read state
 
-The diff runs in both directions. The additive half — fetch bodies for ids present on the server and missing locally — is the obvious one. The other half is what actually propagates read state:
+The diff runs in both directions, and Chunk 2 provides a method for each half. The additive half — `existingIDs(among:)`, fetch bodies for what it doesn't return — is the obvious one. The other half is `unreadIDs()`, and it's what actually propagates read state:
 
-**A local unread article absent from the server's unread id set is read.** Flip it. Without this, marking an article read on another device never reaches Pondscroll, and Pane 1's unread counts drift upward forever with no way to recover short of a cache wipe.
+**A local unread article absent from the server's unread id set is read.** Flip it with `setRead(_:_:)`. Without this, marking an article read on another device never reaches Pondscroll, and Pane 1's unread counts drift upward forever with no way to recover short of a cache wipe.
+
+**`upsert` will not do this for you.** It deliberately leaves read state alone on an article already cached, because a content fetch can carry a server view of read state that predates a local tap not yet pushed. Read state moves through `setRead` only, and the sync engine has to call it explicitly. Both methods take either id form and canonicalize, so nothing here needs to think about decimal versus long.
 
 One exclusion: articles carrying a queued `PendingOperation` are left out of the absence-diff for that sync. Push runs first, so a successfully-pushed change is already reflected in the ids the server returns; an op still in the queue means its push *failed*, and letting the pull act on it would silently revert the user's change.
 
@@ -187,8 +210,9 @@ One exclusion: articles carrying a queued `PendingOperation` are left out of the
 #### Queue, pruning, offline
 
 - `PendingOperationQueue`: mutations write locally and enqueue immediately so the UI never waits on the network. Queue drains on next sync, survives relaunch, and drops operations the server has since confirmed.
-- **`mark-all-as-read` takes a real cutoff, never `.now`.** `PendingOperation.beforeTimestamp` is the maximum `crawledAt` among the articles actually visible in the scope when the user tapped. `GReaderClient.markAllAsRead` defaults `olderThan:` to `.now`; that default must not be used from the sync engine, because it marks read anything the server ingested between the tap and the request landing — articles the user never saw.
-- `CachePruner`: deletes read articles whose `crawledAt` is older than the retention setting (0–30 days, default 30). Unread articles are never pruned.
+- **The `PendingOperation` model exists but has no store protocol.** Chunk 2 built the `@Model` and its snapshot; the enqueue / list / delete methods are Chunk 3's to add to the persistence seam. `kind` is stored as a raw string, so `PendingOperation.snapshot` is optional — an unrecognised value read back from disk yields `nil` and gets skipped rather than crashing the drain.
+- **`mark-all-as-read` takes a real cutoff, never `.now`.** `PendingOperation.beforeTimestamp` is the maximum `crawledAt` among the articles actually visible in the scope when the user tapped. `GReaderClient.markAllAsRead` defaults `olderThan:` to `.now`; that default must not be used from the sync engine, because it marks read anything the server ingested between the tap and the request landing — articles the user never saw. **The store has no query for that maximum yet** — Chunk 3 adds one taking an `ArticleQuery.Scope`, rather than fetching the whole scope and reducing in the engine.
+- `CachePruner`: calls `ArticleStore.prune(readBefore:)`, which deletes read articles whose `crawledAt` is older than the retention setting (0–30 days, default 30) and never touches unread ones at any age. The boundary is exclusive: an article crawled exactly on it survives.
 - Offline: mutations queue silently, sync surfaces a non-blocking error state.
 
 #### Edit token expiry
@@ -225,12 +249,16 @@ Chunk 3 accepts the cache-only behaviour. Revisit once Pane 2 exists and the gap
 
 First visible app.
 
+- **Install the `ModelContainer`.** Nothing does yet — Chunk 2 left `PondscrollSchema.container(inMemory:)` as the one place the model list lives, and `PondscrollApp` has to build a real one and hand a `SwiftDataStore` down. This is also where `RootView`'s placeholder goes, which breaks `PondscrollUITests/LaunchTests.swift` — see the Chunk 0 notes.
 - `NavigationSplitView` with sidebar (Pane 1) + detail (Pane 2); Pane 3 pushes onto the detail column. On iPhone this collapses to a stack automatically — one code path, per the single-codebase principle.
 - iPad/Mac column widths roughly 30/70, with the sidebar user-resizable where the platform offers it.
 - Pane 1 contents, top to bottom: settings icon top-left; server host; last sync time; total unread; `Feeds` header; then categories.
 - Categories collapsible, showing category unread count; feeds nested beneath with favicon left of the name and their own unread count.
+- Sidebar data comes from `FeedStore.categories()` and `feeds(inCategory:)`; every count on the screen — per feed, per category, total — comes from the single `ArticleStore.unreadCounts()` call, never from the server's `unread-count`. Disclosure state round-trips through `setCollapsed(_:categoryID:)`, which survives a category refresh.
+- **Favicons are Chunk 4's job to download.** `Feed.iconURL` arrives from `subscription/list`; `Feed.iconData` is nil until something fetches it and calls `setIconData(_:feedID:)`. Cache it — the store already drops the cached bytes by itself whenever the icon URL changes, so a refetch only happens when the icon actually moves. The fallback for a feed with no icon at all still needs a synthetic fixture; the dev instance has no favicon-less feed.
 - Pull-to-refresh triggers `SyncEngine.sync()`.
 - Liquid Glass materials for chrome, per Apple's iOS 26 guidance. No decorative animation — navigation stays instant.
+- **List the `@Query` call sites here** if any are introduced, per the repository-seam rule. The sidebar can be driven entirely through the store protocols, so the expectation is none.
 
 **Verify:** run on iPhone and iPad simulators plus Mac. Confirm the iPad rotation and app-switch case that broke Reeder Classic: open an article, background the app, return, rotate — layout must hold.
 
@@ -244,7 +272,7 @@ First visible app.
 - Bottom bar, three positions (Reeder's star filter is dropped): mark-all-as-read on the left with a confirmation, unread/all filter toggle centred, search on the right.
 - Left-to-right swipe on a row toggles read/unread.
 - **Sticky read behaviour:** when an article is opened and marked read, it stays visible and selected in Pane 2 on return even under the Unread filter, giving a last chance to mark it unread. It disappears once a different article or category is selected. Implement as a `stickyArticleID` on the list view model, layered over the query result — not as a mutation of the stored read state.
-- Search filters the local cache live over title and body within the current scope.
+- Search filters the local cache live over title and body within the current scope. `ArticleQuery` already expresses all of this — scope, read filter, search text, sort, limit — so the view model builds one value and re-runs the fetch. Matching is case- and diacritic-insensitive, and happens in memory after the scoped fetch rather than in the predicate; the `limit` is applied after search for the same reason.
 - **Decide the read-backfill question Chunk 3 deferred.** The `all` filter shows read articles only while they remain cached from when they were unread — nothing read before install, nothing read then pruned. Judge here whether that's acceptable or whether the all-view needs a bounded backfill of read articles.
 
 **Verify:** run against real data. Check group boundaries around midnight, the sticky-read flow end to end, and that mark-all-as-read applies only to the current scope.
@@ -284,7 +312,7 @@ First visible app.
 - **Local first:** bundle `Readability.js` (Mozilla, Apache 2.0) in `Resources/`. Fetch the article URL, load the HTML into an offscreen `WKWebView` with the correct base URL so relative links resolve, inject the script, evaluate `new Readability(document.cloneNode(true)).parse()`, take the returned JSON. A real DOM is required, which is why this runs in a web view rather than `JSContext`.
 - **Remote fallbacks:** FiveFilters Full-Text RSS, Mercury Parser, readability-js, each behind a common `FullTextService` protocol.
 - Bottom-bar button behaviour: local extraction runs first. If more than one remote service is also configured, long-press or a follow-up menu offers the choice; with exactly one configured, it's used directly with no menu — per the notes.
-- Result cached to `Article.extractedHTML`, with a toggle back to the original feed content.
+- Result cached to `Article.extractedHTML`, with a toggle back to the original feed content. **The store has no setter for it yet** — Chunk 8 adds one. The field already survives a re-upsert, so a re-synced article keeps its extraction.
 
 #### Readability updater
 
@@ -309,7 +337,7 @@ Optional later addition, not in this chunk: a silent background *check* that bad
 - `FoundationModels`: `SystemLanguageModel.default.availability` gates the feature. Hide the button entirely when unavailable rather than showing a dead control, and distinguish the unavailable reasons (`deviceNotEligible`, `appleIntelligenceNotEnabled`, `modelNotReady`) in any message shown.
 - `LanguageModelSession(instructions:)` seeded with the user's configurable system prompt from Chunk 7.
 - Stream the response into the sheet via `streamResponse(to:)` so output appears progressively.
-- Cache to `Article.aiSummary`. On-device only — no third-party API surface, per the notes.
+- Cache to `Article.aiSummary`. Same as `extractedHTML`: no store setter yet, and the field survives a re-upsert. On-device only — no third-party API surface, per the notes.
 
 #### Length pre-check
 
