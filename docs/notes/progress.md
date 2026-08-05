@@ -687,3 +687,198 @@ for a system dialog before looking at Pondscroll.
   the runner.
 - A simulator that has just had a build installed answers the next launch with *"Application
   failed preflight checks … Busy"*. It is transient; re-run.
+
+---
+
+## Chunk 7 — Settings ✅ 2026-08-05
+
+**Landed** — the Settings screen, the rest of the settings layer under it, and the iCloud mirror
+(built, unit-tested, and unprovisionable on this developer account — see below).
+
+| File | Contents |
+|---|---|
+| `Features/Settings/SettingsView.swift` | The screen: account, appearance, cache, full text, services, summaries, iCloud — plus `SettingsSheet`, the iOS presentation |
+| `Features/Settings/CloudSettingsStore.swift` | `KeyValueStoring`, `UbiquitousKeyValueStore`, `KeyValueSettingsStore`, `CloudSettingsSyncing`, `CloudBackedSettingsStore` |
+| `Features/Settings/ReaderSettings.swift` | Grown, not replaced: theme, retention, per-service URL + toggle, AI prompt, iCloud flag, `reloadFromStorage()` |
+| `Pondscroll.entitlements` | Written, then unreferenced. Kept as the one-line change for the day the account can carry it |
+
+`CachePruner.retentionDays` became `var` with `setRetentionDays(_:)`. `AppEnvironment` gained
+`applyRetention()`, `beginObservingCloudSettings()` and the composed settings store.
+`PondscrollApp` gained a macOS `Settings` scene and the app-wide `preferredColorScheme`.
+`FeedSidebarView`'s gear is now `#if !os(macOS)`. `AccountView` and `ServerAddress` are unchanged.
+
+**Verified**
+
+- Builds clean, zero warnings: macOS, iPad Pro 11-inch (M5), iPhone 17 Pro.
+- 277 unit + 5 UI tests pass on all three. 22 unit tests are new; the committed UI test
+  `testSettingsButtonOpensSettings` replaces Chunk 4's `testSettingsButtonOpensTheAccountSheet`
+  and is iOS-only, because macOS draws no gear.
+- Live against `rss.fizi.ca` on both simulators **and on macOS**, as a temporary XCUITest since
+  deleted:
+  - **Account section reads the real account** — `https://rss.fizi.ca` / `claude`.
+  - **Theme is one `preferredColorScheme`.** Measured as mean screen brightness rather than
+    asserted on text, because colour is the entire effect: light → dark was 0.94 → 0.16 (iPhone),
+    0.83 → 0.08 (iPad), 0.50 → 0.15 (Mac). **The reader followed with no reader-side change** —
+    the article body rendered at 0.17 / 0.11 / 0.13 in dark.
+  - **Appearance is a second surface onto the same storage.** 17 → 21 pt set in Settings grew the
+    rendered paragraph 205 → 315 pt (iPhone), 75 → 123 (iPad), 46 → 88 (Mac). Reset put it back.
+  - **The retention slider reaches both ends** — "Delete read articles at the next sync" at 0 and
+    "Keep read articles for 30 days" at 30 — and **deletes nothing when dragged**: the read
+    article was still listed after dragging to 0, and gone only after the next sync. Retention
+    was left at 30 on every device.
+  - **Service URLs use the account's rule.** `http://rss-ft.fizi.ca` was rejected inline and left
+    the toggle disabled; `rss-ft.fizi.ca` was stored as `https://rss-ft.fizi.ca` and enabled it;
+    clearing the field cleared the service. Nothing was left configured.
+  - **macOS Settings is the `Settings` scene on ⌘,** and the sidebar has no gear.
+  - **The iCloud toggle renders disabled** with the "no entitlement, or no iCloud account"
+    footer, which is the honest state of this build.
+- **The dev account was restored.** The walkthrough read 21 articles across the three platforms;
+  each was marked unread again, one `edit-tag` per id. Final check: 53 items in the reading list,
+  53 unread. Chunk 6 left 51/51; the extra two are articles the feeds published since.
+
+**iCloud: built, unit-tested, and blocked on the developer account**
+
+The mirror is real code — `CloudBackedSettingsStore` writes local always and iCloud too when the
+toggle is on, reads prefer iCloud when it holds the key, enabling merges rather than clobbers, and
+`didChangeExternallyNotification` triggers `ReaderSettings.reloadFromStorage()`. Nine unit tests
+cover it against a fake key-value store.
+
+What it cannot do is run. `NSUbiquitousKeyValueStore` needs
+`com.apple.developer.ubiquity-kvstore-identifier`, and adding it fails signing outright:
+
+> Cannot create a Mac App Development provisioning profile for "Honk-Tech.Pondscroll". Personal
+> development teams, including "Eric Schewe", do not support the iCloud capability.
+
+Team 8WB2PKB5YF is a free personal team and iCloud is a paid-programme capability. Eric had
+approved adding the entitlement; the account, not the decision, is what stops it. So the
+entitlements file stays in the repo unreferenced, `AppEnvironment` probes
+`UbiquitousKeyValueStore.isAvailable` (a `synchronize()` that answers false with no entitlement
+*and* with no iCloud account), and the toggle reports itself unavailable rather than pretending to
+sync. On a paid team the entire change is setting `CODE_SIGN_ENTITLEMENTS` in both app build
+configurations — no Swift changes.
+
+**The plan's "change a setting on one device, confirm it appears on another" was therefore not
+run.** Eric chose the real cross-device check over a weaker substitute when asked; the check is
+unavailable for the reason above, not skipped. It stays open until the app is on a paid team.
+
+**Credentials never reach the key-value store — how that was verified**
+
+Four independent ways, because "we didn't write them there" is not evidence:
+
+- **Structural.** `grep` finds `NSUbiquitousKeyValueStore` in exactly three files, all under
+  `App/` and `Features/Settings/`. Nothing in `Networking/` references `SettingsStoring` or
+  `KeyValueStoring` in either direction, so there is no call path from `CredentialStore` to a
+  settings store at all.
+- **By construction.** `CloudBackedSettingsStore` only ever writes keys handed to it by
+  `ReaderSettings`, and `ReaderSettings.Key.synced` is the complete list — 11 keys, none of them
+  an account field.
+- **Unit-tested.** `onlySettingsKeysAreMirrored` exercises every setting with the toggle on and
+  asserts every key written to the fake key-value store is in `Key.synced`.
+  `syncedKeysCarryNoCredentials` asserts no mirrored key contains `password`, `passwd`,
+  `credential`, `token`, `auth` or `secret`, and pins the key count so a new one has to be added
+  deliberately. `credentialSaveNeverTouchesTheMirror` saves through `KeychainCredentialStore`
+  with the mirror live and asserts the write count doesn't move.
+- **On the real machine, after the live run.** The Mac's `Honk-Tech.Pondscroll` defaults hold
+  exactly `appearance.theme`, `cache.retentionDays`, `lastSyncedAt`, `reader.fontFamily` and
+  `reader.fontSize` — and nothing matching `passw|token|secret|auth|credential`. No
+  `SyncedPreferences` directory exists for the app at all.
+
+**Moving the retention slider prunes at the next sync, never on the drag — decided**
+
+`CachePruner.setRetentionDays(_:)` changes what the *next* prune does; `AppEnvironment.applyRetention()`
+is what calls it, from `.onChange(of: settings.retentionDays)`. The next prune is the one
+`SyncEngine.sync()` runs at the end of a pull, so a change takes effect at the next
+pull-to-refresh, refresh button, or launch sync.
+
+The alternative — prune immediately on change — is wrong for one reason: the control is a slider
+and 0 means "delete every read article". Dragging from 30 to 5 passes over 0, and an immediate
+prune would empty the cache on the way. Deferring also matches what the setting is: a retention
+policy, not a delete command. The footer says so out loud ("A change takes effect at the next sync
+— nothing is deleted while you drag"), and both halves are pinned by tests —
+`changingRetentionPrunesNothing` and `retentionAppliesAtTheNextPrune` — as well as live on all
+three platforms.
+
+**Theme is stored here, and the reader still never sees it**
+
+The plan says theme is not a `ReaderSettings` key. As built it *is* a key on that type, because a
+persisted, iCloud-mirrored user setting needs the one settings owner and the alternative
+(`@AppStorage` in `RootView`) is neither injectable nor mirrorable — the same argument Chunk 6
+used to reject view-local storage. What the plan's rule actually protects is intact and was
+verified live: `AppTheme` never reaches `ReaderTypography` or `ReaderDocument`, the reader's CSS
+follows `\.colorScheme`, and applying the theme is one `preferredColorScheme`.
+
+**Four defects the verification found, all fixed**
+
+- **`preferredColorScheme` didn't reach the Settings sheet.** Set inside `RootView`, the app
+  behind the sheet went dark and the sheet stayed light — measured, not eyeballed: brightness
+  moved 0.937 → 0.886 instead of 0.937 → 0.161. It is a *preference*, travelling up to whatever
+  hosts the view, and a sheet is hosted separately. It now sits on the `WindowGroup`'s content
+  **and** on the sheet's, which is what makes both follow.
+- **The service URL field was untypable on iPad.** A `Form` row containing a `Toggle` takes the
+  whole row's taps to the toggle, so a `TextField` in the same `VStack` never became first
+  responder — `typeText` failed with "Neither element nor any descendant has keyboard focus".
+  One control per row fixes it. The phone never showed it.
+- **The slider's ends were unreachable to the test**, which read 1 and 29 for 0 and 30 and would
+  have quietly under-verified the most destructive setting in the app. That one is the harness,
+  not the app — see the testing notes.
+- **`⌘W` in the macOS walkthrough closed the main window**, and the app then relaunched with no
+  window at all and every query empty. Closing the Settings window by its own close button is the
+  fix; `⌘N` recovers a windowless app.
+
+**A pre-existing macOS finding, not caused by this chunk**
+
+After any modal — Chunk 4's account sheet or this chunk's Settings scene — clicking the article
+row that is *already selected* does not re-push the reader on macOS. Clicking a different row
+opens it normally, which is what a screenshot from inside the test settled after five other
+theories. **Reproduced against Chunk 6's committed code**, with the account sheet, so it predates
+Chunk 7 and is macOS `List` semantics rather than anything Settings did. Left alone here and
+recorded for Chunk 10; the fix is likely clearing the list selection when the reader pops.
+
+**`@Query` call sites introduced: none.** Settings reads no articles at all — it goes through
+`ReaderSettings` and `AppEnvironment`, and the only store it touches is the pruner's retention.
+
+**Notes for the next chunk**
+
+- **Chunk 8's service configuration already exists.** `FullTextService` has `fiveFilters`,
+  `mercury` and `readabilityJS`; `settings.setting(for:)` returns a `FullTextServiceSetting` with
+  `isEnabled`, `urlString`, a parsed `url` and `isUsable`. Only usable services should reach the
+  bottom-bar menu. The Readability version row is present and disabled, like the bar button.
+- **Chunk 9's prompt already exists** as `settings.aiSystemPrompt`, with
+  `ReaderSettings.defaultAISystemPrompt` and `resetAISystemPrompt()`.
+- **`SettingsStoring` gained `bool`/`setBool`.** Any new conformance needs all six accessors, and
+  all of them return nil for an unwritten key — the distinction `UserDefaults.bool(forKey:)` also
+  loses, not just `double(forKey:)`.
+- **A settings key that shouldn't sync goes in the local store directly**, the way the iCloud
+  toggle does. `CloudBackedSettingsStore.enabledKey` never leaves the device, because a device
+  that learned "syncing is on" from another device could not be switched off.
+- **`ReaderSettings` is now app-wide despite its name.** Renaming it was deliberately not done —
+  the plan says keep the type, and every call site reaches it as `environment.settings`. A rename
+  is a Chunk 10 cleanup if it ever gets confusing.
+- **Nothing calls `ArticleStore.setRead` but the sync engine.** Still true.
+
+**Testing notes**
+
+- **A `Form` is lazy: rows below the fold do not exist in the accessibility tree**, so `exists`
+  is false rather than the row merely being offscreen. How far down the fold sits differs by
+  device — the iPad presents Settings as a form sheet, the phone full screen — so
+  `LaunchTests.scrollTo` swipes until the identifier resolves.
+- **`XCUIElement.adjust(toNormalizedSliderPosition:)` never reaches either end of a slider.** It
+  taps inside the track, so 0 came back as 1 and 30 as 29. Pressing the *thumb* and dragging past
+  the edge is what reaches the extremes, and the thumb's position has to be known — a press on
+  the track moves nothing. This is the third XCUITest gesture that silently under-tests, after
+  `swipeRight()` and the identifier traps.
+- **Screen brightness is how you assert on a theme.** `XCUIScreen.main.screenshot()
+  .pngRepresentation`, drawn into a 1×1 CGContext, gives a mean colour; light vs dark is then a
+  number rather than a judgement. No permission the runner doesn't already have.
+- **A screenshot read by eye settles what five hypotheses couldn't.** The macOS row-click finding
+  above went through window focus, `activate()`, double-clicks and keyboard before one screenshot
+  showed the reader open on a *different* article, which was the whole answer. Reach for it
+  sooner — Chunk 6 said the same thing about bisecting.
+- **`app.buttons["id"].firstMatch` for toolbar buttons** is still required, and the identifier on
+  `settings.service.<x>.apply` needed it too — `descendants(matching: .any)` matched the button
+  and its label.
+- The temporary live walkthrough and the temporary `TempRestoreTests` were both deleted, same as
+  Chunks 4–6. `-parallel-testing-enabled NO` and `TEST_RUNNER_`-prefixed variables are still what
+  make a live UI test usable.
+- `FakeKeyValueStore` in `PondscrollTests/Support/SettingsSupport.swift` records every key ever
+  written, which is what the credential checks assert on.

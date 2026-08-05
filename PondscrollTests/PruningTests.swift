@@ -121,4 +121,56 @@ struct PruningTests {
         #expect(counts.total == 1)
         #expect(counts.byFeed == ["feed/2": 1])
     }
+
+    // MARK: - The retention setting
+
+    @Test("Moving the retention setting deletes nothing by itself")
+    func changingRetentionPrunesNothing() async throws {
+        // Chunk 7's control is a slider, and 0 means "delete every read
+        // article". If the value took effect as the thumb moved, dragging from
+        // 30 to 5 would pass over 0 and empty the cache on the way.
+        let store = try makeTestStore()
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), crawled: TestDate.daysAgo(40), isRead: true),
+        ])
+        let pruner = CachePruner(articles: store, retentionDays: 30)
+
+        await pruner.setRetentionDays(0)
+
+        #expect(try await remainingIDs(store) == [Sample.itemID(1)])
+    }
+
+    @Test("The next prune uses the new retention setting")
+    func retentionAppliesAtTheNextPrune() async throws {
+        let store = try makeTestStore()
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), crawled: TestDate.daysAgo(20), isRead: true),
+            Sample.item(id: Sample.itemID(2), crawled: TestDate.daysAgo(3), isRead: true),
+        ])
+        let pruner = CachePruner(articles: store, retentionDays: 30)
+
+        try await pruner.prune(now: TestDate.reference)
+        #expect(try await remainingIDs(store) == [Sample.itemID(1), Sample.itemID(2)])
+
+        await pruner.setRetentionDays(7)
+        try await pruner.prune(now: TestDate.reference)
+
+        #expect(try await remainingIDs(store) == [Sample.itemID(2)])
+    }
+
+    @Test("A retention setting outside the slider's range is clamped, not trusted")
+    func retentionIsClampedOnUpdate() async throws {
+        // The value round-trips through iCloud key-value storage, where another
+        // device's build could write anything.
+        let store = try makeTestStore()
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), crawled: TestDate.daysAgo(29), isRead: true),
+        ])
+        let pruner = CachePruner(articles: store, retentionDays: 0)
+
+        await pruner.setRetentionDays(9_000)
+        try await pruner.prune(now: TestDate.reference)
+
+        #expect(try await remainingIDs(store) == [Sample.itemID(1)])
+    }
 }

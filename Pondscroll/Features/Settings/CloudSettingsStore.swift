@@ -1,0 +1,187 @@
+//
+//  CloudSettingsStore.swift
+//  Pondscroll
+//
+
+import Foundation
+
+/// The bit of `NSUbiquitousKeyValueStore` this app uses.
+///
+/// A protocol so the conformance below is testable: the real ubiquitous store
+/// is a singleton wired to the process's iCloud container and can't be stood up
+/// in a unit test, and a test that used it would write the developer's real
+/// iCloud account.
+nonisolated protocol KeyValueStoring: Sendable {
+    func object(forKey key: String) -> Any?
+    func set(_ value: Any?, forKey key: String)
+    func removeObject(forKey key: String)
+    @discardableResult func synchronize() -> Bool
+    /// Every key currently held. Used by the verification that credentials
+    /// never reach this store.
+    var keys: [String] { get }
+}
+
+/// `NSUbiquitousKeyValueStore.default` behind `KeyValueStoring`.
+///
+/// A wrapper rather than a retroactive conformance on the Foundation class,
+/// which would need `@retroactive` and would claim `Sendable` for a type this
+/// app doesn't own.
+nonisolated struct UbiquitousKeyValueStore: KeyValueStoring, @unchecked Sendable {
+
+    private let store: NSUbiquitousKeyValueStore
+
+    init(store: NSUbiquitousKeyValueStore = .default) {
+        self.store = store
+    }
+
+    func object(forKey key: String) -> Any? { store.object(forKey: key) }
+
+    func set(_ value: Any?, forKey key: String) {
+        store.set(value, forKey: key)
+        // Not a network push — it hands the value to the daemon, which decides
+        // when to upload. Cheap, and without it a value written just before
+        // termination can be lost.
+        store.synchronize()
+    }
+
+    func removeObject(forKey key: String) {
+        store.removeObject(forKey: key)
+        store.synchronize()
+    }
+
+    @discardableResult
+    func synchronize() -> Bool { store.synchronize() }
+
+    var keys: [String] { Array(store.dictionaryRepresentation.keys) }
+
+    /// Whether this build can mirror anything at all.
+    ///
+    /// `synchronize()` answers false when the app carries no
+    /// `com.apple.developer.ubiquity-kvstore-identifier` entitlement and when no
+    /// iCloud account is signed in on the device. Both mean the same thing to
+    /// Pondscroll — there is nowhere to mirror to — so one probe covers both,
+    /// and the toggle reports itself unavailable instead of silently doing
+    /// nothing.
+    ///
+    /// Pondscroll currently ships without that entitlement: automatic signing
+    /// refuses it on a personal development team, which is what team 8WB2PKB5YF
+    /// is. See `Pondscroll.entitlements`.
+    static var isAvailable: Bool {
+        UbiquitousKeyValueStore().synchronize()
+    }
+}
+
+/// A `SettingsStoring` over a key-value store — the iCloud half of the mirror.
+nonisolated struct KeyValueSettingsStore: SettingsStoring, @unchecked Sendable {
+
+    let store: any KeyValueStoring
+
+    init(store: any KeyValueStoring) {
+        self.store = store
+    }
+
+    func double(forKey key: String) -> Double? { store.object(forKey: key) as? Double }
+    func string(forKey key: String) -> String? { store.object(forKey: key) as? String }
+    func bool(forKey key: String) -> Bool? { store.object(forKey: key) as? Bool }
+
+    func setDouble(_ value: Double?, forKey key: String) { write(value, forKey: key) }
+    func setString(_ value: String?, forKey key: String) { write(value, forKey: key) }
+    func setBool(_ value: Bool?, forKey key: String) { write(value, forKey: key) }
+
+    private func write(_ value: Any?, forKey key: String) {
+        if let value {
+            store.set(value, forKey: key)
+        } else {
+            store.removeObject(forKey: key)
+        }
+    }
+}
+
+/// What the iCloud toggle drives, separate from `SettingsStoring` so
+/// `ReaderSettings` can hold one reference and still not know how the mirror
+/// works.
+nonisolated protocol CloudSettingsSyncing: AnyObject, Sendable {
+    var isCloudEnabled: Bool { get }
+    func setCloudEnabled(_ enabled: Bool)
+    /// Whether iCloud already holds a value for a key. The toggle uses it to
+    /// decide which of this device's values to publish on first enable —
+    /// anything iCloud already has wins, so switching on doesn't clobber
+    /// another device.
+    func cloudHasValue(forKey key: String) -> Bool
+}
+
+/// The store every setting actually goes through.
+///
+/// Local always, iCloud as well when the toggle is on. Reads prefer iCloud when
+/// it has the key, which is what makes another device's change visible; the
+/// local copy is still written on every read-back so a launch with iCloud
+/// unreachable has the last known value.
+///
+/// **Only `ReaderSettings.Key` values pass through here.** Credentials go to the
+/// Keychain through `CredentialStore` and have no path to this type — nothing in
+/// `Networking/` references `SettingsStoring` at all.
+nonisolated final class CloudBackedSettingsStore: SettingsStoring, CloudSettingsSyncing, @unchecked Sendable {
+
+    static let enabledKey = "ca.fizi.Pondscroll.icloud.enabled"
+
+    private let local: any SettingsStoring
+    private let cloud: any SettingsStoring
+    private let cloudKeys: any KeyValueStoring
+    private let lock = NSLock()
+    private var enabled: Bool
+
+    init(local: any SettingsStoring, cloud store: any KeyValueStoring) {
+        self.local = local
+        self.cloud = KeyValueSettingsStore(store: store)
+        self.cloudKeys = store
+        // The toggle's own state is device-local, so it is read from — and
+        // written to — the local store only.
+        self.enabled = local.bool(forKey: Self.enabledKey) ?? false
+    }
+
+    var isCloudEnabled: Bool {
+        lock.withLock { enabled }
+    }
+
+    func setCloudEnabled(_ newValue: Bool) {
+        lock.withLock { enabled = newValue }
+        local.setBool(newValue, forKey: Self.enabledKey)
+    }
+
+    func cloudHasValue(forKey key: String) -> Bool {
+        cloudKeys.object(forKey: key) != nil
+    }
+
+    func double(forKey key: String) -> Double? {
+        isCloudEnabled ? cloud.double(forKey: key) ?? local.double(forKey: key)
+                       : local.double(forKey: key)
+    }
+
+    func string(forKey key: String) -> String? {
+        isCloudEnabled ? cloud.string(forKey: key) ?? local.string(forKey: key)
+                       : local.string(forKey: key)
+    }
+
+    func bool(forKey key: String) -> Bool? {
+        isCloudEnabled ? cloud.bool(forKey: key) ?? local.bool(forKey: key)
+                       : local.bool(forKey: key)
+    }
+
+    func setDouble(_ value: Double?, forKey key: String) {
+        local.setDouble(value, forKey: key)
+        guard isCloudEnabled else { return }
+        cloud.setDouble(value, forKey: key)
+    }
+
+    func setString(_ value: String?, forKey key: String) {
+        local.setString(value, forKey: key)
+        guard isCloudEnabled else { return }
+        cloud.setString(value, forKey: key)
+    }
+
+    func setBool(_ value: Bool?, forKey key: String) {
+        local.setBool(value, forKey: key)
+        guard isCloudEnabled else { return }
+        cloud.setBool(value, forKey: key)
+    }
+}

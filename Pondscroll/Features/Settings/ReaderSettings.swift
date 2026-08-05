@@ -3,7 +3,7 @@
 //  Pondscroll
 //
 
-import Foundation
+import SwiftUI
 
 /// Key-value persistence for user settings.
 ///
@@ -18,8 +18,10 @@ nonisolated protocol SettingsStoring: Sendable {
     /// which is why this isn't `UserDefaults`'s own `double(forKey:)`.
     func double(forKey key: String) -> Double?
     func string(forKey key: String) -> String?
+    func bool(forKey key: String) -> Bool?
     func setDouble(_ value: Double?, forKey key: String)
     func setString(_ value: String?, forKey key: String)
+    func setBool(_ value: Bool?, forKey key: String)
 }
 
 /// `@unchecked` because `UserDefaults` isn't marked `Sendable` even though it is
@@ -42,6 +44,10 @@ nonisolated struct UserDefaultsSettingsStore: SettingsStoring, @unchecked Sendab
         defaults.string(forKey: key)
     }
 
+    func bool(forKey key: String) -> Bool? {
+        defaults.object(forKey: key) as? Bool
+    }
+
     func setDouble(_ value: Double?, forKey key: String) {
         if let value {
             defaults.set(value, forKey: key)
@@ -57,26 +63,110 @@ nonisolated struct UserDefaultsSettingsStore: SettingsStoring, @unchecked Sendab
             defaults.removeObject(forKey: key)
         }
     }
+
+    func setBool(_ value: Bool?, forKey key: String) {
+        if let value {
+            defaults.set(value, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
 }
 
-/// The settings the reader needs, brought forward from Chunk 7.
+// MARK: - Appearance
+
+/// The three-way theme picker in Settings.
 ///
-/// Chunk 6 has to persist body font size and family — the plan says they're
-/// "persisted through the settings layer", and there is no settings layer yet.
-/// This is the same call Chunk 4 made with `AccountView`: build the smallest
-/// piece the running app needs, in the folder that owns it, and let the chunk
-/// that owns the screen grow into it.
+/// Deliberately **not** something the reader reads. `ReaderDocument`'s CSS
+/// follows `\.colorScheme` from the SwiftUI environment, so applying this is one
+/// `preferredColorScheme` at the root and the web view follows with no
+/// reader-side change. It is stored here because it is a persisted, iCloud-mirrored
+/// user setting and there is exactly one settings object; nothing in
+/// `ReaderTypography` or `ReaderDocument` ever sees it.
+nonisolated enum AppTheme: String, CaseIterable, Identifiable, Sendable {
+    case automatic
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    /// Nil means "follow the system", which is what `preferredColorScheme`
+    /// wants for the automatic case.
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .automatic: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+// MARK: - Supplemental services
+
+/// The remote full-text services Chunk 8 falls back to when local Readability
+/// isn't enough. Chunk 7 owns their configuration only — enabled, and a URL.
+nonisolated enum FullTextService: String, CaseIterable, Identifiable, Sendable {
+    case fiveFilters
+    case mercury
+    case readabilityJS
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .fiveFilters: "Full-Text RSS"
+        case .mercury: "Mercury Parser"
+        case .readabilityJS: "readability-js"
+        }
+    }
+
+    var placeholder: String {
+        switch self {
+        case .fiveFilters: "rss-ft.example.com"
+        case .mercury: "mercury.example.com"
+        case .readabilityJS: "readability.example.com"
+        }
+    }
+}
+
+/// One service's configuration. The URL is stored only once it has parsed, so
+/// nothing downstream — or in the iCloud mirror — ever holds a half-typed
+/// address.
+nonisolated struct FullTextServiceSetting: Equatable, Sendable {
+    var isEnabled: Bool = false
+    var urlString: String = ""
+
+    var url: URL? {
+        guard case .success(let url) = ServerAddress.parse(urlString) else { return nil }
+        return url
+    }
+
+    /// A service with no URL can't be used however the toggle is set.
+    var isUsable: Bool { isEnabled && url != nil }
+}
+
+// MARK: - Settings
+
+/// Every persisted user setting except the account, which lives in the Keychain.
 ///
-/// **What Chunk 7 does with this:** keeps the type and adds its remaining keys
-/// (theme, retention days, service URLs, the AI system prompt), builds the
-/// appearance section on top of `fontSize`/`fontFamily`/`reset()` as they stand,
-/// and swaps `UserDefaultsSettingsStore` for an `NSUbiquitousKeyValueStore`
-/// conformance under the iCloud toggle. The reader doesn't change for any of it.
+/// Started life in Chunk 6 holding the reader's font size and family, because
+/// the reader had to persist them before this screen existed. Chunk 7 grew the
+/// same type rather than starting a second one — the appearance section, the
+/// retention slider, the service URLs, the AI prompt and the iCloud mirror all
+/// need one owner, and view-local `@AppStorage` is neither injectable nor
+/// mirrorable. The name is Chunk 6's; the scope is now app-wide.
 ///
-/// Theme is deliberately **not** here. The reader's CSS follows
-/// `\.colorScheme` from the SwiftUI environment, so Chunk 7's theme picker
-/// becomes one `preferredColorScheme` on `RootView` and the web view follows
-/// with no reader-side change at all.
+/// **Credentials are not here and must never be.** They go to the Keychain via
+/// `CredentialStore`, which has no reference to `SettingsStoring` in either
+/// direction — the iCloud mirror below writes exactly the keys listed in `Key`.
 @MainActor
 @Observable
 final class ReaderSettings {
@@ -88,12 +178,46 @@ final class ReaderSettings {
     nonisolated static let fontSizeRange: ClosedRange<Double> = 12...28
     nonisolated static let fontSizeStep: Double = 1
 
-    private enum Key {
+    /// What Chunk 9 seeds `LanguageModelSession(instructions:)` with until the
+    /// user edits it.
+    nonisolated static let defaultAISystemPrompt = """
+        Summarize this article in three or four sentences. Stay factual and \
+        neutral, keep the author's meaning, and never add information that \
+        isn't in the text.
+        """
+
+    /// Every key this type writes. Public to the module because the iCloud
+    /// merge walks it, and because it is the list a test asserts the ubiquitous
+    /// store's contents against — no credential key can appear in it.
+    nonisolated enum Key {
         static let fontSize = "ca.fizi.Pondscroll.reader.fontSize"
         static let fontFamily = "ca.fizi.Pondscroll.reader.fontFamily"
+        static let theme = "ca.fizi.Pondscroll.appearance.theme"
+        static let retentionDays = "ca.fizi.Pondscroll.cache.retentionDays"
+        static let aiSystemPrompt = "ca.fizi.Pondscroll.ai.systemPrompt"
+
+        static func serviceURL(_ service: FullTextService) -> String {
+            "ca.fizi.Pondscroll.service.\(service.rawValue).url"
+        }
+
+        static func serviceEnabled(_ service: FullTextService) -> String {
+            "ca.fizi.Pondscroll.service.\(service.rawValue).enabled"
+        }
+
+        /// Everything the iCloud mirror carries. The account is absent by
+        /// construction: it isn't a settings key at all.
+        static var synced: [String] {
+            [fontSize, fontFamily, theme, retentionDays, aiSystemPrompt]
+                + FullTextService.allCases.flatMap { [serviceURL($0), serviceEnabled($0)] }
+        }
     }
 
     private let storage: any SettingsStoring
+    /// Nil when the app was built without an iCloud mirror — the unit tests, and
+    /// any future build that drops the capability.
+    private let cloud: (any CloudSettingsSyncing)?
+
+    // MARK: Reader typography
 
     /// Clamped on write, so a value read back from a future build with a wider
     /// range — or a slider bound directly to it — can't produce unreadable body
@@ -121,20 +245,204 @@ final class ReaderSettings {
 
     var canIncreaseFontSize: Bool { fontSize < Self.fontSizeRange.upperBound }
     var canDecreaseFontSize: Bool { fontSize > Self.fontSizeRange.lowerBound }
+    /// Typography only — it gates the reader's and the appearance section's
+    /// shared reset row, and theme is not part of what `reset()` puts back.
     var isDefault: Bool {
         fontSize == Self.defaultFontSize && fontFamily == .system
     }
 
-    init(storage: any SettingsStoring) {
+    // MARK: Appearance
+
+    var theme: AppTheme = .automatic {
+        didSet { storage.setString(theme.rawValue, forKey: Key.theme) }
+    }
+
+    // MARK: Cache
+
+    /// Days of read articles to keep. 0 means "delete every article once it's
+    /// read". Clamped to `CachePruner.retentionRange` on write, so a value from
+    /// another device's build can't widen it.
+    ///
+    /// **Changing this deletes nothing on its own.** `AppEnvironment` hands the
+    /// new value to `CachePruner`, which applies it at the next prune — the one
+    /// at the end of the next sync. See the note on `AppEnvironment.applyRetention`.
+    var retentionDays: Int = CachePruner.defaultRetentionDays {
+        didSet {
+            let clamped = min(max(retentionDays, CachePruner.retentionRange.lowerBound),
+                              CachePruner.retentionRange.upperBound)
+            guard clamped == retentionDays else {
+                retentionDays = clamped
+                return
+            }
+            storage.setDouble(Double(retentionDays), forKey: Key.retentionDays)
+        }
+    }
+
+    // MARK: Supplemental services
+
+    /// Keyed rather than three properties, so Chunk 8 can iterate
+    /// `FullTextService.allCases` without knowing which ones exist here.
+    /// `@Observable` tracks the whole dictionary, which is enough — the settings
+    /// screen redraws all three rows together anyway.
+    private(set) var services: [FullTextService: FullTextServiceSetting] = [:]
+
+    func setting(for service: FullTextService) -> FullTextServiceSetting {
+        services[service] ?? FullTextServiceSetting()
+    }
+
+    /// Turning a service on with no valid URL is meaningless, so the toggle is
+    /// simply not offered in that state; this still guards it.
+    func setService(_ service: FullTextService, enabled: Bool) {
+        var setting = self.setting(for: service)
+        setting.isEnabled = enabled && setting.url != nil
+        services[service] = setting
+        storage.setBool(setting.isEnabled, forKey: Key.serviceEnabled(service))
+    }
+
+    /// Validates through `ServerAddress`, the same https-only rule the account
+    /// uses — a bare host gains `https://`, an explicit `http://` is rejected
+    /// rather than upgraded.
+    ///
+    /// Returns a message to show inline, or nil on success. An empty string
+    /// clears the service and switches it off, because a service with no URL
+    /// can't be called.
+    @discardableResult
+    func setServiceURL(_ input: String, for service: FullTextService) -> String? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            services[service] = FullTextServiceSetting()
+            storage.setString(nil, forKey: Key.serviceURL(service))
+            storage.setBool(nil, forKey: Key.serviceEnabled(service))
+            return nil
+        }
+
+        switch ServerAddress.parse(trimmed) {
+        case .failure(let error):
+            return error.localizedDescription
+        case .success(let url):
+            var setting = self.setting(for: service)
+            setting.urlString = url.absoluteString
+            services[service] = setting
+            storage.setString(setting.urlString, forKey: Key.serviceURL(service))
+            return nil
+        }
+    }
+
+    // MARK: AI
+
+    var aiSystemPrompt: String = ReaderSettings.defaultAISystemPrompt {
+        didSet { storage.setString(aiSystemPrompt, forKey: Key.aiSystemPrompt) }
+    }
+
+    var isAISystemPromptDefault: Bool { aiSystemPrompt == Self.defaultAISystemPrompt }
+
+    func resetAISystemPrompt() {
+        aiSystemPrompt = Self.defaultAISystemPrompt
+    }
+
+    // MARK: iCloud
+
+    /// Whether settings mirror through `NSUbiquitousKeyValueStore`.
+    ///
+    /// Stored on the device, never in the mirror: "does this device sync" is a
+    /// per-device choice, and a value that switched itself on from another
+    /// device would be unturnoffable.
+    ///
+    /// Switching it on publishes this device's values for keys iCloud hasn't got
+    /// yet, then reads back — so a device that already has settings up there
+    /// adopts them rather than clobbering them.
+    var isCloudSyncEnabled: Bool = false {
+        didSet {
+            guard let cloud, cloud.isCloudEnabled != isCloudSyncEnabled else { return }
+            cloud.setCloudEnabled(isCloudSyncEnabled)
+            if isCloudSyncEnabled {
+                publishUnsyncedValues()
+                reloadFromStorage()
+            }
+        }
+    }
+
+    /// True when the app has an iCloud mirror to offer at all.
+    var isCloudSyncAvailable: Bool { cloud != nil }
+
+    private func publishUnsyncedValues() {
+        guard let cloud else { return }
+        if !cloud.cloudHasValue(forKey: Key.fontSize) {
+            storage.setDouble(fontSize, forKey: Key.fontSize)
+        }
+        if !cloud.cloudHasValue(forKey: Key.fontFamily) {
+            storage.setString(fontFamily.rawValue, forKey: Key.fontFamily)
+        }
+        if !cloud.cloudHasValue(forKey: Key.theme) {
+            storage.setString(theme.rawValue, forKey: Key.theme)
+        }
+        if !cloud.cloudHasValue(forKey: Key.retentionDays) {
+            storage.setDouble(Double(retentionDays), forKey: Key.retentionDays)
+        }
+        if !cloud.cloudHasValue(forKey: Key.aiSystemPrompt) {
+            storage.setString(aiSystemPrompt, forKey: Key.aiSystemPrompt)
+        }
+        for service in FullTextService.allCases {
+            let setting = self.setting(for: service)
+            if !cloud.cloudHasValue(forKey: Key.serviceURL(service)), !setting.urlString.isEmpty {
+                storage.setString(setting.urlString, forKey: Key.serviceURL(service))
+            }
+            if !cloud.cloudHasValue(forKey: Key.serviceEnabled(service)), setting.isEnabled {
+                storage.setBool(true, forKey: Key.serviceEnabled(service))
+            }
+        }
+    }
+
+    // MARK: Lifecycle
+
+    init(storage: any SettingsStoring, cloud: (any CloudSettingsSyncing)? = nil) {
         self.storage = storage
+        self.cloud = cloud
+        self.isCloudSyncEnabled = cloud?.isCloudEnabled ?? false
         // Property observers don't run during `init`, so reading stored values
         // here can't write them straight back out.
+        load()
+    }
+
+    /// Re-reads everything from storage without writing anything back.
+    ///
+    /// Called when iCloud hands over a change made on another device. Each
+    /// assignment runs its `didSet` and so writes the value straight back to
+    /// storage — harmless, since the value written is the one just read, and it
+    /// is what keeps the local copy current for the next launch when iCloud is
+    /// unreachable.
+    func reloadFromStorage() {
+        load()
+    }
+
+    private func load() {
         if let stored = storage.double(forKey: Key.fontSize) {
             fontSize = Self.clamp(stored)
         }
         if let raw = storage.string(forKey: Key.fontFamily),
            let family = ReaderFontFamily(rawValue: raw) {
             fontFamily = family
+        }
+        if let raw = storage.string(forKey: Key.theme),
+           let stored = AppTheme(rawValue: raw) {
+            theme = stored
+        }
+        if let stored = storage.double(forKey: Key.retentionDays) {
+            retentionDays = Int(stored.rounded())
+        }
+        if let stored = storage.string(forKey: Key.aiSystemPrompt) {
+            aiSystemPrompt = stored
+        }
+        for service in FullTextService.allCases {
+            var setting = FullTextServiceSetting()
+            if let url = storage.string(forKey: Key.serviceURL(service)) {
+                setting.urlString = url
+            }
+            // A stored `true` against a URL that no longer parses stays off —
+            // the same guard `setService` applies.
+            setting.isEnabled = (storage.bool(forKey: Key.serviceEnabled(service)) ?? false)
+                && setting.url != nil
+            services[service] = setting
         }
     }
 
@@ -146,8 +454,9 @@ final class ReaderSettings {
         fontSize -= Self.fontSizeStep
     }
 
-    /// Back to the shipped defaults. Chunk 7's appearance section calls the same
-    /// method from its own reset row.
+    /// Back to the shipped typography defaults. The reader's popover and the
+    /// appearance section call this same method; theme, retention, services and
+    /// the AI prompt are not part of it.
     func reset() {
         fontSize = Self.defaultFontSize
         fontFamily = .system

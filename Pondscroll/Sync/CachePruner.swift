@@ -17,14 +17,28 @@ actor CachePruner {
     static let defaultRetentionDays = 30
 
     private let articles: any ArticleStore
-    private let retentionDays: Int
+    private var retentionDays: Int
 
     init(articles: any ArticleStore, retentionDays: Int = CachePruner.defaultRetentionDays) {
         self.articles = articles
         // Clamped rather than trusted: the setting round-trips through iCloud
         // key-value storage, where another device's build could write anything.
-        self.retentionDays = min(max(retentionDays, Self.retentionRange.lowerBound),
-                                 Self.retentionRange.upperBound)
+        self.retentionDays = Self.clamp(retentionDays)
+    }
+
+    /// Chunk 7's slider lands here.
+    ///
+    /// It changes what the *next* prune does and deletes nothing itself. The
+    /// slider is a drag gesture and 0 means "delete every read article"; running
+    /// that on each intermediate value as the thumb passes over it would destroy
+    /// the cache on the way to 30. The next prune runs at the end of the next
+    /// sync, which is the launch sync or a pull-to-refresh.
+    func setRetentionDays(_ days: Int) {
+        retentionDays = Self.clamp(days)
+    }
+
+    private static func clamp(_ days: Int) -> Int {
+        min(max(days, Self.retentionRange.lowerBound), Self.retentionRange.upperBound)
     }
 
     /// Deletes read articles crawled more than `retentionDays` before `now`.

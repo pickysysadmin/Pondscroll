@@ -18,7 +18,7 @@ Requirements come from `docs/notes/01-startingPlace.md` and the annotated screen
 | Testing | Broad — Swift Testing for API/sync/extraction, XCUITest for navigation and layout |
 | Platforms | Adaptive from day one via `NavigationSplitView`; visionOS dropped |
 | Mark read | On open; toggle via Pane 3 bottom-bar dot **and** left-to-right swipe in Pane 2. A read article stays visible and selected in Pane 2 until a different article or category is chosen |
-| iCloud | Settings only, `NSUbiquitousKeyValueStore`. Credentials in Keychain. FreshRSS remains source of truth for read state |
+| iCloud | Settings only, `NSUbiquitousKeyValueStore`. Credentials in Keychain. FreshRSS remains source of truth for read state. **Built in Chunk 7 and inert until the project is on a paid team** — automatic signing refuses the iCloud capability on a personal team, so the entitlement isn't set and the toggle reports itself unavailable. Decision unchanged; only its provisioning is blocked |
 | Search | Local cache only, scoped to current selection, live-filtering titles and bodies |
 | Read backfill | **None.** The `all` filter shows read articles only while they stay cached from when they were unread. Settled in Chunk 5 — see [that section](#chunk-5--pane-2-article-list) for why a backfill is self-defeating against retention |
 | Sync strategy | Id-diff, never `ot`. The server's unread id list is the authoritative unread set; bodies are fetched only for ids the local store is missing. See [Sync strategy](#sync-strategy) for why |
@@ -381,12 +381,35 @@ no read-state change. Replace it.
 
 **Verify:** change a setting on one device, confirm it appears on another. Confirm credentials never land in the key-value store.
 
+**As built**, for the chunks that follow:
+
+- **The iCloud half is written and cannot be provisioned.** `CloudBackedSettingsStore` mirrors
+  local + iCloud behind the toggle and is unit-tested against a fake key-value store, but
+  `com.apple.developer.ubiquity-kvstore-identifier` fails signing on a personal development team.
+  `Pondscroll.entitlements` sits in the repo unreferenced; setting `CODE_SIGN_ENTITLEMENTS` in
+  both app configurations is the whole change once the account can carry it. **The cross-device
+  verification above is still owed** and moves to Chunk 10 or to whenever that happens.
+- **The settings type covers the whole app now**, still called `ReaderSettings` and still reached
+  as `environment.settings`. `SettingsStoring` gained `bool`/`setBool`; every accessor returns nil
+  for an unwritten key. A key that must not sync goes to the local store directly, as
+  `CloudBackedSettingsStore.enabledKey` does.
+- **Theme is a key on that type** — a persisted, mirrored setting needs the one owner — but it
+  reaches neither `ReaderTypography` nor `ReaderDocument`. Applying it is
+  `preferredColorScheme` on the `WindowGroup`'s content *and* on the sheet's: it's a preference
+  that travels up to its host, and a sheet is hosted separately, so setting it in one place
+  leaves the other light.
+- **Retention takes effect at the next prune, not on the drag.** `CachePruner.setRetentionDays(_:)`
+  changes what the next prune does; `AppEnvironment.applyRetention()` calls it. 0 means "delete
+  every read article", and a drag from 30 to 5 passes over 0.
+- **One control per `Form` row.** A row containing a `Toggle` takes the whole row's taps, so a
+  `TextField` beside it in the same row can never be focused — invisible on iPhone, fatal on iPad.
+
 ---
 
 ### Chunk 8 — Full-text extraction
 
 - **Local first:** bundle `Readability.js` (Mozilla, Apache 2.0) in `Resources/`. Fetch the article URL, load the HTML into an offscreen `WKWebView` with the correct base URL so relative links resolve, inject the script, evaluate `new Readability(document.cloneNode(true)).parse()`, take the returned JSON. A real DOM is required, which is why this runs in a web view rather than `JSContext`.
-- **Remote fallbacks:** FiveFilters Full-Text RSS, Mercury Parser, readability-js, each behind a common `FullTextService` protocol.
+- **Remote fallbacks:** FiveFilters Full-Text RSS, Mercury Parser, readability-js, each behind a common service protocol. **Their configuration already exists** — Chunk 7's `FullTextService` enum names exactly those three, and `settings.setting(for:)` returns `isEnabled`, `urlString`, a parsed `url` and `isUsable`. Only `isUsable` services belong in the button's menu, and the enum is the name to extend if a fourth service ever appears. Pick a different name for the calling protocol; `FullTextService` is taken by the settings enum.
 - Bottom-bar button behaviour: local extraction runs first. If more than one remote service is also configured, long-press or a follow-up menu offers the choice; with exactly one configured, it's used directly with no menu — per the notes.
 - Result cached to `Article.extractedHTML`, with a toggle back to the original feed content. **The store has no setter for it yet** — Chunk 8 adds one. The field already survives a re-upsert, so a re-synced article keeps its extraction.
 - **The bottom-bar button is already there**, as `reader.bar.fullText`, present and disabled — enabling it doesn't change the bar's shape. The toggle between original and extracted is a second `documentID` value handed to `ArticleWebView`, which is what makes it reload rather than restyle; the CSS and typography come along unchanged.
@@ -396,7 +419,7 @@ no read-state change. Replace it.
 Updating is **manual and user-initiated**. Not on launch: a launch-time fetch would either block startup or swap the engine mid-session, leaving no way to tell which version produced a bad extraction. Fetching and executing remote JavaScript is also a supply-chain surface, and that JS runs against article HTML — worth keeping deliberate and auditable.
 
 - The bundled copy in `Resources/` is a permanent floor. Always present, works offline, never deleted by an update.
-- Settings row shows the active version and offers a check against the mozilla/readability GitHub releases API.
+- Settings row shows the active version and offers a check against the mozilla/readability GitHub releases API. **The row is already on screen** as `settings.fulltext.version` ("Bundled") and `settings.fulltext.update`, present and disabled — the same shape as the reader's full-text button, so enabling it doesn't change the section's layout.
 - Downloads the pinned release asset and **verifies its SHA-256 before accepting**. On mismatch, refuse and keep the current version.
 - Downloaded versions land in Application Support. The previous version is retained so rollback is one tap; rollback to bundled is always available as a floor.
 - Extraction runs in a non-persistent `WKWebsiteDataStore`, so injected script can't reach cookies or site storage.
@@ -412,7 +435,7 @@ Optional later addition, not in this chunk: a silent background *check* that bad
 ### Chunk 9 — Apple Intelligence summary
 
 - `FoundationModels`: `SystemLanguageModel.default.availability` gates the feature. Hide the button entirely when unavailable rather than showing a dead control, and distinguish the unavailable reasons (`deviceNotEligible`, `appleIntelligenceNotEnabled`, `modelNotReady`) in any message shown.
-- `LanguageModelSession(instructions:)` seeded with the user's configurable system prompt from Chunk 7.
+- `LanguageModelSession(instructions:)` seeded with the user's configurable system prompt from Chunk 7 — `settings.aiSystemPrompt`, with `ReaderSettings.defaultAISystemPrompt` behind it and `resetAISystemPrompt()` on the Settings row. Already built and persisted; Chunk 9 only reads it.
 - Stream the response into the sheet via `streamResponse(to:)` so output appears progressively.
 - Cache to `Article.aiSummary`. Same as `extractedHTML`: no store setter yet, and the field survives a re-upsert. On-device only — no third-party API surface, per the notes.
 
@@ -437,7 +460,18 @@ The on-device model has a small context window, and long articles will exceed it
 - Accessibility: Dynamic Type, VoiceOver labels on all bar buttons.
 - Light/dark verification across every screen.
 
-Eleven things Chunks 4, 5 and 6 learned the hard way, so this chunk doesn't rediscover them:
+Two things Chunk 7 leaves open for this chunk:
+
+- **The iCloud cross-device check is still owed.** The mirror is built and unit-tested but carries
+  no entitlement, so "change a setting on one device, confirm it appears on another" has never
+  run. It needs a paid team and an iCloud account on two devices; until then the toggle is
+  correctly disabled and there is nothing to test through the UI.
+- **On macOS, clicking the already-selected article row doesn't re-push the reader.** Close the
+  reader and click the same row again and nothing happens; a different row opens normally. It
+  predates Chunk 7 — reproduced against Chunk 6's committed code with the account sheet — and the
+  likely fix is clearing Pane 2's list selection when the reader pops.
+
+Seventeen things Chunks 4 through 7 learned the hard way, so this chunk doesn't rediscover them:
 
 - **Assert frames, not screenshots, for the rotation case.** An XCUITest screenshot of a landscape device is captured unrotated with black margins and reads exactly like the layout bug being tested for. `app.frame` flipping 834×1210 → 1210×834 is the decisive check.
 - **A selectable `List` row merges its whole subtree into one accessibility element**, taking a nested button's identifier and label with it. Rows carrying a control need `.accessibilityElement(children: .contain)`, and Chunk 4's sidebar rows already do.
@@ -449,7 +483,13 @@ Eleven things Chunks 4, 5 and 6 learned the hard way, so this chunk doesn't redi
 - **A `WKWebView` cannot be driven from the unit-test target.** An offscreen load inside the app host never completes — the host's run loop isn't spinning the way WebKit's IPC needs — and a test awaiting `didFinish` hangs rather than failing. Assert on the reader's *rendered* body through XCUITest instead: a paragraph's frame growing after a font-size change is the decisive check that a restyle landed.
 - **A macOS test run that fails with "Timed out while enabling automation mode", or hangs after launch with "Unable to obtain a task name port right", is waiting on a permission prompt** — not failing. Answer the dialog and the same command runs green with no code change. Check for one before debugging the app.
 - **`.fixedSize(horizontal: false, vertical: true)` on a `Text` can inflate a whole macOS screen.** It asks for the ideal height at an unspecified width, and AppKit's answer grew the reader past the window, taking the header above the top and the `.safeAreaInset` bar below the bottom — every control present in the accessibility tree and none of them clickable. Use `.lineLimit` on multi-line chrome instead. iOS absorbs the same modifier silently, so this only shows on the Mac.
-- **A screenshot taken from inside the test settles "is the layout really broken?"** — `XCUIScreen.main.screenshot().pngRepresentation` written to `NSTemporaryDirectory()`. It needs no permission the runner doesn't already have, which is what makes it usable when a shell can't capture the screen. (Still assert on frames for the rotation case; this is for diagnosis, not assertions.)
+- **A screenshot taken from inside the test settles "is the layout really broken?"** — `XCUIScreen.main.screenshot().pngRepresentation` written to `NSTemporaryDirectory()`. It needs no permission the runner doesn't already have, which is what makes it usable when a shell can't capture the screen. (Still assert on frames for the rotation case; this is for diagnosis, not assertions.) Chunk 7 spent five wrong hypotheses on the macOS row click before one screenshot answered it: reach for this early, not last.
+- **A `Form` is lazy.** A row below the fold isn't offscreen, it doesn't exist — `exists` is false and the test fails for the wrong reason. Swipe until the identifier resolves, as `LaunchTests.scrollTo` does, and don't assume how much fits: the iPad presents a sheet, the phone a full screen.
+- **A `Form` row containing a `Toggle` takes the whole row's taps.** A `TextField` beside it in the same row can never be focused — `typeText` fails with "Neither element nor any descendant has keyboard focus". One control per row. iPhone hid this; iPad exposed it.
+- **`adjust(toNormalizedSliderPosition:)` never reaches either end of a slider** — it taps inside the track, so 0 reads back as 1 and 30 as 29. Press the *thumb* and drag past the edge; a press on the track moves nothing at all. Under-testing the retention slider's 0 is exactly the case where that matters.
+- **Assert on a theme by measuring the screen.** `XCUIScreen.main.screenshot().pngRepresentation` drawn into a 1×1 `CGContext` gives a mean colour, and light-vs-dark becomes a number. Nothing else about a theme change is assertable.
+- **`preferredColorScheme` is a preference, not an environment value.** It travels up to whatever hosts the view, and a sheet is hosted separately from the window's root — set it in one place and the other stays light. Pondscroll sets it on the `WindowGroup`'s content and on the sheet's.
+- **`⌘W` in a macOS UI test closes whichever window is key**, which was the main one, and the app then relaunches with no windows and every query empty. Close a specific window by its own close button; `⌘N` recovers a windowless app.
 
 Live UI tests need credentials, and `#filePath` doesn't help — the UI test bundle runs on the simulator, where the repo doesn't exist. `xcodebuild` forwards host environment variables prefixed `TEST_RUNNER_` into the runner with the prefix stripped, so `TEST_RUNNER_PONDSCROLL_TEST_URL=…` arrives as `PONDSCROLL_TEST_URL`. Any such test must be `.serialized` or the target made non-parallel first — `PondscrollUITests` is still parallelizable, and two workers signing into one shared account is the Chunk 3 race again.
 

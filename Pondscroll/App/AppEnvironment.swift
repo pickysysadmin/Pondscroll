@@ -82,9 +82,9 @@ final class AppEnvironment {
     let sidebar: SidebarModel
     let articleList: ArticleListModel
     let reader: ArticleReaderModel
-    /// Chunk 7's settings layer, as much of it as the reader needs. One owner
-    /// of the persisted values, so Chunk 7's appearance section and its iCloud
-    /// mirror have somewhere to attach.
+    /// The one owner of every persisted setting except the account. Chunk 6
+    /// built it for the reader's font; Chunk 7 grew it into the whole Settings
+    /// screen and put the iCloud mirror underneath it.
     let settings: ReaderSettings
 
     let isUITesting: Bool
@@ -95,6 +95,10 @@ final class AppEnvironment {
 
     private let credentialStore: any CredentialStoring
     private let defaults: UserDefaults
+    /// Nil in the test host and under UI testing, where the process must not
+    /// touch the developer's real iCloud account.
+    private let cloudSettings: (any KeyValueStoring)?
+    private var cloudObserver: (any NSObjectProtocol)?
 
     private(set) var credentials: GReaderCredentials?
     private(set) var syncEngine: SyncEngine?
@@ -111,12 +115,23 @@ final class AppEnvironment {
         credentialStore: any CredentialStoring = KeychainCredentialStore(),
         defaults: UserDefaults = .standard,
         inMemory: Bool? = nil,
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        cloudSettings: (any KeyValueStoring)? = nil
     ) {
         let uiTesting = ProcessInfo.processInfo.arguments.contains(Self.uiTestingArgument)
         self.isUITesting = uiTesting
         self.credentialStore = credentialStore
         self.defaults = defaults
+        // The real ubiquitous store is a process singleton wired to the app's
+        // iCloud container. A test host or a UI-test run that wrote it would
+        // write the developer's actual iCloud account, so neither gets one and
+        // the toggle reports itself unavailable there.
+        // `isAvailable` is false without the iCloud entitlement and false with
+        // no iCloud account signed in; either way there is nothing to mirror
+        // to, and the toggle says so rather than pretending.
+        self.cloudSettings = cloudSettings
+            ?? ((uiTesting || Self.isHostingTests || !UbiquitousKeyValueStore.isAvailable)
+                ? nil : UbiquitousKeyValueStore())
 
         // The unit tests run inside this app host, so `@main` runs first and
         // builds an environment nothing asked for. Its container has to be
@@ -145,9 +160,28 @@ final class AppEnvironment {
         self.store = store
         let queue = PendingOperationQueue(articles: store, operations: store)
         self.queue = queue
-        // Chunk 7's slider replaces the default. Until then every install keeps
-        // read articles for 30 days.
-        self.pruner = CachePruner(articles: store)
+        // Same `defaults` the sync timestamp uses, so a test that passes a
+        // scratch suite gets one for the settings too. The iCloud mirror wraps
+        // it rather than replacing it: every value is written locally whether
+        // or not the toggle is on, so a launch with iCloud unreachable still
+        // has the last known settings.
+        let local = UserDefaultsSettingsStore(defaults: defaults)
+        let settingsStorage: any SettingsStoring
+        let cloudControl: (any CloudSettingsSyncing)?
+        if let cloudSettings = self.cloudSettings {
+            let backed = CloudBackedSettingsStore(local: local, cloud: cloudSettings)
+            settingsStorage = backed
+            cloudControl = backed
+        } else {
+            settingsStorage = local
+            cloudControl = nil
+        }
+        let settings = ReaderSettings(storage: settingsStorage, cloud: cloudControl)
+        self.settings = settings
+        // The retention slider feeds exactly this one argument. Changing it
+        // later goes through `applyRetention()`, which takes effect at the next
+        // prune rather than deleting anything on the drag.
+        self.pruner = CachePruner(articles: store, retentionDays: settings.retentionDays)
         self.favicons = FaviconLoader(feeds: store, session: session)
         self.sidebar = SidebarModel(feeds: store, articles: store)
         // Pane 2 gets the same queue, not the store's `setRead`. It is the only
@@ -155,13 +189,47 @@ final class AppEnvironment {
         self.articleList = ArticleListModel(articles: store, queue: queue)
         // Pane 3 marks read on open, through that same queue.
         self.reader = ArticleReaderModel(articles: store, queue: queue)
-        // Same `defaults` the sync timestamp uses, so a test that passes a
-        // scratch suite gets one for the settings too.
-        self.settings = ReaderSettings(storage: UserDefaultsSettingsStore(defaults: defaults))
 
         self.lastSyncedAt = defaults.object(forKey: Self.lastSyncDefaultsKey) as? Date
         if let stored = try? credentialStore.load() {
             adopt(stored)
+        }
+    }
+
+    // MARK: - Settings
+
+    /// Hands the retention setting to the pruner.
+    ///
+    /// **Nothing is deleted here.** The new value applies at the next prune,
+    /// which runs at the end of the next sync — the launch sync or a
+    /// pull-to-refresh. That is deliberate: the control is a slider, and 0 means
+    /// "delete every read article", so a value that took effect as the thumb
+    /// moved would empty the cache on its way from 30 to 5.
+    func applyRetention() {
+        let days = settings.retentionDays
+        Task { await pruner.setRetentionDays(days) }
+    }
+
+    /// Starts listening for settings changed on another device.
+    ///
+    /// Called from `RootView.task`, not `init` — the observer captures `self`,
+    /// and `NSUbiquitousKeyValueStore` only posts external changes to a process
+    /// that has called `synchronize()` at least once.
+    func beginObservingCloudSettings() {
+        guard let cloudSettings, cloudObserver == nil else { return }
+        cloudSettings.synchronize()
+        cloudObserver = NotificationCenter.default.addObserver(
+            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            // `queue: .main` means this is already on the main thread; the
+            // compiler needs telling.
+            MainActor.assumeIsolated {
+                guard let self, self.settings.isCloudSyncEnabled else { return }
+                self.settings.reloadFromStorage()
+                self.applyRetention()
+            }
         }
     }
 

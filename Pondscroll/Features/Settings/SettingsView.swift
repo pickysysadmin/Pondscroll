@@ -1,0 +1,354 @@
+//
+//  SettingsView.swift
+//  Pondscroll
+//
+
+import SwiftUI
+
+/// The Settings screen.
+///
+/// Presented as a sheet from Pane 1's gear on iOS, and as the `Settings` scene
+/// on ⌘, on macOS — the gear isn't drawn there at all, because
+/// `ToolbarItem(placement: .navigation)` lands it in the unified window toolbar
+/// beside Pane 2's title rather than over the sidebar.
+///
+/// Every section reads and writes `environment.settings`. The account section is
+/// Chunk 4's `AccountView`, presented unchanged: it already prefills, validates
+/// by a real login, and refuses to dismiss while no account exists.
+struct SettingsView: View {
+
+    @Environment(AppEnvironment.self) private var environment
+
+    /// Typed text per service, kept out of the model until it parses. What gets
+    /// stored — and mirrored to iCloud — is always a valid https URL or nothing.
+    @State private var serviceDrafts: [FullTextService: String] = [:]
+    @State private var serviceErrors: [FullTextService: String] = [:]
+    @State private var isShowingAccount = false
+
+    private var settings: ReaderSettings { environment.settings }
+
+    /// The pruner owns the range; the slider only renders it.
+    private static let retentionBounds =
+        Double(CachePruner.retentionRange.lowerBound)...Double(CachePruner.retentionRange.upperBound)
+
+    var body: some View {
+        @Bindable var settings = environment.settings
+
+        return Form {
+            accountSection
+            appearanceSection($settings)
+            cacheSection($settings)
+            fullTextSection
+            servicesSection
+            aiSection($settings)
+            cloudSection($settings)
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Settings")
+        .accessibilityIdentifier("settings.root")
+        .sheet(isPresented: $isShowingAccount) {
+            AccountView()
+        }
+        // Nothing is pruned by moving the slider; this only tells the pruner
+        // which value the next prune should use. See `AppEnvironment.applyRetention`.
+        .onChange(of: settings.retentionDays) { environment.applyRetention() }
+        .onAppear(perform: loadDrafts)
+    }
+
+    // MARK: - Account
+
+    private var accountSection: some View {
+        Section {
+            LabeledContent("Server") {
+                Text(environment.credentials?.serverURL.absoluteString ?? "Not signed in")
+                    .foregroundStyle(Palette.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityIdentifier("settings.account.server")
+            }
+            LabeledContent("Username") {
+                Text(environment.credentials?.username ?? "—")
+                    .foregroundStyle(Palette.secondaryText)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("settings.account.username")
+            }
+            Button(environment.needsAccount ? "Sign In" : "Change Account") {
+                isShowingAccount = true
+            }
+            .accessibilityIdentifier("settings.account.change")
+        } header: {
+            Text("Account")
+        } footer: {
+            Text("The password is stored in the Keychain and never in iCloud key-value storage.")
+        }
+    }
+
+    // MARK: - Appearance
+
+    private func appearanceSection(_ settings: Bindable<ReaderSettings>) -> some View {
+        Section {
+            Picker("Theme", selection: settings.theme) {
+                ForEach(AppTheme.allCases) { theme in
+                    Text(theme.displayName).tag(theme)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("settings.appearance.theme")
+
+            // The same three controls as the reader's popover, over the same
+            // stored values — a second surface, not second storage.
+            LabeledContent("Text Size") {
+                HStack(spacing: Spacing.medium) {
+                    Button {
+                        settings.wrappedValue.decreaseFontSize()
+                    } label: {
+                        Image(systemName: "textformat.size.smaller")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(!settings.wrappedValue.canDecreaseFontSize)
+                    .accessibilityLabel("Smaller text")
+                    .accessibilityIdentifier("settings.appearance.smaller")
+
+                    Text("\(Int(settings.wrappedValue.fontSize.rounded()))")
+                        .monospacedDigit()
+                        .frame(minWidth: 28)
+                        .foregroundStyle(Palette.secondaryText)
+                        .accessibilityLabel("Text size \(Int(settings.wrappedValue.fontSize.rounded()))")
+                        .accessibilityIdentifier("settings.appearance.size")
+
+                    Button {
+                        settings.wrappedValue.increaseFontSize()
+                    } label: {
+                        Image(systemName: "textformat.size.larger")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(!settings.wrappedValue.canIncreaseFontSize)
+                    .accessibilityLabel("Larger text")
+                    .accessibilityIdentifier("settings.appearance.larger")
+                }
+            }
+
+            Picker("Font", selection: settings.fontFamily) {
+                ForEach(ReaderFontFamily.allCases) { family in
+                    Text(family.displayName).tag(family)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("settings.appearance.font")
+
+            Button("Reset to Defaults") {
+                settings.wrappedValue.reset()
+            }
+            .disabled(settings.wrappedValue.isDefault)
+            .accessibilityIdentifier("settings.appearance.reset")
+        } header: {
+            Text("Appearance")
+        } footer: {
+            Text("Text size and font apply to the article body. Theme applies to the whole app, including the reader.")
+        }
+    }
+
+    // MARK: - Cache
+
+    private func cacheSection(_ settings: Bindable<ReaderSettings>) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: Spacing.small) {
+                Text(retentionLabel)
+                    .foregroundStyle(Palette.primaryText)
+                    .accessibilityIdentifier("settings.cache.value")
+
+                Slider(
+                    value: Binding(
+                        get: { Double(settings.wrappedValue.retentionDays) },
+                        set: { settings.wrappedValue.retentionDays = Int($0.rounded()) }
+                    ),
+                    in: Self.retentionBounds,
+                    step: 1
+                )
+                .accessibilityLabel("Keep read articles")
+                .accessibilityValue(retentionLabel)
+                .accessibilityIdentifier("settings.cache.retention")
+            }
+        } header: {
+            Text("Cache")
+        } footer: {
+            Text("Unread articles are never deleted, whatever this is set to. A change takes effect at the next sync — nothing is deleted while you drag.")
+        }
+    }
+
+    private var retentionLabel: String {
+        switch settings.retentionDays {
+        case 0: "Delete read articles at the next sync"
+        case 1: "Keep read articles for 1 day"
+        case let days: "Keep read articles for \(days) days"
+        }
+    }
+
+    // MARK: - Full text
+
+    private var fullTextSection: some View {
+        Section {
+            LabeledContent("Readability") {
+                Text("Bundled")
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityIdentifier("settings.fulltext.version")
+            }
+            // Present and disabled, the same shape as the reader's full-text
+            // button. Chunk 8 owns the updater, its version pinning and its
+            // SHA-256 check; a row that exists now is one less layout change then.
+            Button("Check for Update") {}
+                .disabled(true)
+                .accessibilityIdentifier("settings.fulltext.update")
+        } header: {
+            Text("Full Text")
+        } footer: {
+            Text("Article extraction runs on this device. Updating the extractor arrives with full-text support.")
+        }
+    }
+
+    // MARK: - Supplemental services
+
+    private var servicesSection: some View {
+        Section {
+            ForEach(FullTextService.allCases) { service in
+                serviceRow(service)
+            }
+        } header: {
+            Text("Supplemental Services")
+        } footer: {
+            Text("Optional self-hosted extractors, used when on-device extraction isn't enough. https only, the same rule as the server address.")
+        }
+    }
+
+    /// One row per control rather than a `VStack` in a single row.
+    ///
+    /// A `Form` row that contains a `Toggle` takes the whole row's taps to the
+    /// toggle, so on iPad the URL field inside the same row never became first
+    /// responder — tapping it flipped the switch instead. Separate rows, and
+    /// each control gets its own hit area.
+    @ViewBuilder
+    private func serviceRow(_ service: FullTextService) -> some View {
+        Group {
+            Toggle(isOn: Binding(
+                get: { settings.setting(for: service).isEnabled },
+                set: { settings.setService(service, enabled: $0) }
+            )) {
+                Text(service.displayName)
+            }
+            // A service with no valid URL has nothing to call, so the toggle
+            // stays off and unavailable rather than pretending otherwise.
+            .disabled(settings.setting(for: service).url == nil)
+            .accessibilityIdentifier("settings.service.\(service.rawValue).enabled")
+
+            TextField(service.placeholder, text: Binding(
+                get: { serviceDrafts[service] ?? settings.setting(for: service).urlString },
+                set: { serviceDrafts[service] = $0 }
+            ))
+            #if os(iOS)
+            .keyboardType(.URL)
+            .textInputAutocapitalization(.never)
+            #endif
+            .autocorrectionDisabled()
+            .onSubmit { commitDraft(service) }
+            .accessibilityIdentifier("settings.service.\(service.rawValue).url")
+
+            if let error = serviceErrors[service] {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(Typography.syncStatus)
+                    .foregroundStyle(Palette.accent)
+                    .accessibilityIdentifier("settings.service.\(service.rawValue).error")
+            }
+
+            // macOS gives a text field no return key on the way out of the form,
+            // and iOS forms swallow `onSubmit` when the keyboard is dismissed by
+            // a tap elsewhere. An explicit apply is the one path that works on
+            // both, and it is only shown while there is something to apply.
+            if hasPendingDraft(service) {
+                Button("Apply") { commitDraft(service) }
+                    .accessibilityIdentifier("settings.service.\(service.rawValue).apply")
+            }
+        }
+    }
+
+    private func hasPendingDraft(_ service: FullTextService) -> Bool {
+        guard let draft = serviceDrafts[service] else { return false }
+        return draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            != settings.setting(for: service).urlString
+    }
+
+    private func commitDraft(_ service: FullTextService) {
+        let draft = serviceDrafts[service] ?? settings.setting(for: service).urlString
+        if let error = settings.setServiceURL(draft, for: service) {
+            serviceErrors[service] = error
+        } else {
+            serviceErrors[service] = nil
+            // Echo back what was actually stored, so the field shows the
+            // https:// a bare host gained.
+            serviceDrafts[service] = settings.setting(for: service).urlString
+        }
+    }
+
+    private func loadDrafts() {
+        for service in FullTextService.allCases where serviceDrafts[service] == nil {
+            serviceDrafts[service] = settings.setting(for: service).urlString
+        }
+    }
+
+    // MARK: - AI
+
+    private func aiSection(_ settings: Bindable<ReaderSettings>) -> some View {
+        Section {
+            TextEditor(text: settings.aiSystemPrompt)
+                .frame(minHeight: 110)
+                .font(Typography.syncStatus)
+                .accessibilityIdentifier("settings.ai.prompt")
+
+            Button("Reset to Default") {
+                settings.wrappedValue.resetAISystemPrompt()
+            }
+            .disabled(settings.wrappedValue.isAISystemPromptDefault)
+            .accessibilityIdentifier("settings.ai.reset")
+        } header: {
+            Text("Summaries")
+        } footer: {
+            Text("Instructions given to Apple Intelligence when summarizing an article. Summaries run on this device.")
+        }
+    }
+
+    // MARK: - iCloud
+
+    private func cloudSection(_ settings: Bindable<ReaderSettings>) -> some View {
+        Section {
+            Toggle("Sync Settings with iCloud", isOn: settings.isCloudSyncEnabled)
+                .disabled(!settings.wrappedValue.isCloudSyncAvailable)
+                .accessibilityIdentifier("settings.icloud.toggle")
+        } header: {
+            Text("iCloud")
+        } footer: {
+            Text(settings.wrappedValue.isCloudSyncAvailable
+                 ? "Appearance, cache, service and summary settings sync to your other devices. Your server password stays in the Keychain and is never written to iCloud key-value storage."
+                 : "Unavailable: this build carries no iCloud entitlement, or no iCloud account is signed in on this device.")
+        }
+    }
+}
+
+/// The iOS presentation: a sheet with its own navigation bar and a Done button.
+///
+/// macOS uses the `Settings` scene instead and needs neither, which is why the
+/// chrome lives out here rather than in `SettingsView`.
+struct SettingsSheet: View {
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SettingsView()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                            .accessibilityIdentifier("settings.done")
+                    }
+                }
+        }
+    }
+}

@@ -138,15 +138,50 @@ nonisolated final class LaunchTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5), "Search field is unreachable")
     }
 
+    /// The gear opens Settings, and Settings is where the account now lives.
+    ///
+    /// iOS only: macOS draws no gear at all, because
+    /// `ToolbarItem(placement: .navigation)` puts it in the unified window
+    /// toolbar beside Pane 2's title. That platform gets a `Settings` scene on
+    /// ⌘, instead, which is covered by the Chunk 7 walkthrough rather than here
+    /// — driving a separate settings window is Chunk 10's job.
+    #if !os(macOS)
     @MainActor
-    func testSettingsButtonOpensTheAccountSheet() {
+    func testSettingsButtonOpensSettings() {
         let app = launchApp()
 
-        let settings = app.descendants(matching: .any)["sidebar.settings"]
+        // `.firstMatch`: a toolbar button's identifier matches both the button
+        // and its image, and the plain subscript throws on two matches.
+        let settings = app.buttons["sidebar.settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "Settings button did not appear")
         settings.tap()
 
-        let account = app.descendants(matching: .any)["account.root"]
-        XCTAssertTrue(account.waitForExistence(timeout: 5), "Account sheet did not appear")
+        let root = app.descendants(matching: .any)["settings.root"]
+        XCTAssertTrue(root.waitForExistence(timeout: 5), "Settings did not appear")
+
+        // One control from each end of the screen, on an empty cache with no
+        // account. Everything below the fold has to be scrolled to first — see
+        // `scrollTo`.
+        XCTAssertTrue(app.descendants(matching: .any)["settings.account.change"].exists)
+        XCTAssertTrue(scrollTo("settings.cache.retention", in: app), "The retention slider never appeared")
+        XCTAssertTrue(scrollTo("settings.icloud.toggle", in: app), "The iCloud toggle never appeared")
     }
+
+    /// Scrolls until an identifier resolves, or gives up.
+    ///
+    /// A `Form` is lazy: a row below the fold doesn't exist in the accessibility
+    /// tree at all, so `exists` is false rather than the row being merely
+    /// offscreen. How far down the fold sits differs per device — the iPad
+    /// presents Settings as a form sheet, the phone full screen — so the number
+    /// of rows visible at launch isn't something a test can assume.
+    @MainActor
+    private func scrollTo(_ identifier: String, in app: XCUIApplication) -> Bool {
+        let element = app.descendants(matching: .any)[identifier]
+        for _ in 0..<8 {
+            if element.exists { return true }
+            app.swipeUp()
+        }
+        return element.exists
+    }
+    #endif
 }

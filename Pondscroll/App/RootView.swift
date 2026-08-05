@@ -38,10 +38,15 @@ struct RootView: View {
     @State private var path: [String] = []
 
     /// One sheet slot rather than several `.sheet` modifiers — stacking those on
-    /// one view is unreliable, and sign-in and Settings are the same screen here
-    /// anyway.
+    /// one view is unreliable.
+    ///
+    /// `.account` is the launch case: with an empty Keychain the app is unusable
+    /// until credentials exist, so `AccountView` comes up on its own and refuses
+    /// to dismiss. `.settings` is the gear, and reaches the account section
+    /// through Settings' own sheet.
     private enum Sheet: String, Identifiable {
         case account
+        case settings
         var id: String { rawValue }
     }
 
@@ -53,8 +58,8 @@ struct RootView: View {
             FeedSidebarView(
                 selection: $selection,
                 isShowingSettings: Binding(
-                    get: { sheet == .account },
-                    set: { sheet = $0 ? .account : nil }
+                    get: { sheet == .settings },
+                    set: { sheet = $0 ? .settings : nil }
                 )
             )
             // Roughly 30% of an iPad or Mac split, resizable where the platform
@@ -74,13 +79,24 @@ struct RootView: View {
         // otherwise leave the reader on screen showing something from the old
         // scope.
         .onChange(of: selection) { path.removeAll() }
-        .sheet(item: $sheet) { _ in
-            AccountView()
+        .sheet(item: $sheet) { sheet in
+            Group {
+                switch sheet {
+                case .account: AccountView()
+                case .settings: SettingsSheet()
+                }
+            }
+            // Repeated here on purpose. `preferredColorScheme` is a preference
+            // travelling up to its host, and a sheet is hosted separately from
+            // the window's root — with it set only in `PondscrollApp` the app
+            // behind the sheet went dark and the sheet stayed light.
+            .preferredColorScheme(environment.settings.theme.colorScheme)
         }
         .task {
             // Cache first, so the sidebar is populated before the network is
             // asked for anything.
             await environment.loadFromCache()
+            environment.beginObservingCloudSettings()
             guard !environment.isUITesting else { return }
             if environment.needsAccount {
                 sheet = .account

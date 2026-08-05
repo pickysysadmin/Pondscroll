@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Not referenced by any build configuration, deliberately.
+
+  Chunk 7 added it, wired CODE_SIGN_ENTITLEMENTS to it, and backed that out
+  again: automatic signing refuses it with "Personal development teams,
+  including 'Eric Schewe', do not support the iCloud capability." Team
+  8WB2PKB5YF is a free personal team, and iCloud is a paid-programme
+  capability, so this cannot be provisioned as things stand.
+
+  The app ships the mirror anyway — CloudSettingsStore.swift, the toggle, and
+  its unit tests. `AppEnvironment` probes NSUbiquitousKeyValueStore.synchronize()
+  at launch, gets false without the entitlement, and reports the toggle as
+  unavailable rather than pretending to sync.
+
+  On a paid team the whole change is: set CODE_SIGN_ENTITLEMENTS to this file in
+  both app build configurations. Nothing in Swift changes.
+
+  Settings only. Credentials go to the Keychain via CredentialStore and have no
+  path to key-value storage.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
+	<string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>
+</dict>
+</plist>

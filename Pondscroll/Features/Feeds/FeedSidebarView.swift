@@ -16,7 +16,8 @@ struct FeedSidebarView: View {
 
     @Environment(AppEnvironment.self) private var environment
     @Binding var selection: ArticleQuery.Scope?
-    /// Chunk 7 replaces this sheet with the full Settings screen.
+    /// The gear, on iOS only. macOS reaches Settings through its own scene on
+    /// ⌘, — see the toolbar below.
     @Binding var isShowingSettings: Bool
 
     private var model: SidebarModel { environment.sidebar }
@@ -40,6 +41,11 @@ struct FeedSidebarView: View {
             await environment.refresh(userInitiated: true)
         }
         .toolbar {
+            // iOS only, deliberately. On macOS `placement: .navigation` puts the
+            // gear in the unified window toolbar beside Pane 2's title rather
+            // than over the sidebar, and the platform already has a place for
+            // Settings: the `Settings` scene on ⌘, that `PondscrollApp` declares.
+            #if !os(macOS)
             ToolbarItem(placement: .navigation) {
                 Button {
                     isShowingSettings = true
@@ -48,6 +54,7 @@ struct FeedSidebarView: View {
                 }
                 .accessibilityIdentifier("sidebar.settings")
             }
+            #endif
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     Task { await environment.refresh(userInitiated: true) }
