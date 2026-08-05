@@ -1,0 +1,57 @@
+//
+//  GReaderError.swift
+//  Pondscroll
+//
+
+import Foundation
+
+/// Every failure the GReader layer can produce.
+///
+/// Deliberately flat: the UI only ever needs to distinguish "your credentials or
+/// server are wrong" from "the network is having a bad day", and the sync engine
+/// only needs to know whether retrying is worthwhile.
+nonisolated enum GReaderError: Error, Equatable {
+
+    /// The server URL used a scheme other than `https`. Pondscroll never speaks
+    /// plaintext — see the transport decision in the implementation plan.
+    case insecureScheme(String)
+
+    /// The server URL could not be parsed, or had no host.
+    case malformedServerURL(String)
+
+    /// `ClientLogin` returned success but no `Auth=` line, or was rejected.
+    case authenticationFailed
+
+    /// A request came back 401 even after re-authenticating once.
+    case unauthorized
+
+    /// A non-2xx response that isn't 401.
+    case httpFailure(status: Int)
+
+    /// The body decoded as neither the expected JSON shape nor a known plaintext form.
+    case malformedResponse(String)
+
+    /// A mutation needed an edit token and the server refused to issue one.
+    case missingEditToken
+}
+
+extension GReaderError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .insecureScheme(let scheme):
+            "The server address must start with https:// (got \(scheme)://)."
+        case .malformedServerURL(let string):
+            "\"\(string)\" isn't a valid server address."
+        case .authenticationFailed:
+            "The server rejected that username or API password."
+        case .unauthorized:
+            "The session expired and could not be renewed."
+        case .httpFailure(let status):
+            "The server returned an error (HTTP \(status))."
+        case .malformedResponse(let detail):
+            "The server sent a response Pondscroll couldn't read: \(detail)"
+        case .missingEditToken:
+            "The server wouldn't issue an edit token, so changes can't be sent."
+        }
+    }
+}

@@ -40,3 +40,53 @@ Append a new entry at the bottom when a chunk lands — newest last.
 - **`Assets.xcassets` stays at `Pondscroll/` root**, not under `Resources/`. Moving it gains nothing and risks the `AppIcon`/`AccentColor` lookup.
 - `PondscrollUITests/LaunchTests.swift` asserts on the accessibility identifier `root.placeholder`. **Chunk 4 must update this test** when `RootView` is replaced — it will fail otherwise, which is intended.
 - pbxproj object IDs for the test targets use an `AA0000...` prefix to stay clearly distinct from Xcode's generated `241582...` IDs.
+
+---
+
+## Chunk 1 — GReader API client ✅ 2026-08-04
+
+**Landed** — `Pondscroll/Networking/`, no persistence and no UI.
+
+| File | Contents |
+|---|---|
+| `GReaderClient.swift` | `actor GReaderClient` plus the `GReaderAPI` protocol it adopts |
+| `GReaderEndpoint.swift` | URL validation, request building, `GReaderFormEncoding` |
+| `GReaderDTOs.swift` | Decodable types for every endpoint |
+| `StreamID.swift` | Stream constants and `ItemIdentifier` id conversion |
+| `CredentialStore.swift` | `GReaderCredentials`, `CredentialStoring`, Keychain implementation |
+| `GReaderError.swift` | Error enum with user-facing `LocalizedError` text |
+
+**Verified**
+
+- Builds clean, zero warnings: macOS and iPad Pro 11-inch (M5) simulator.
+- 85 tests, 81 passed, 4 skipped (the live suite), 0 failed — on both platforms.
+- Live suite run once against `rss.fizi.ca` with real credentials: 4/4 green. Credentials were passed through the scheme for that run and removed again — see below.
+
+**Notes for the next chunk**
+
+- **`GReaderAPI` is the seam Chunk 3 mocks.** It's already in place, so the sync engine should depend on it rather than on `GReaderClient`. Adding a method means updating the mock too.
+- **Ids are stored in long form.** `stream/items/ids` returns decimal (`1785885508354392`) and `stream/items/contents` returns long (`tag:google.com,2005:reader/item/00065840df55c158`). `allItemIDs` normalizes through `ItemIdentifier.canonical`, so everything the client hands out is long form. Chunk 2's `Article.id` must match, or the Chunk 3 diff will think every article is new on every sync.
+- **FreshRSS puts article bodies in `summary`, never in `content`.** `ItemDTO.contentHTML` prefers `content` and falls back, so both work — but don't "simplify" it to read only one.
+- **`mark-all-as-read` takes nanoseconds** while `newestItemTimestampUsec` is microseconds. Getting it wrong is a silent no-op. There's a test pinning it.
+- **Category names are never pre-escaped.** `StreamID` holds raw names; `GReaderFormEncoding` escapes once at request-build time. `URLComponents.queryItems` cannot be used here — `&` is legal in a query so it passes through unescaped and splits `Category&3` in half.
+- **Read state travels in `ItemDTO.categories`**, not as a boolean. Same for starred.
+- **Client-side batching is 100 ids** for both `stream/items/contents` and `edit-tag`. Callers can pass any number.
+- **Paging stops on a missing continuation**, and also if a server repeats the same cursor — that guard exists so a misbehaving server can't spin a background sync forever.
+
+**Testing notes**
+
+- Fixtures in `PondscrollTests/Fixtures/` were recorded from the live dev instance, then trimmed: article bodies truncated, and the auth/edit tokens in the two `.txt` fixtures replaced with obvious dummies. `contents.json`'s second item was hand-marked read so read-state decoding has coverage.
+- `PondscrollTests/Support/StubURLProtocol.swift` drives the client without a network. Note `URLSession` moves POST bodies onto `httpBodyStream`, so the stub drains that rather than reading `httpBody`. Suites using it are `.serialized` — its request log is static.
+- The keychain round-trip tests pass on macOS and simulator. They tolerate `errSecMissingEntitlement` in case a future target loses keychain access, rather than failing opaquely.
+- Feeds with no favicon are covered by a synthetic payload in `GReaderDTOTests`, since all three dev-instance feeds have icons. Chunk 4 still needs the UI-side fallback.
+
+**Live integration suite**
+
+`GReaderLiveTests` reads `PONDSCROLL_TEST_URL` / `_USER` / `_PASSWORD` and skips cleanly when they're unset, so a fresh clone stays green. To actually run it:
+
+- **Xcode:** Product ▸ Scheme ▸ Edit Scheme ▸ Test ▸ Arguments — three disabled placeholder variables are committed there; fill in values and tick them on. Untick before committing.
+- **Command line:** `xcodebuild test -scheme Pondscroll -destination 'platform=macOS' -only-testing:PondscrollTests/GReaderLiveTests`, with those same scheme variables filled in.
+
+The tests are read-only. Chunk 3's will not be — keep them pointed at the dev account.
+
+**Gotcha worth knowing:** unit tests here run inside the app host, which does **not** inherit the shell environment. `PONDSCROLL_TEST_URL=… xcodebuild test` looks like it works and silently skips everything. The variables have to come from the scheme. Build-setting references (`$(PONDSCROLL_TEST_URL)`) don't expand there either — they arrive as that literal string.

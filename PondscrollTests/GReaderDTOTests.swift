@@ -1,0 +1,232 @@
+//
+//  GReaderDTOTests.swift
+//  PondscrollTests
+//
+
+import Testing
+import Foundation
+@testable import Pondscroll
+
+/// Decoding against responses recorded from the real dev instance.
+@Suite("GReader response decoding")
+struct GReaderDTOTests {
+
+    private let decoder = JSONDecoder()
+
+    // MARK: subscription/list
+
+    @Test("Subscriptions decode with their category and icon")
+    func subscriptionsDecode() throws {
+        let list = try decoder.decode(
+            SubscriptionListDTO.self,
+            from: Fixture.data("subscription-list")
+        )
+        #expect(list.subscriptions.count == 3)
+
+        let ars = list.subscriptions[0]
+        #expect(ars.id == "feed/2")
+        #expect(ars.title == "Ars Technica - All content")
+        #expect(ars.url?.absoluteString == "https://feeds.arstechnica.com/arstechnica/index")
+        #expect(ars.htmlURL?.absoluteString == "https://arstechnica.com/")
+        #expect(ars.iconURL?.host() == "rss.fizi.ca")
+        #expect(ars.primaryCategoryID == "user/-/label/Category 1")
+    }
+
+    @Test("A feed in a punctuated category keeps the name intact")
+    func punctuatedCategoryNameSurvivesDecoding() throws {
+        let list = try decoder.decode(
+            SubscriptionListDTO.self,
+            from: Fixture.data("subscription-list")
+        )
+        let bleeping = try #require(list.subscriptions.first { $0.id == "feed/4" })
+        #expect(bleeping.categories.first?.label == "Category,2")
+    }
+
+    @Test("A feed without an icon decodes with a nil iconURL")
+    func missingIconDecodesToNil() throws {
+        // The dev instance has icons for every feed, so Pane 1's fallback path
+        // has no live coverage — this synthetic payload is what stands in.
+        let json = Data("""
+        {"subscriptions":[{"id":"feed/9","title":"No Icon","url":"https://example.com/feed",
+        "htmlUrl":"","categories":[]}]}
+        """.utf8)
+        let list = try decoder.decode(SubscriptionListDTO.self, from: json)
+
+        #expect(list.subscriptions[0].iconURL == nil)
+        // An empty string must degrade to nil rather than fail the whole decode.
+        #expect(list.subscriptions[0].htmlURL == nil)
+        #expect(list.subscriptions[0].primaryCategoryID == nil)
+    }
+
+    // MARK: tag/list
+
+    @Test("Tags separate categories from state streams")
+    func tagsDecode() throws {
+        let list = try decoder.decode(TagListDTO.self, from: Fixture.data("tag-list"))
+        let categories = list.tags.filter(\.isCategory)
+
+        #expect(list.tags.count == 8)
+        #expect(categories.count == 4)
+        #expect(categories.compactMap(\.name).sorted()
+                == ["Category 1", "Category&3", "Category,2", "Uncategorized"])
+        #expect(categories.allSatisfy { $0.type == "folder" })
+    }
+
+    @Test("The reading-list tag is not treated as a category")
+    func readingListIsNotACategory() throws {
+        let list = try decoder.decode(TagListDTO.self, from: Fixture.data("tag-list"))
+        let readingList = try #require(list.tags.first { $0.id == StreamID.readingList.rawValue })
+        #expect(!readingList.isCategory)
+        #expect(readingList.type == nil)
+    }
+
+    // MARK: unread-count
+
+    @Test("Unread counts decode per feed, per category and in total")
+    func unreadCountsDecode() throws {
+        let counts = try decoder.decode(UnreadCountsDTO.self, from: Fixture.data("unread-count"))
+
+        #expect(counts.max == 44)
+        #expect(counts.readingListTotal == 44)
+
+        let arsCount = try #require(counts.counts.first { $0.id == "feed/2" })
+        #expect(arsCount.count == 20)
+
+        let categoryOne = try #require(counts.counts.first { $0.stream.categoryName == "Category 1" })
+        // Ars (20) plus Krebs (10) — categories carry their subtree's total.
+        #expect(categoryOne.count == 30)
+    }
+
+    @Test("Microsecond timestamps become dates, and zero becomes nil")
+    func timestampsDecode() throws {
+        let counts = try decoder.decode(UnreadCountsDTO.self, from: Fixture.data("unread-count"))
+
+        let ars = try #require(counts.counts.first { $0.id == "feed/2" })
+        let date = try #require(ars.newestItemDate)
+        #expect(abs(date.timeIntervalSince1970 - 1_785_885_330.656) < 0.01)
+
+        // An empty category reports "0", which is not the epoch — it's "never".
+        let empty = try #require(counts.counts.first { $0.stream.categoryName == "Category&3" })
+        #expect(empty.count == 0)
+        #expect(empty.newestItemDate == nil)
+    }
+
+    // MARK: stream/items/ids
+
+    @Test("An id page exposes its continuation")
+    func itemIDsPageDecodes() throws {
+        let page = try decoder.decode(ItemIDsDTO.self, from: Fixture.data("ids-page1"))
+        #expect(page.itemRefs.count == 3)
+        #expect(page.continuation == "1785885508354390")
+        #expect(page.canonicalIDs.first == "tag:google.com,2005:reader/item/00065840df55c158")
+    }
+
+    @Test("A final page has no continuation")
+    func finalPageHasNoContinuation() throws {
+        // Absence of the key — not an empty string — is the paging terminator.
+        let page = try decoder.decode(ItemIDsDTO.self, from: Fixture.data("ids-final"))
+        #expect(page.itemRefs.count == 10)
+        #expect(page.continuation == nil)
+    }
+
+    @Test("An empty stream decodes to no refs rather than failing")
+    func emptyStreamDecodes() throws {
+        let page = try decoder.decode(ItemIDsDTO.self, from: Fixture.data("ids-empty"))
+        #expect(page.itemRefs.isEmpty)
+        #expect(page.continuation == nil)
+    }
+
+    @Test("A response missing itemRefs entirely is treated as empty")
+    func missingItemRefsIsEmpty() throws {
+        let page = try decoder.decode(ItemIDsDTO.self, from: Data("{}".utf8))
+        #expect(page.itemRefs.isEmpty)
+    }
+
+    // MARK: stream/items/contents
+
+    @Test("Items decode with body, link, feed and publish date")
+    func itemsDecode() throws {
+        let items = try decoder.decode(ItemsDTO.self, from: Fixture.data("contents")).items
+        #expect(items.count == 3)
+
+        let first = items[0]
+        #expect(first.id == "tag:google.com,2005:reader/item/00065840df55c158")
+        #expect(first.title == "Phishing service spoofs RingCentral to steal Microsoft 365 accounts")
+        #expect(first.author == "Bill Toulas")
+        #expect(first.feedID == "feed/4")
+        #expect(first.origin.title == "BleepingComputer")
+        #expect(first.publishedAt == Date(timeIntervalSince1970: 1_785_879_936))
+        #expect(first.url?.host() == "www.bleepingcomputer.com")
+        #expect(first.contentHTML.hasPrefix("The Greatness phishing-as-a-service"))
+    }
+
+    @Test("FreshRSS puts the body in summary, not content")
+    func bodyComesFromSummary() throws {
+        // GReader's own spec uses `content`; FreshRSS only ever sends `summary`.
+        // Reading one and not the other would silently produce empty articles.
+        let items = try decoder.decode(ItemsDTO.self, from: Fixture.data("contents")).items
+        #expect(items.allSatisfy { $0.content == nil })
+        #expect(items.allSatisfy { !$0.contentHTML.isEmpty })
+    }
+
+    @Test("content wins over summary when a server sends both")
+    func contentPreferredOverSummary() throws {
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000001","published":1,
+        "origin":{"streamId":"feed/1"},"content":{"content":"full"},"summary":{"content":"short"}}]}
+        """.utf8)
+        let items = try decoder.decode(ItemsDTO.self, from: json).items
+        #expect(items[0].contentHTML == "full")
+    }
+
+    @Test("Read state is carried in the categories array")
+    func readStateComesFromCategories() throws {
+        let items = try decoder.decode(ItemsDTO.self, from: Fixture.data("contents")).items
+        #expect(items[0].isRead == false)
+        #expect(items[1].isRead == true)
+        #expect(items.allSatisfy { !$0.isStarred })
+    }
+
+    @Test("Feed-level tags are ignored when reading category membership")
+    func categoryNamesIgnoreFeedTags() throws {
+        // Krebs items carry the feed's own topic tags alongside the FreshRSS
+        // category; only the `user/-/label/` ones are ours.
+        let items = try decoder.decode(ItemsDTO.self, from: Fixture.data("contents")).items
+        let krebs = try #require(items.first { $0.feedID == "feed/3" })
+        #expect(krebs.categoryNames == ["Category 1"])
+    }
+
+    @Test("An item with no body decodes to an empty string, not a failure")
+    func emptyBodyDecodes() throws {
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000001","published":0,
+        "origin":{"streamId":"feed/1"}}]}
+        """.utf8)
+        let items = try decoder.decode(ItemsDTO.self, from: json).items
+
+        #expect(items[0].contentHTML.isEmpty)
+        #expect(items[0].url == nil)
+        #expect(items[0].title == nil)
+        #expect(items[0].categories.isEmpty)
+    }
+
+    @Test("Malformed JSON fails rather than decoding to something empty")
+    func malformedPayloadThrows() {
+        #expect(throws: (any Error).self) {
+            try decoder.decode(ItemsDTO.self, from: Data("not json".utf8))
+        }
+        #expect(throws: (any Error).self) {
+            try decoder.decode(SubscriptionListDTO.self, from: Data("{}".utf8))
+        }
+    }
+
+    // MARK: user-info
+
+    @Test("User info decodes with an empty email")
+    func userInfoDecodes() throws {
+        let info = try decoder.decode(UserInfoDTO.self, from: Fixture.data("user-info"))
+        #expect(info.userId == "claude")
+        #expect(info.userName == "claude")
+        #expect(info.userEmail == "")
+    }
+}

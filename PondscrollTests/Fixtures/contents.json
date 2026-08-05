@@ -1,0 +1,107 @@
+{
+  "id": "user/-/state/com.google/reading-list",
+  "updated": 1785887216,
+  "items": [
+    {
+      "id": "tag:google.com,2005:reader/item/00065840df55c158",
+      "crawlTimeMsec": "1785885508354",
+      "timestampUsec": "1785885508354392",
+      "published": 1785879936,
+      "title": "Phishing service spoofs RingCentral to steal Microsoft 365 accounts",
+      "canonical": [
+        {
+          "href": "https://www.bleepingcomputer.com/news/security/phishing-service-spoofs-ringcentral-to-steal-microsoft-365-accounts/"
+        }
+      ],
+      "alternate": [
+        {
+          "href": "https://www.bleepingcomputer.com/news/security/phishing-service-spoofs-ringcentral-to-steal-microsoft-365-accounts/"
+        }
+      ],
+      "categories": [
+        "user/-/state/com.google/reading-list",
+        "user/-/label/Category,2",
+        "user/-/state/org.freshrss/main",
+        "Security"
+      ],
+      "origin": {
+        "streamId": "feed/4",
+        "htmlUrl": "https://www.bleepingcomputer.com/",
+        "title": "BleepingComputer"
+      },
+      "summary": {
+        "content": "The Greatness phishing-as-a-service (PhaaS) platform has expanded from credential phishing to adversary-in-the-middle attacks and device-code phishing targeting Microsoft 365 accounts. [...]\n<!-- truncated for fixture -->"
+      },
+      "author": "Bill Toulas"
+    },
+    {
+      "id": "tag:google.com,2005:reader/item/00065840df55c157",
+      "crawlTimeMsec": "1785885508354",
+      "timestampUsec": "1785885508354391",
+      "published": 1785870189,
+      "title": "New XCSSET variant targets macOS devs via compromised Xcode projects",
+      "canonical": [
+        {
+          "href": "https://www.bleepingcomputer.com/news/security/new-xcsset-variant-targets-macos-devs-via-compromised-xcode-projects/"
+        }
+      ],
+      "alternate": [
+        {
+          "href": "https://www.bleepingcomputer.com/news/security/new-xcsset-variant-targets-macos-devs-via-compromised-xcode-projects/"
+        }
+      ],
+      "categories": [
+        "user/-/state/com.google/reading-list",
+        "user/-/label/Category,2",
+        "user/-/state/com.google/read",
+        "user/-/state/org.freshrss/main",
+        "Security"
+      ],
+      "origin": {
+        "streamId": "feed/4",
+        "htmlUrl": "https://www.bleepingcomputer.com/",
+        "title": "BleepingComputer"
+      },
+      "summary": {
+        "content": "A new version of the XCSSET malware is targeting thousands of macOS users through compromised Xcode projects and GitHub repositories. [...]\n<!-- truncated for fixture -->"
+      },
+      "author": "Bill Toulas"
+    },
+    {
+      "id": "tag:google.com,2005:reader/item/00065840dc0da32e",
+      "crawlTimeMsec": "1785885453296",
+      "timestampUsec": "1785885453296430",
+      "published": 1785430140,
+      "title": "Read This Before You Buy That TV Streaming Stick",
+      "canonical": [
+        {
+          "href": "https://krebsonsecurity.com/2026/07/read-this-before-you-buy-that-tv-streaming-stick/"
+        }
+      ],
+      "alternate": [
+        {
+          "href": "https://krebsonsecurity.com/2026/07/read-this-before-you-buy-that-tv-streaming-stick/"
+        }
+      ],
+      "categories": [
+        "user/-/state/com.google/reading-list",
+        "user/-/label/Category 1",
+        "user/-/state/org.freshrss/main",
+        "A Little Sunshine",
+        "Internet of Things (IoT)",
+        "Latest Warnings",
+        "Web Fraud 2.0",
+        "residential proxy"
+      ],
+      "origin": {
+        "streamId": "feed/3",
+        "htmlUrl": "https://krebsonsecurity.com/",
+        "title": "Krebs on Security"
+      },
+      "summary": {
+        "content": "<p>Security experts have been sounding the alarm for years about the risks of using generic TV boxes that promise unlimited content streaming for a one-time fee, warning that they secretly rent the user’s Internet connection out to strangers. But a groundbreaking new analysis finds these devices also routinely spoof themselves as mobile phones clicking ads on AI-generated websites as part of a spr\n<!-- truncated for fixture -->"
+      },
+      "author": "BrianKrebs"
+    }
+  ]
+}

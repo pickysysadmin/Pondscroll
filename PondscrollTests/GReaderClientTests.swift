@@ -1,0 +1,404 @@
+//
+//  GReaderClientTests.swift
+//  PondscrollTests
+//
+
+import Testing
+import Foundation
+@testable import Pondscroll
+
+/// The client driven end to end against `StubURLProtocol`.
+///
+/// Serialized because the stub's request log is static — `URLSession` builds the
+/// protocol instances, so there's nowhere to inject per-test state.
+@Suite("GReader client", .serialized)
+struct GReaderClientTests {
+
+    private static let serverURL = URL(string: "https://rss.fizi.ca")!
+
+    private func makeClient() throws -> GReaderClient {
+        try GReaderClient(
+            credentials: GReaderCredentials(
+                serverURL: Self.serverURL,
+                username: "claude",
+                password: "api-password"
+            ),
+            session: StubURLProtocol.makeSession()
+        )
+    }
+
+    /// Answers `ClientLogin` and `token` from fixtures and everything else from
+    /// `responses`, keyed by the trailing path component(s).
+    private func installRoutes(_ responses: [String: StubExchange]) {
+        StubURLProtocol.install { request in
+            if request.path.hasSuffix("accounts/ClientLogin") {
+                return .ok(Fixture.data("client-login", extension: "txt"))
+            }
+            if request.path.hasSuffix("/reader/api/0/token") {
+                return .ok(Fixture.data("edit-token", extension: "txt"))
+            }
+            for (suffix, exchange) in responses where request.path.hasSuffix(suffix) {
+                return exchange
+            }
+            return .status(404, "unrouted: \(request.path)")
+        }
+    }
+
+    // MARK: Construction
+
+    @Test("A non-https server is rejected before any request is made")
+    func insecureServerRejectedAtInit() {
+        #expect(throws: GReaderError.insecureScheme("http")) {
+            try GReaderClient(
+                credentials: GReaderCredentials(
+                    serverURL: URL(string: "http://rss.fizi.ca")!,
+                    username: "claude",
+                    password: "api-password"
+                ),
+                session: StubURLProtocol.makeSession()
+            )
+        }
+    }
+
+    // MARK: Authentication
+
+    @Test("The Auth line is picked out of the ClientLogin response")
+    func authTokenParsing() {
+        let body = Fixture.data("client-login", extension: "txt")
+        #expect(GReaderClient.parseAuthToken(from: body)
+                == "claude/0000000000000000000000000000000000000000")
+    }
+
+    @Test("A ClientLogin response without an Auth line yields nil")
+    func authTokenParsingRejectsIncompleteResponse() {
+        #expect(GReaderClient.parseAuthToken(from: Data("SID=x\nLSID=null\n".utf8)) == nil)
+        #expect(GReaderClient.parseAuthToken(from: Data("Auth=\n".utf8)) == nil)
+        #expect(GReaderClient.parseAuthToken(from: Data()) == nil)
+    }
+
+    @Test("Bad credentials surface as an authentication failure")
+    func rejectedLoginThrows() async throws {
+        StubURLProtocol.install { _ in .status(401, "Unauthorized!") }
+        let client = try makeClient()
+
+        await #expect(throws: GReaderError.authenticationFailed) {
+            try await client.authenticate()
+        }
+    }
+
+    @Test("The first call logs in, and later calls reuse the token")
+    func loginHappensOnceAndTokenIsReused() async throws {
+        installRoutes(["subscription/list": .ok(Fixture.data("subscription-list"))])
+        let client = try makeClient()
+
+        _ = try await client.subscriptions()
+        _ = try await client.subscriptions()
+
+        let logins = StubURLProtocol.requests.filter { $0.path.hasSuffix("ClientLogin") }
+        #expect(logins.count == 1)
+
+        let listCalls = StubURLProtocol.requests.filter { $0.path.hasSuffix("subscription/list") }
+        #expect(listCalls.count == 2)
+        #expect(listCalls.allSatisfy {
+            $0.authorization == "GoogleLogin auth=claude/0000000000000000000000000000000000000000"
+        })
+    }
+
+    @Test("Concurrent first calls share a single login")
+    func concurrentCallsShareOneLogin() async throws {
+        installRoutes([
+            "subscription/list": .ok(Fixture.data("subscription-list")),
+            "tag/list": .ok(Fixture.data("tag-list")),
+            "unread-count": .ok(Fixture.data("unread-count")),
+        ])
+        let client = try makeClient()
+
+        async let subscriptions = client.subscriptions()
+        async let tags = client.tags()
+        async let counts = client.unreadCounts()
+        _ = try await (subscriptions, tags, counts)
+
+        #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("ClientLogin") }.count == 1)
+    }
+
+    @Test("A 401 triggers a re-login and one retry")
+    func unauthorizedTriggersReauthentication() async throws {
+        // The stub answers the first subscription/list with 401 and the second
+        // with real data, which is the shape of an expired session.
+        let attempts = LockedCounter()
+        StubURLProtocol.install { request in
+            if request.path.hasSuffix("accounts/ClientLogin") {
+                return .ok(Fixture.data("client-login", extension: "txt"))
+            }
+            return attempts.next() == 0
+                ? .status(401, "Unauthorized!")
+                : .ok(Fixture.data("subscription-list"))
+        }
+        let client = try makeClient()
+
+        let subscriptions = try await client.subscriptions()
+        #expect(subscriptions.count == 3)
+        #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("ClientLogin") }.count == 2)
+    }
+
+    @Test("A second 401 gives up rather than looping")
+    func repeatedUnauthorizedGivesUp() async throws {
+        StubURLProtocol.install { request in
+            request.path.hasSuffix("accounts/ClientLogin")
+                ? .ok(Fixture.data("client-login", extension: "txt"))
+                : .status(401, "Unauthorized!")
+        }
+        let client = try makeClient()
+
+        await #expect(throws: GReaderError.unauthorized) {
+            _ = try await client.subscriptions()
+        }
+        // Login, request, re-login, request — and then stop.
+        #expect(StubURLProtocol.requests.count == 4)
+    }
+
+    // MARK: Reads
+
+    @Test("Server errors surface with their status")
+    func serverErrorSurfaces() async throws {
+        installRoutes(["subscription/list": .status(503, "down for maintenance")])
+        let client = try makeClient()
+
+        await #expect(throws: GReaderError.httpFailure(status: 503)) {
+            _ = try await client.subscriptions()
+        }
+    }
+
+    @Test("A garbage body is reported as a malformed response")
+    func malformedBodySurfaces() async throws {
+        installRoutes(["subscription/list": .ok("<html>login page</html>")])
+        let client = try makeClient()
+
+        await #expect(throws: GReaderError.self) {
+            _ = try await client.subscriptions()
+        }
+    }
+
+    @Test("Category names with punctuation are escaped on the wire")
+    func categoryStreamIsEscapedInRequests() async throws {
+        installRoutes(["stream/items/ids": .ok(Fixture.data("ids-empty"))])
+        let client = try makeClient()
+
+        _ = try await client.itemIDs(
+            in: .category("Category&3"),
+            excluding: .read,
+            limit: 50,
+            continuation: nil
+        )
+
+        let idsRequest = try #require(
+            StubURLProtocol.requests.last { $0.path.hasSuffix("stream/items/ids") }
+        )
+        let query = try #require(idsRequest.query)
+        #expect(query.contains("s=user%2F-%2Flabel%2FCategory%263"))
+        #expect(query.contains("xt=user%2F-%2Fstate%2Fcom.google%2Fread"))
+        #expect(query.contains("n=50"))
+        #expect(!query.contains("c="))
+    }
+
+    @Test("Paging follows continuations until one is absent")
+    func pagingFollowsContinuations() async throws {
+        let page = LockedCounter()
+        StubURLProtocol.install { request in
+            if request.path.hasSuffix("accounts/ClientLogin") {
+                return .ok(Fixture.data("client-login", extension: "txt"))
+            }
+            return switch page.next() {
+            case 0: .ok(Fixture.data("ids-page1"))
+            case 1: .ok(Fixture.data("ids-page2"))
+            default: .ok(Fixture.data("ids-final"))
+            }
+        }
+        let client = try makeClient()
+
+        let ids = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 3)
+
+        // 3 + 3 from the paged fixtures, then 10 from the terminating one.
+        #expect(ids.count == 16)
+        #expect(Set(ids).count == 16)
+        #expect(ids.allSatisfy { $0.hasPrefix(ItemIdentifier.longPrefix) })
+
+        let idRequests = StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }
+        #expect(idRequests.count == 3)
+        #expect(idRequests[0].query?.contains("c=") == false)
+        #expect(idRequests[1].query?.contains("c=1785885508354390") == true)
+        #expect(idRequests[2].query?.contains("c=1785885508354387") == true)
+    }
+
+    @Test("An empty stream stops after one page")
+    func emptyStreamStopsImmediately() async throws {
+        installRoutes(["stream/items/ids": .ok(Fixture.data("ids-empty"))])
+        let client = try makeClient()
+
+        let ids = try await client.allItemIDs(in: .category("Category&3"), excluding: .read)
+        #expect(ids.isEmpty)
+        #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }.count == 1)
+    }
+
+    @Test("A repeated continuation ends paging instead of spinning")
+    func repeatedContinuationTerminates() async throws {
+        // A server that keeps echoing the same cursor would otherwise loop
+        // forever, quietly burning the user's battery on a background sync.
+        installRoutes(["stream/items/ids": .ok(Fixture.data("ids-page1"))])
+        let client = try makeClient()
+
+        let ids = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 3)
+        #expect(ids.count == 6)
+        #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }.count == 2)
+    }
+
+    @Test("Contents are requested as repeated i= parameters")
+    func contentsUsesRepeatedIDParameters() async throws {
+        installRoutes(["stream/items/contents": .ok(Fixture.data("contents"))])
+        let client = try makeClient()
+
+        let items = try await client.contents(ids: [
+            "tag:google.com,2005:reader/item/00065840df55c158",
+            "tag:google.com,2005:reader/item/00065840df55c157",
+        ])
+        #expect(items.count == 3)
+
+        let request = try #require(
+            StubURLProtocol.requests.last { $0.path.hasSuffix("stream/items/contents") }
+        )
+        #expect(request.method == "POST")
+        #expect(request.bodyPairs.filter { $0.0 == "i" }.count == 2)
+        // No edit token: this is a read dressed up as a POST for body length.
+        #expect(!request.bodyString.contains("T="))
+    }
+
+    @Test("Contents requests are batched at 100 ids")
+    func contentsBatchesAtOneHundred() async throws {
+        installRoutes(["stream/items/contents": .ok(Fixture.data("contents"))])
+        let client = try makeClient()
+
+        let ids = (1...250).map { "tag:google.com,2005:reader/item/\(String(format: "%016x", $0))" }
+        _ = try await client.contents(ids: ids)
+
+        let requests = StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/contents") }
+        #expect(requests.count == 3)
+        #expect(requests.map { $0.bodyPairs.filter { $0.0 == "i" }.count } == [100, 100, 50])
+    }
+
+    @Test("An empty id list makes no request at all")
+    func emptyContentsMakesNoRequest() async throws {
+        installRoutes([:])
+        let client = try makeClient()
+
+        let items = try await client.contents(ids: [])
+        #expect(items.isEmpty)
+        #expect(StubURLProtocol.requests.isEmpty)
+    }
+
+    // MARK: Mutations
+
+    @Test("Marking read adds the read state and carries an edit token")
+    func setReadAddsState() async throws {
+        installRoutes(["edit-tag": .ok("OK")])
+        let client = try makeClient()
+
+        try await client.setRead(["tag:google.com,2005:reader/item/00065840df55c158"], isRead: true)
+
+        let request = try #require(StubURLProtocol.requests.last { $0.path.hasSuffix("edit-tag") })
+        #expect(request.method == "POST")
+        #expect(request.bodyString.contains("a=user%2F-%2Fstate%2Fcom.google%2Fread"))
+        #expect(!request.bodyString.contains("r=user%2F-%2Fstate"))
+        #expect(request.bodyString.hasSuffix("&T=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
+    }
+
+    @Test("Marking unread removes the read state")
+    func setUnreadRemovesState() async throws {
+        installRoutes(["edit-tag": .ok("OK")])
+        let client = try makeClient()
+
+        try await client.setRead(["tag:google.com,2005:reader/item/00065840df55c158"], isRead: false)
+
+        let request = try #require(StubURLProtocol.requests.last { $0.path.hasSuffix("edit-tag") })
+        #expect(request.bodyString.contains("r=user%2F-%2Fstate%2Fcom.google%2Fread"))
+        #expect(!request.bodyString.contains("a=user%2F-%2Fstate"))
+    }
+
+    @Test("The edit token is fetched once and reused")
+    func editTokenIsFetchedOnce() async throws {
+        installRoutes(["edit-tag": .ok("OK")])
+        let client = try makeClient()
+
+        try await client.setRead(["a"], isRead: true)
+        try await client.setRead(["b"], isRead: true)
+
+        #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("/token") }.count == 1)
+    }
+
+    @Test("Marking read is batched like contents")
+    func setReadBatches() async throws {
+        installRoutes(["edit-tag": .ok("OK")])
+        let client = try makeClient()
+
+        try await client.setRead((1...150).map(String.init), isRead: true)
+
+        let requests = StubURLProtocol.requests.filter { $0.path.hasSuffix("edit-tag") }
+        #expect(requests.count == 2)
+        #expect(requests.map { $0.bodyPairs.filter { $0.0 == "i" }.count } == [100, 50])
+    }
+
+    @Test("An empty id list is not sent as a mutation")
+    func emptySetReadMakesNoRequest() async throws {
+        installRoutes([:])
+        let client = try makeClient()
+
+        try await client.setRead([], isRead: true)
+        #expect(StubURLProtocol.requests.isEmpty)
+    }
+
+    @Test("mark-all-as-read sends nanoseconds, not microseconds")
+    func markAllAsReadUsesNanoseconds() async throws {
+        // This is the one timestamp in the API that isn't microseconds. Getting
+        // it wrong marks nothing at all and looks like a no-op.
+        installRoutes(["mark-all-as-read": .ok("OK")])
+        let client = try makeClient()
+
+        let cutoff = Date(timeIntervalSince1970: 1_785_885_508)
+        try await client.markAllAsRead(in: .category("Category,2"), olderThan: cutoff)
+
+        let request = try #require(
+            StubURLProtocol.requests.last { $0.path.hasSuffix("mark-all-as-read") }
+        )
+        #expect(request.bodyString.contains("ts=1785885508000000000"))
+        #expect(request.bodyString.contains("s=user%2F-%2Flabel%2FCategory%2C2"))
+        #expect(request.bodyString.contains("T="))
+    }
+
+    @Test("A missing edit token blocks the mutation")
+    func missingEditTokenThrows() async throws {
+        StubURLProtocol.install { request in
+            if request.path.hasSuffix("accounts/ClientLogin") {
+                return .ok(Fixture.data("client-login", extension: "txt"))
+            }
+            if request.path.hasSuffix("/reader/api/0/token") { return .ok("") }
+            return .ok("OK")
+        }
+        let client = try makeClient()
+
+        await #expect(throws: GReaderError.missingEditToken) {
+            try await client.setRead(["a"], isRead: true)
+        }
+    }
+}
+
+/// Call counter shared with the stub's `@Sendable` handler.
+private nonisolated final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    func next() -> Int {
+        lock.withLock {
+            defer { value += 1 }
+            return value
+        }
+    }
+}
