@@ -1,0 +1,251 @@
+//
+//  AppEnvironment.swift
+//  Pondscroll
+//
+
+import Foundation
+import SwiftData
+
+/// What the chrome says about the last sync.
+///
+/// A value rather than a set of booleans on the environment, because the three
+/// interesting outcomes are mutually exclusive and the sidebar renders exactly
+/// one of them.
+nonisolated enum SyncState: Equatable {
+    case idle
+    case syncing
+    /// The pull failed outright. `sync()` threw, so the cache is unchanged from
+    /// wherever the failure happened.
+    case failed(String)
+    /// The pull succeeded but something needs saying — a queued change the
+    /// server refused, or a unread list that hit the ceiling. Non-blocking by
+    /// design: offline is the normal state for a reader.
+    case warning(String)
+
+    var isSyncing: Bool { self == .syncing }
+
+    var message: String? {
+        switch self {
+        case .idle, .syncing: nil
+        case .failed(let text), .warning(let text): text
+        }
+    }
+
+    /// Reads a completed report. The pull already succeeded by the time this is
+    /// called — a thrown `sync()` never gets here.
+    static func afterSuccessfulPull(_ report: SyncReport) -> SyncState {
+        if let failure = report.pushFailure {
+            let count = report.pendingOperations
+            let noun = count == 1 ? "change" : "changes"
+            return .warning("\(count) \(noun) still to send — \(failure)")
+        }
+        if report.isTruncated {
+            return .warning(
+                "Only the newest \(GReaderClient.maxUnreadIDs) unread articles were checked."
+            )
+        }
+        return .idle
+    }
+}
+
+/// Everything the app builds once at launch and hands down the view tree.
+///
+/// This is where Chunks 1–3 finally get wired together: one `ModelContainer`,
+/// one `SwiftDataStore` over it, and the `SyncEngine`, `PendingOperationQueue`
+/// and `CachePruner` all hanging off that same store — it conforms to
+/// `ArticleStore`, `FeedStore` and `PendingOperationStore`, so there is exactly
+/// one context writing to the cache.
+@MainActor
+@Observable
+final class AppEnvironment {
+
+    /// Passed by the UI test runner. Swaps in an in-memory container and
+    /// suppresses the automatic launch sync, so a test run can't touch the real
+    /// cache or the dev account.
+    static let uiTestingArgument = "-PondscrollUITesting"
+
+    private static let lastSyncDefaultsKey = "ca.fizi.Pondscroll.lastSyncedAt"
+
+    /// True when this process is the unit-test host rather than the app. The
+    /// UI-test *target* runs out of process and is covered by the launch
+    /// argument instead — the runner injects XCTest into itself, not into
+    /// Pondscroll.
+    private static var isHostingTests: Bool {
+        NSClassFromString("XCTestCase") != nil
+    }
+
+    let container: ModelContainer
+    let store: SwiftDataStore
+    let queue: PendingOperationQueue
+    let pruner: CachePruner
+    let favicons: FaviconLoader
+    let sidebar: SidebarModel
+
+    let isUITesting: Bool
+    /// Set when the on-disk container couldn't be opened and an in-memory one
+    /// was substituted. Surfaced rather than swallowed — silently running on a
+    /// cache that evaporates at quit would look like a sync bug forever.
+    let startupFailure: String?
+
+    private let credentialStore: any CredentialStoring
+    private let defaults: UserDefaults
+
+    private(set) var credentials: GReaderCredentials?
+    private(set) var syncEngine: SyncEngine?
+    private(set) var syncState: SyncState = .idle
+    private(set) var lastSyncedAt: Date?
+
+    /// True until an account exists. The sign-in sheet is modal on this.
+    var needsAccount: Bool { credentials == nil }
+
+    /// The FreshRSS host, shown at the top of Pane 1.
+    var serverHost: String { credentials?.serverURL.host() ?? "No account" }
+
+    init(
+        credentialStore: any CredentialStoring = KeychainCredentialStore(),
+        defaults: UserDefaults = .standard,
+        inMemory: Bool? = nil,
+        session: URLSession = .shared
+    ) {
+        let uiTesting = ProcessInfo.processInfo.arguments.contains(Self.uiTestingArgument)
+        self.isUITesting = uiTesting
+        self.credentialStore = credentialStore
+        self.defaults = defaults
+
+        // The unit tests run inside this app host, so `@main` runs first and
+        // builds an environment nothing asked for. Its container has to be
+        // in-memory: the XCTest device container has no Application Support
+        // directory and CoreData spends a page of log on failing to create one —
+        // and a test host must not be able to write the real cache anyway.
+        let wantsMemory = inMemory ?? (uiTesting || Self.isHostingTests)
+        var failure: String?
+        var built: ModelContainer
+        do {
+            built = try PondscrollSchema.container(inMemory: wantsMemory)
+        } catch {
+            // An unopenable store is recoverable in the sense that the app can
+            // still run and re-sync; it is not recoverable silently.
+            failure = "The article cache couldn't be opened, so nothing will be "
+                + "kept after you quit. (\(error.localizedDescription))"
+            guard let fallback = try? PondscrollSchema.container(inMemory: true) else {
+                fatalError("The Pondscroll schema is invalid: \(error)")
+            }
+            built = fallback
+        }
+        self.container = built
+        self.startupFailure = failure
+
+        let store = SwiftDataStore(modelContainer: built)
+        self.store = store
+        self.queue = PendingOperationQueue(articles: store, operations: store)
+        // Chunk 7's slider replaces the default. Until then every install keeps
+        // read articles for 30 days.
+        self.pruner = CachePruner(articles: store)
+        self.favicons = FaviconLoader(feeds: store, session: session)
+        self.sidebar = SidebarModel(feeds: store, articles: store)
+
+        self.lastSyncedAt = defaults.object(forKey: Self.lastSyncDefaultsKey) as? Date
+        if let stored = try? credentialStore.load() {
+            adopt(stored)
+        }
+    }
+
+    // MARK: - Account
+
+    /// Validates an account by actually logging in, then saves it.
+    ///
+    /// Returns a message to show inline, or nil on success. Nothing is written
+    /// to the Keychain until the server has accepted the credentials — a saved
+    /// account that doesn't work is worse than no account, because the sign-in
+    /// sheet is what asks for a working one.
+    func signIn(address: String, username: String, password: String) async -> String? {
+        let url: URL
+        switch ServerAddress.parse(address) {
+        case .success(let parsed): url = parsed
+        case .failure(let error): return error.localizedDescription
+        }
+
+        let candidate = GReaderCredentials(
+            serverURL: url,
+            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: password
+        )
+
+        do {
+            let client = try GReaderClient(credentials: candidate)
+            try await client.authenticate()
+            try credentialStore.save(candidate)
+        } catch {
+            return error.localizedDescription
+        }
+
+        adopt(candidate)
+        await refresh(userInitiated: true)
+        return nil
+    }
+
+    /// Builds the client and the sync engine for a set of credentials.
+    ///
+    /// All four sync objects share the one store, which is the whole point of
+    /// doing this in a single place.
+    private func adopt(_ credentials: GReaderCredentials) {
+        guard let client = try? GReaderClient(credentials: credentials) else { return }
+        self.credentials = credentials
+        self.syncEngine = SyncEngine(
+            api: client,
+            articles: store,
+            feeds: store,
+            queue: queue,
+            pruner: pruner
+        )
+    }
+
+    // MARK: - Sync
+
+    /// Pull-to-refresh, the toolbar button, and the launch sync all land here.
+    ///
+    /// The sidebar is reloaded whether or not the sync succeeded: a failed pull
+    /// still leaves the cache readable, and a push that went through before the
+    /// pull failed has already changed the counts.
+    func refresh(userInitiated: Bool) async {
+        if userInitiated {
+            // A user pulling to refresh is entitled to another go at an icon
+            // whose host was down. An automatic refresh isn't.
+            await favicons.retryFailures()
+        }
+        await sync()
+        await sidebar.load()
+        await loadMissingIcons()
+    }
+
+    /// Reads the cache without touching the network. Used on appear so the
+    /// sidebar is populated before the first sync returns.
+    func loadFromCache() async {
+        await sidebar.load()
+        await loadMissingIcons()
+    }
+
+    private func sync() async {
+        guard let syncEngine else {
+            syncState = .failed("No account is set up yet.")
+            return
+        }
+
+        syncState = .syncing
+        do {
+            let report = try await syncEngine.sync()
+            lastSyncedAt = .now
+            defaults.set(lastSyncedAt, forKey: Self.lastSyncDefaultsKey)
+            syncState = SyncState.afterSuccessfulPull(report)
+        } catch {
+            syncState = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Downloads any favicon the store hasn't got bytes for, then reloads only
+    /// if something was actually written.
+    private func loadMissingIcons() async {
+        guard await favicons.fetchMissing(for: sidebar.feedSnapshots) else { return }
+        await sidebar.load()
+    }
+}

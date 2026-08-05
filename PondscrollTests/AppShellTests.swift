@@ -1,0 +1,143 @@
+//
+//  AppShellTests.swift
+//  PondscrollTests
+//
+
+import Testing
+import Foundation
+@testable import Pondscroll
+
+@Suite("App shell — server address and sync chrome")
+struct AppShellTests {
+
+    // MARK: Server address
+
+    @Test("A bare host gains https://")
+    func bareHostGainsScheme() throws {
+        // Typing `rss.example.com` means exactly one thing and refusing it is
+        // pedantry.
+        let url = try ServerAddress.parse("rss.example.com").get()
+        #expect(url.absoluteString == "https://rss.example.com")
+    }
+
+    @Test("Surrounding whitespace is trimmed")
+    func whitespaceIsTrimmed() throws {
+        let url = try ServerAddress.parse("  https://rss.fizi.ca/  ").get()
+        #expect(url.absoluteString == "https://rss.fizi.ca/")
+    }
+
+    @Test("http:// is rejected, not silently upgraded")
+    func insecureSchemeIsRejected() {
+        // Quietly changing what the user asked for is how a transport rule
+        // becomes a surprise.
+        guard case .failure(let error) = ServerAddress.parse("http://rss.fizi.ca") else {
+            Issue.record("http:// should not be accepted")
+            return
+        }
+        #expect(error == .insecureScheme("http"))
+    }
+
+    @Test("Some other scheme is rejected too")
+    func otherSchemeIsRejected() {
+        guard case .failure(let error) = ServerAddress.parse("ftp://rss.fizi.ca") else {
+            Issue.record("ftp:// should not be accepted")
+            return
+        }
+        #expect(error == .insecureScheme("ftp"))
+    }
+
+    @Test("An empty address is rejected")
+    func emptyAddressIsRejected() {
+        guard case .failure(let error) = ServerAddress.parse("   ") else {
+            Issue.record("an empty address should not be accepted")
+            return
+        }
+        #expect(error == .malformedServerURL(""))
+    }
+
+    @Test("An address with no host is rejected")
+    func hostlessAddressIsRejected() {
+        guard case .failure = ServerAddress.parse("https:///path") else {
+            Issue.record("an address with no host should not be accepted")
+            return
+        }
+    }
+
+    // MARK: Sync state
+
+    @Test("A clean report leaves the chrome quiet")
+    func cleanReportIsIdle() {
+        let report = SyncReport(serverUnreadCount: 45, fetchedArticles: 45)
+        #expect(SyncState.afterSuccessfulPull(report) == .idle)
+    }
+
+    @Test("A refused push is a warning, not a failure")
+    func pushFailureIsAWarning() {
+        // Offline is the normal state for a reader. The pull still ran and the
+        // change is still queued, so this reports rather than interrupts.
+        var report = SyncReport()
+        report.pushFailure = "The network connection was lost."
+        report.pendingOperations = 2
+
+        let state = SyncState.afterSuccessfulPull(report)
+        let message = state.message ?? ""
+        #expect(message.contains("2 changes"))
+        #expect(message.contains("The network connection was lost."))
+        if case .failed = state { Issue.record("a refused push must not read as a failed sync") }
+    }
+
+    @Test("One queued change reads in the singular")
+    func singleQueuedChangeIsSingular() {
+        var report = SyncReport()
+        report.pushFailure = "nope"
+        report.pendingOperations = 1
+        #expect(SyncState.afterSuccessfulPull(report).message?.contains("1 change still") == true)
+    }
+
+    @Test("A truncated unread list is surfaced")
+    func truncationIsSurfaced() {
+        // The user is being told the app didn't see everything, which is also
+        // why read-by-absence was skipped for that sync.
+        var report = SyncReport()
+        report.isTruncated = true
+        let message = SyncState.afterSuccessfulPull(report).message ?? ""
+        #expect(message.contains(String(GReaderClient.maxUnreadIDs)))
+    }
+
+    @Test("A refused push outranks truncation")
+    func pushFailureOutranksTruncation() {
+        // Only one line fits, and a change the server refused is the one the
+        // user can do something about.
+        var report = SyncReport()
+        report.pushFailure = "nope"
+        report.isTruncated = true
+        #expect(SyncState.afterSuccessfulPull(report).message?.contains("nope") == true)
+    }
+
+    // MARK: Status line
+
+    @Test("Syncing beats everything else on the status line")
+    func syncingWins() {
+        #expect(SyncStatusText.describe(state: .syncing, lastSyncedAt: .now) == "Syncing…")
+    }
+
+    @Test("A never-synced install says so")
+    func neverSynced() {
+        #expect(SyncStatusText.describe(state: .idle, lastSyncedAt: nil) == "Never synced")
+    }
+
+    @Test("A completed sync shows when it happened")
+    func completedSyncShowsTime() {
+        // The formatted date is locale-dependent; only the branch is asserted.
+        let text = SyncStatusText.describe(state: .idle, lastSyncedAt: .now)
+        #expect(text.hasPrefix("Updated "))
+    }
+
+    @Test("A failed sync still shows the last successful time")
+    func failureKeepsTheLastSyncTime() {
+        // The failure itself goes in the banner. Blanking the timestamp would
+        // lose the one thing that says how stale the cache is.
+        let text = SyncStatusText.describe(state: .failed("boom"), lastSyncedAt: .now)
+        #expect(text.hasPrefix("Updated "))
+    }
+}

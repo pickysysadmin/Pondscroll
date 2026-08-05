@@ -5,32 +5,80 @@
 
 import SwiftUI
 
-/// Placeholder root. Chunk 4 replaces this with the adaptive `NavigationSplitView`
-/// holding Pane 1 and Pane 2.
+/// The adaptive shell: Pane 1 in the sidebar, Pane 2 in the detail column, and
+/// Pane 3 pushed onto the detail column's stack.
 ///
-/// It renders the Design tokens rather than a bare "Hello, world" so the light
-/// and dark palettes are verifiable from the first build.
+/// One code path for all three platforms. `NavigationSplitView` collapses to a
+/// stack on iPhone by itself, which is the single-codebase principle doing its
+/// job — there is no `horizontalSizeClass` branch anywhere in Pondscroll.
 struct RootView: View {
-    var body: some View {
-        VStack(spacing: Spacing.small) {
-            Text("Pondscroll")
-                .font(Typography.listTitle)
-                .foregroundStyle(Palette.primaryText)
 
-            Text("Foundation only — no feeds yet")
-                .font(Typography.listSubtitle)
-                .foregroundStyle(Palette.secondaryText)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Palette.background)
-        .accessibilityIdentifier("root.placeholder")
+    @Environment(AppEnvironment.self) private var environment
+
+    /// Nil at launch, deliberately.
+    ///
+    /// A collapsed `NavigationSplitView` shows whichever column the selection
+    /// points at, so launching with `.all` already selected opened the iPhone
+    /// straight into Pane 2 with Pane 1 one back-tap away — backwards.
+    /// `preferredCompactColumn` does not override it; the selection wins.
+    ///
+    /// Nil gets both platforms right without asking which one this is: iPhone
+    /// starts on Pane 1 with nothing pushed, and the iPad and Mac detail column
+    /// falls back to the unread scope below, so it isn't empty either. The only
+    /// cost is that no sidebar row is highlighted until the first tap.
+    @State private var selection: ArticleQuery.Scope?
+    @State private var columnVisibility = NavigationSplitViewVisibility.all
+    /// Pane 1 is the root of the collapsed stack. Belt and braces alongside the
+    /// nil launch selection — this alone was not enough.
+    @State private var compactColumn = NavigationSplitViewColumn.sidebar
+    @State private var sheet: Sheet?
+
+    /// One sheet slot rather than several `.sheet` modifiers — stacking those on
+    /// one view is unreliable, and sign-in and Settings are the same screen here
+    /// anyway.
+    private enum Sheet: String, Identifiable {
+        case account
+        var id: String { rawValue }
     }
-}
 
-#Preview("Light") {
-    RootView().preferredColorScheme(.light)
-}
-
-#Preview("Dark") {
-    RootView().preferredColorScheme(.dark)
+    var body: some View {
+        NavigationSplitView(
+            columnVisibility: $columnVisibility,
+            preferredCompactColumn: $compactColumn
+        ) {
+            FeedSidebarView(
+                selection: $selection,
+                isShowingSettings: Binding(
+                    get: { sheet == .account },
+                    set: { sheet = $0 ? .account : nil }
+                )
+            )
+            // Roughly 30% of an iPad or Mac split, resizable where the platform
+            // offers it.
+            .navigationSplitViewColumnWidth(
+                min: Metrics.sidebarMinWidth,
+                ideal: Metrics.sidebarIdealWidth,
+                max: Metrics.sidebarMaxWidth
+            )
+        } detail: {
+            NavigationStack {
+                ArticleListPlaceholderView(scope: selection ?? .all)
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .sheet(item: $sheet) { _ in
+            AccountView()
+        }
+        .task {
+            // Cache first, so the sidebar is populated before the network is
+            // asked for anything.
+            await environment.loadFromCache()
+            guard !environment.isUITesting else { return }
+            if environment.needsAccount {
+                sheet = .account
+            } else {
+                await environment.refresh(userInitiated: false)
+            }
+        }
+    }
 }

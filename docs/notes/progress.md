@@ -262,3 +262,125 @@ retries once. A plain 403 stays a plain failure, and there's a test pinning both
 - A ceiling test needs fixtures with *changing* continuations. Pointing every page at
   `ids-page1` trips the repeated-continuation guard before the ceiling, and the test passes for
   the wrong reason.
+
+---
+
+## Chunk 4 — Shell and Pane 1 ✅ 2026-08-04
+
+**Landed** — the first visible app. `Pondscroll/App/` rebuilt, `Pondscroll/Features/` created,
+plus one file in `Networking/`.
+
+| File | Contents |
+|---|---|
+| `App/AppEnvironment.swift` | `SyncState` and the `@Observable` object that owns the container, the store and all three sync objects |
+| `App/RootView.swift` | The adaptive `NavigationSplitView`, replacing Chunk 0's placeholder |
+| `App/PondscrollApp.swift` | Builds `AppEnvironment` once and hands it down |
+| `Features/Feeds/SidebarModel.swift` | Pane 1's tree and counts, assembled from the store protocols |
+| `Features/Feeds/FeedSidebarView.swift` | Pane 1, plus `SyncStatusText` |
+| `Features/Feeds/FeedIconView.swift` | `FeedIcon.resolve` and the favicon view with its fallback |
+| `Features/Settings/AccountView.swift` | Account entry — Chunk 7's account section, brought forward |
+| `Features/Settings/ServerAddress.swift` | Typed address → URL, or why not |
+| `Features/Articles/ArticleListPlaceholderView.swift` | Scaffolding for Panes 2 and 3, replaced by Chunks 5 and 6 |
+| `Networking/FaviconLoader.swift` | Downloads favicons and caches them through `FeedStore` |
+
+**Verified**
+
+- Builds clean, zero warnings: macOS, iPad Pro 11-inch (M5) and iPhone 17 Pro.
+- 206 unit tests + 3 UI tests, all passing on all three. 38 unit tests are new.
+- Live against `rss.fizi.ca` on all three platforms: sign in, sync, 4 categories, 3 feeds,
+  45 unread — sidebar total 45, Category 1 30 (Ars 20 + Krebs 10), Category,2 15,
+  Category&3 0, Uncategorized 0. Favicons downloaded for all three feeds. Disclosure
+  collapse/expand round-tripped. Nothing marked read or unread; the account was left as found.
+- The iPad case that motivated the project: article open, app backgrounded, foregrounded,
+  rotated. Frames went 834×1210 → 1210×834 → 834×1210 with the reader filling the full
+  landscape width and the sidebar still 280pt beside it. No squish. Same walk on iPhone
+  (402×874 ↔ 874×402).
+
+**`@Query` call sites introduced: none.** The sidebar goes entirely through `FeedStore` and
+`ArticleStore`, and `SidebarModel.swift` has no SwiftData import at all. The cost is that
+reloads are explicit rather than observed — `load()` runs after a sync, after a favicon lands
+and after a disclosure toggle.
+
+**Account entry was brought forward from Chunk 7**
+
+Chunk 4 is the first chunk that runs the app, and the Keychain is empty on a fresh install.
+Without somewhere to type credentials there is no way to point the app at the dev instance at
+all, so `AccountView` and `ServerAddress` exist now. Chunk 7 keeps that section and builds
+appearance, cache, services, AI and iCloud around it — see the plan.
+
+**Three defects the manual verification found, all fixed**
+
+- **iPhone launched into Pane 2.** A collapsed `NavigationSplitView` shows whichever column
+  the selection points at, and the launch selection was `.all` so Pane 1 sat one back-tap
+  behind. `preferredCompactColumn` does **not** override this — it was tried first, both as an
+  initial `@State` value and re-asserted after the first layout pass, and lost to the selection
+  both times. The fix is a nil launch selection: iPhone starts on Pane 1 with nothing pushed,
+  and the detail column falls back to `.all` so iPad and Mac aren't empty either. One code
+  path, no size-class branch. The only cost is no highlighted sidebar row until the first tap.
+- **The disclosure chevron was unreachable.** A selectable `List` row merges its whole subtree
+  into one accessibility element, so the row took the chevron button's identifier *and* its
+  label — VoiceOver announced "Collapse Category 1" for the row and offered no way to collapse
+  anything. `.accessibilityElement(children: .contain)` on the row keeps the button addressable.
+  Feed and category rows now also carry an explicit combined label: "Ars Technica, 20 unread".
+- **Unread counts truncated to "…"** in a narrow sidebar, because the title had layout priority.
+  The count is `.fixedSize()` now; the feed name shortens instead, which is the right trade.
+
+**Notes for the next chunk**
+
+- **`AppEnvironment` is the only place the sync objects are built.** One `ModelContainer`, one
+  `SwiftDataStore` over it, and `SyncEngine`, `PendingOperationQueue`, `CachePruner` and
+  `FaviconLoader` all hanging off that store. Chunk 5 should reach for `environment.queue`, not
+  build its own.
+- **The container is deliberately *not* installed via `.modelContainer(_:)`.** Nothing reads a
+  `ModelContext` from the SwiftUI environment; putting it there would only offer a way around
+  the seam.
+- **`AppEnvironment` forces an in-memory container when `XCTestCase` is loadable.** The unit
+  tests run inside the app host, so `@main` runs first and builds an environment nothing asked
+  for — against a container the XCTest device sandbox can't create, which cost a page of
+  CoreData log per run. UI tests use the `-PondscrollUITesting` launch argument instead, which
+  also suppresses the automatic launch sync so a UI run can't touch the dev account.
+- **Chunk 4 changes no read state anywhere.** The reader placeholder doesn't mark read on open —
+  that's Chunk 6's, and it goes through `PendingOperationQueue`. `ArticleStore.setRead` is still
+  called from nothing but the sync engine.
+- **`CachePruner` is constructed with the default 30 days.** Chunk 7's slider replaces the
+  argument in `AppEnvironment.init`, nothing else.
+- **`lastSyncedAt` lives in `UserDefaults`, not the iCloud key-value store.** It's a per-device
+  fact; two devices syncing at different times isn't a conflict to resolve.
+- **`FaviconLoader` remembers failures for the process lifetime.** "No bytes" is also the state
+  of an icon nobody has tried yet, so without that a 404 would be re-requested on every refresh
+  forever. A user-initiated refresh clears the list; an automatic one doesn't.
+- **Favicon bytes are sniffed before caching.** A favicon URL that 404s into a themed error page
+  still answers 200, and caching that body would leave the feed both permanently iconless and
+  permanently considered fetched.
+- **Palette.sidebarBackground goes unused, on purpose.** The system sidebar material *is* Liquid
+  Glass on iOS 26 and macOS 26; painting over it opts the chrome out. `glassEffect(_:in:)` is
+  used explicitly on the sync banner.
+- **On macOS the settings gear lands in the detail column's toolbar region**, not over the
+  sidebar, because `ToolbarItem(placement: .navigation)` resolves into the unified window
+  toolbar. Left alone here — the idiomatic macOS answer is a `Settings` scene on ⌘, and that's
+  folded into Chunk 7.
+- **AppKit reports an empty accessibility label for a `Text` in a `List` row** even with an
+  explicit `.accessibilityLabel`. The host and sync-status lines render correctly on macOS;
+  they just can't be asserted on by label there. Don't write a Chunk 10 UI test that depends on
+  it.
+
+**Testing notes**
+
+- The feed with no favicon and the bytes that aren't an image are both synthetic — the dev
+  instance has no favicon-less feed, so `FeedIconTests` and `FaviconLoaderTests` are the only
+  coverage those paths get.
+- `FeedIconTests` and `FaviconLoaderTests` are `nonisolated` suites. `SWIFT_DEFAULT_ACTOR_ISOLATION
+  = MainActor` otherwise pins a `static let` fixture to the main actor and it can't be read from
+  the `@Sendable` closure `StubURLProtocol.install` takes.
+- **The manual verification ran as a temporary XCUITest and was then deleted.** It isn't
+  committed: it signs into the shared dev account, and `PondscrollUITests` is parallelizable —
+  exactly the hazard that made `PondscrollTests` serial in Chunk 3. The recipe, if it's wanted
+  again: `xcodebuild` forwards host environment variables prefixed `TEST_RUNNER_` into the
+  runner process with the prefix stripped, so `TEST_RUNNER_PONDSCROLL_TEST_URL=…` reaches
+  `ProcessInfo.processInfo.environment["PONDSCROLL_TEST_URL"]` inside a UI test. `#filePath`
+  does **not** work there — the UI test bundle runs on the simulator, where the repo doesn't
+  exist. Frame assertions beat screenshots for the rotation case: an XCUITest screenshot of a
+  landscape device is captured unrotated with black margins and reads like a layout bug when
+  nothing is wrong.
+- Verification left the dev account's credentials in the Keychain of both simulators and the
+  Mac login keychain. Expected, and harmless — it's the dev account.

@@ -1,0 +1,153 @@
+//
+//  SidebarModel.swift
+//  Pondscroll
+//
+
+import Foundation
+
+/// The tree Pane 1 draws, assembled from the store protocols.
+///
+/// **No `@Query`.** The sidebar needs a category's feeds and a join across
+/// articles for the counts, neither of which a `@Query` expresses without a
+/// `ModelContext` in the view. Everything here goes through `FeedStore` and
+/// `ArticleStore`, so the repository seam stays intact and this file has no
+/// SwiftData import. The cost is that reloads are explicit — `load()` is called
+/// after a sync, after a favicon lands, and after a disclosure toggle.
+@MainActor
+@Observable
+final class SidebarModel {
+
+    /// One feed row, with its unread count already resolved.
+    nonisolated struct FeedRow: Identifiable, Hashable, Sendable {
+        let id: String
+        let title: String
+        let iconData: Data?
+        let unreadCount: Int
+    }
+
+    /// One category row and the feeds nested beneath it.
+    nonisolated struct CategoryRow: Identifiable, Hashable, Sendable {
+        let id: String
+        let name: String
+        let isCollapsed: Bool
+        let unreadCount: Int
+        let feeds: [FeedRow]
+    }
+
+    private(set) var categories: [CategoryRow] = []
+    /// Feeds the server files under no folder. FreshRSS allows it, and without
+    /// this they'd be invisible while still counting toward the total.
+    private(set) var uncategorizedFeeds: [FeedRow] = []
+    private(set) var totalUnread = 0
+    /// Raw feed snapshots, kept so the favicon loader knows what's missing bytes.
+    private(set) var feedSnapshots: [FeedSnapshot] = []
+    private(set) var loadFailure: String?
+    private(set) var hasLoaded = false
+
+    private let feeds: any FeedStore
+    private let articles: any ArticleStore
+
+    init(feeds: any FeedStore, articles: any ArticleStore) {
+        self.feeds = feeds
+        self.articles = articles
+    }
+
+    /// Rebuilds the whole tree from the cache.
+    ///
+    /// **Every count on screen comes from the one `unreadCounts()` call** — per
+    /// feed, per category and the total. The server's `unread-count` endpoint is
+    /// never consulted: one article read and one arriving leaves its total
+    /// unchanged, so a sidebar driven off it drifts away from the article list
+    /// sitting next to it.
+    func load() async {
+        do {
+            let categorySnapshots = try await feeds.categories()
+            let feedSnapshots = try await feeds.feeds()
+            let counts = try await articles.unreadCounts()
+
+            self.feedSnapshots = feedSnapshots
+            self.categories = Self.build(
+                categories: categorySnapshots,
+                feeds: feedSnapshots,
+                counts: counts
+            )
+            self.uncategorizedFeeds = feedSnapshots
+                .filter { $0.categoryID == nil }
+                .map { Self.row(for: $0, counts: counts) }
+            self.totalUnread = counts.total
+            self.loadFailure = nil
+        } catch {
+            self.loadFailure = error.localizedDescription
+        }
+        hasLoaded = true
+    }
+
+    /// Flips a category's disclosure and persists it.
+    ///
+    /// Written through `setCollapsed(_:categoryID:)` rather than held in view
+    /// state, because a category refresh replaces the row and local-only state
+    /// has to survive that — `replaceCategories` carries `isCollapsed` across
+    /// for exactly this reason.
+    func setCollapsed(_ isCollapsed: Bool, categoryID: String) async {
+        // Applied locally first so the disclosure animates on the tap rather
+        // than a store round trip later.
+        categories = categories.map { row in
+            row.id == categoryID
+                ? CategoryRow(
+                    id: row.id,
+                    name: row.name,
+                    isCollapsed: isCollapsed,
+                    unreadCount: row.unreadCount,
+                    feeds: row.feeds
+                )
+                : row
+        }
+
+        do {
+            try await feeds.setCollapsed(isCollapsed, categoryID: categoryID)
+        } catch {
+            loadFailure = error.localizedDescription
+            await load()
+        }
+    }
+
+    // MARK: - Assembly
+
+    /// Pure tree assembly, so the grouping and count rules are testable without
+    /// a store.
+    nonisolated static func build(
+        categories: [CategorySnapshot],
+        feeds: [FeedSnapshot],
+        counts: UnreadCounts
+    ) -> [CategoryRow] {
+        // One pass over the feeds rather than a `feeds(inCategory:)` call per
+        // category: same protocol, one round trip, and it's also the only way to
+        // find the feeds the server files nowhere.
+        var byCategory: [String: [FeedSnapshot]] = [:]
+        for feed in feeds {
+            guard let categoryID = feed.categoryID else { continue }
+            byCategory[categoryID, default: []].append(feed)
+        }
+
+        return categories.map { category in
+            CategoryRow(
+                id: category.id,
+                name: category.name,
+                isCollapsed: category.isCollapsed,
+                // Absent from `byCategory` means nothing unread, not missing
+                // data — an empty category is a real thing on the dev account.
+                unreadCount: counts.byCategory[category.id] ?? 0,
+                feeds: (byCategory[category.id] ?? []).map { row(for: $0, counts: counts) }
+            )
+        }
+    }
+
+    nonisolated static func row(for feed: FeedSnapshot, counts: UnreadCounts) -> FeedRow {
+        FeedRow(
+            id: feed.id,
+            title: feed.title,
+            iconData: feed.iconData,
+            unreadCount: counts.byFeed[feed.id] ?? 0
+        )
+    }
+}

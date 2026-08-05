@@ -39,7 +39,7 @@ Single multiplatform target. Swift 6 language mode, strict concurrency.
 Pondscroll/
 ├── App/                  PondscrollApp, RootView, AppEnvironment
 ├── Design/               Typography, Spacing, Palette, GlassStyles
-├── Networking/           GReaderClient, Endpoints, DTOs, AuthStore
+├── Networking/           GReaderClient, Endpoints, DTOs, AuthStore, FaviconLoader
 ├── Persistence/          Models (SwiftData), Stores (protocols), SwiftDataStore
 ├── Sync/                 SyncEngine, PendingOperationQueue, CachePruner
 ├── Extraction/           FullTextExtractor, LocalReadability, RemoteServices
@@ -51,6 +51,14 @@ Pondscroll/
 │   └── Settings/
 └── Resources/            Readability.js, default-article.css
 ```
+
+**`AppEnvironment` is where everything is constructed**, as built in Chunk 4: one
+`ModelContainer`, one `SwiftDataStore` over it, and `SyncEngine`, `PendingOperationQueue`,
+`CachePruner` and `FaviconLoader` all hanging off that store. It's an `@Observable` passed down
+with `.environment(_:)`. Later chunks reach for what's already there rather than building a
+second one. The container is deliberately **not** installed via `.modelContainer(_:)` — nothing
+reads a `ModelContext` from the SwiftUI environment, and putting it there would only offer a way
+around the seam.
 
 Anything placed inside `Pondscroll/` is auto-added to the app target — the project uses Xcode 16 file-system synchronized groups (`objectVersion = 77`). Keep docs and fixtures out of it; test fixtures belong in the test target's own folder.
 
@@ -296,13 +304,18 @@ First visible app.
 - Pull-to-refresh triggers `SyncEngine.sync()`. **Nothing constructs the sync objects yet** — Chunk 3 built `SyncEngine`, `PendingOperationQueue` and `CachePruner` but wired none of them into the app, for the same reason the `ModelContainer` isn't installed. All four go together, hanging off the one `SwiftDataStore`, which conforms to all three store protocols. `CachePruner` takes a retention in days; pass the default 30 until Chunk 7's slider exists.
 - `sync()` returns a `SyncReport`. The last-sync time, the total unread and the non-blocking error state all read off it: `pushFailure` non-nil means the server refused a queued change and it is still queued, and `isTruncated` means the unread list was capped at 25 000. A thrown error means the pull failed outright.
 - Liquid Glass materials for chrome, per Apple's iOS 26 guidance. No decorative animation — navigation stays instant.
-- **List the `@Query` call sites here** if any are introduced, per the repository-seam rule. The sidebar can be driven entirely through the store protocols, so the expectation is none.
+- **List the `@Query` call sites here** if any are introduced, per the repository-seam rule. The sidebar can be driven entirely through the store protocols, so the expectation is none. **As built: none.** `SidebarModel` has no SwiftData import; the cost is that reloads are explicit rather than observed.
 
 **Verify:** run on iPhone and iPad simulators plus Mac. Confirm the iPad rotation and app-switch case that broke Reeder Classic: open an article, background the app, return, rotate — layout must hold.
 
 ---
 
 ### Chunk 5 — Pane 2 article list
+
+Chunk 4 left `ArticleListPlaceholderView` standing in for Panes 2 and 3 — a flat list of titles
+and a plain-text reader, so the iPad rotation case had something to open. **Replace it, don't
+extend it.** It has no date grouping, no bottom bar, no swipe and no read-state change of any
+kind, which is why Chunk 4 never had to touch `PendingOperationQueue`.
 
 - Header: category or feed name, unread count beneath.
 - Date group headers in small text: `TODAY`, `YESTERDAY`, then `MONDAY, JULY 13, 2026`.
@@ -333,10 +346,11 @@ First visible app.
 
 ### Chunk 7 — Settings
 
-- Presented from the Pane 1 top-left icon.
-- Account: FreshRSS URL, username, API password. `https://` required — non-`https` input is rejected inline with a clear message, not a warning-and-proceed. Validate by attempting a real login before saving.
+- Presented from the Pane 1 top-left icon. **On macOS, make it a `Settings` scene on ⌘, instead.** Chunk 4's sheet works but the gear lands in the unified window toolbar beside the Pane 2 title rather than over the sidebar, because `ToolbarItem(placement: .navigation)` resolves there; a `Settings` scene is the idiomatic answer and sidesteps the placement entirely.
+- **The account section already exists.** Chunk 4 built `Features/Settings/AccountView.swift` and `ServerAddress.swift`, because the Keychain is empty on a fresh install and the app was otherwise unrunnable. Keep them and build the rest of this screen around them; `AccountView` already prefills the current server and username, validates by real login, and is non-dismissible while no account exists.
+- Account: FreshRSS URL, username, API password. `https://` required — non-`https` input is rejected inline with a clear message, not a warning-and-proceed. A bare host gains `https://`; an explicit `http://` is rejected rather than upgraded, so the transport rule never surprises anyone. Validate by attempting a real login before saving.
 - Appearance: theme (automatic / light / dark), font, size, reset.
-- Cache: retention slider 0–30 days.
+- Cache: retention slider 0–30 days. It feeds one argument — `CachePruner(articles:retentionDays:)` in `AppEnvironment.init`, which currently passes the default 30.
 - Supplemental services: enable/disable and URL per service, same `https`-only validation.
 - Full text: Readability version row — current version, check-for-update button, rollback. Detail in Chunk 8.
 - AI: system prompt editor with reset-to-default.
@@ -399,6 +413,14 @@ The on-device model has a small context window, and long articles will exceed it
 - Accessibility: Dynamic Type, VoiceOver labels on all bar buttons.
 - Light/dark verification across every screen.
 
+Three things Chunk 4 learned the hard way, so this chunk doesn't rediscover them:
+
+- **Assert frames, not screenshots, for the rotation case.** An XCUITest screenshot of a landscape device is captured unrotated with black margins and reads exactly like the layout bug being tested for. `app.frame` flipping 834×1210 → 1210×834 is the decisive check.
+- **A selectable `List` row merges its whole subtree into one accessibility element**, taking a nested button's identifier and label with it. Rows carrying a control need `.accessibilityElement(children: .contain)`, and Chunk 4's sidebar rows already do.
+- **AppKit reports an empty accessibility label for a `Text` in a `List` row**, even with an explicit `.accessibilityLabel`. Don't write a macOS assertion that depends on one; assert on rows that set their own label, or on identifiers alone.
+
+Live UI tests need credentials, and `#filePath` doesn't help — the UI test bundle runs on the simulator, where the repo doesn't exist. `xcodebuild` forwards host environment variables prefixed `TEST_RUNNER_` into the runner with the prefix stripped, so `TEST_RUNNER_PONDSCROLL_TEST_URL=…` arrives as `PONDSCROLL_TEST_URL`. Any such test must be `.serialized` or the target made non-parallel first — `PondscrollUITests` is still parallelizable, and two workers signing into one shared account is the Chunk 3 race again.
+
 **Verify:** full suite green on iPhone, iPad and Mac.
 
 ---
@@ -417,7 +439,7 @@ The account covers, per that file:
 
 One known gap:
 
-- **No favicon-less feed.** All three feeds have icons, so Pane 1's icon fallback isn't covered by live data. Cover it with a synthetic fixture in Chunk 4 — Eric checked and hasn't got a feed without one.
+- **No favicon-less feed.** All three feeds have icons, so Pane 1's icon fallback isn't covered by live data — Eric checked and hasn't got a feed without one. Covered synthetically in Chunk 4 by `FeedIconTests` and `FaviconLoaderTests`, which are the only coverage the fallback and the bad-bytes paths get anywhere.
 
 Category name spelling was a typo in the notes only; the FreshRSS side is correct. Fixtures still get generated from `tag/list` rather than transcribed, so the authoritative strings come from the API either way.
 

@@ -1,0 +1,272 @@
+//
+//  FeedSidebarView.swift
+//  Pondscroll
+//
+
+import SwiftUI
+
+/// Pane 1 — the feed sidebar.
+///
+/// Top to bottom: settings button, server host, last sync time, total unread,
+/// a `Feeds` header, then the categories with their feeds nested beneath.
+///
+/// Nothing here reads a `ModelContext`. The tree and every count come from
+/// `SidebarModel`, which goes through the store protocols.
+struct FeedSidebarView: View {
+
+    @Environment(AppEnvironment.self) private var environment
+    @Binding var selection: ArticleQuery.Scope?
+    /// Chunk 7 replaces this sheet with the full Settings screen.
+    @Binding var isShowingSettings: Bool
+
+    private var model: SidebarModel { environment.sidebar }
+
+    var body: some View {
+        List(selection: $selection) {
+            headerSection
+            unreadSection
+            feedsSection
+        }
+        .listStyle(.sidebar)
+        // No custom list background on purpose. The system sidebar material
+        // *is* Liquid Glass on iOS 26 and macOS 26; painting over it with
+        // `Palette.sidebarBackground` would opt the chrome out of it.
+        .accessibilityIdentifier("sidebar.root")
+        .navigationTitle("Pondscroll")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .refreshable {
+            await environment.refresh(userInitiated: true)
+        }
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    isShowingSettings = true
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .accessibilityIdentifier("sidebar.settings")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await environment.refresh(userInitiated: true) }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .disabled(environment.syncState.isSyncing || environment.needsAccount)
+                .accessibilityIdentifier("sidebar.refresh")
+            }
+        }
+    }
+
+    // MARK: - Header
+
+    private var headerSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
+                Text(environment.serverHost)
+                    .font(Typography.serverName)
+                    .foregroundStyle(Palette.primaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    // Labelled explicitly: AppKit reports an empty label for a
+                    // `Text` carrying only an identifier, which leaves VoiceOver
+                    // announcing nothing at all for the server name.
+                    .accessibilityLabel(environment.serverHost)
+                    .accessibilityIdentifier("sidebar.host")
+
+                Text(syncStatus)
+                    .font(Typography.syncStatus)
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityLabel(syncStatus)
+                    .accessibilityIdentifier("sidebar.syncStatus")
+
+                if let message = environment.syncState.message {
+                    banner(message, isError: environment.syncState == .failed(message))
+                } else if let failure = environment.startupFailure {
+                    banner(failure, isError: true)
+                }
+            }
+            .padding(.vertical, Spacing.small)
+            .listRowSeparator(.hidden)
+            // Not selectable — it's a title block, not a destination.
+            .selectionDisabled()
+        }
+    }
+
+    private var syncStatus: String {
+        SyncStatusText.describe(
+            state: environment.syncState,
+            lastSyncedAt: environment.lastSyncedAt
+        )
+    }
+
+    /// The non-blocking error state. A push that failed or a truncated unread
+    /// list both leave the app perfectly usable, so this reports rather than
+    /// interrupts.
+    private func banner(_ message: String, isError: Bool) -> some View {
+        Label(message, systemImage: isError ? "exclamationmark.triangle" : "info.circle")
+            .font(Typography.syncStatus)
+            .foregroundStyle(isError ? Palette.accent : Palette.secondaryText)
+            .padding(.horizontal, Spacing.small)
+            .padding(.vertical, Spacing.tight)
+            .glassEffect(.regular, in: .rect(cornerRadius: Metrics.cornerRadius * 2))
+            .accessibilityIdentifier("sidebar.banner")
+    }
+
+    // MARK: - Unread
+
+    private var unreadSection: some View {
+        Section {
+            row(
+                title: "Unread",
+                font: Typography.sidebarSection,
+                count: model.totalUnread,
+                identifier: "sidebar.row.all"
+            )
+            .tag(ArticleQuery.Scope.all)
+        }
+    }
+
+    // MARK: - Feeds
+
+    private var feedsSection: some View {
+        Section {
+            ForEach(model.categories) { category in
+                categoryRow(category)
+                if !category.isCollapsed {
+                    ForEach(category.feeds) { feed in
+                        feedRow(feed, indented: true)
+                    }
+                }
+            }
+            // Feeds the server files under no folder sit at the same level as
+            // the categories rather than under an invented one.
+            ForEach(model.uncategorizedFeeds) { feed in
+                feedRow(feed, indented: false)
+            }
+        } header: {
+            Text("Feeds")
+                .font(Typography.sidebarSection)
+                .foregroundStyle(Palette.primaryText)
+                .textCase(nil)
+        }
+    }
+
+    private func categoryRow(_ category: SidebarModel.CategoryRow) -> some View {
+        HStack(spacing: Spacing.small) {
+            // A button rather than a `DisclosureGroup`: tapping the row selects
+            // the category for Pane 2, and only the chevron toggles disclosure.
+            Button {
+                Task { await model.setCollapsed(!category.isCollapsed, categoryID: category.id) }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .rotationEffect(.degrees(category.isCollapsed ? 0 : 90))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.secondaryText)
+                    .frame(width: Metrics.faviconSize, height: Metrics.faviconSize)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(category.isCollapsed ? "Expand \(category.name)" : "Collapse \(category.name)")
+            .accessibilityIdentifier("sidebar.disclosure.\(category.id)")
+
+            row(
+                title: category.name,
+                font: Typography.categoryName,
+                count: category.unreadCount,
+                identifier: "sidebar.category.\(category.id)"
+            )
+        }
+        // `.contain`, not the default. A selectable `List` row otherwise merges
+        // its whole subtree into one accessibility element, which swallowed the
+        // chevron button entirely — the row took the button's label and the
+        // button became unreachable to VoiceOver and to XCUITest alike.
+        .accessibilityElement(children: .contain)
+        .tag(ArticleQuery.Scope.category(category.id))
+    }
+
+    private func feedRow(_ feed: SidebarModel.FeedRow, indented: Bool) -> some View {
+        HStack(spacing: Spacing.small) {
+            FeedIconView(iconData: feed.iconData)
+            row(
+                title: feed.title,
+                font: Typography.feedName,
+                count: feed.unreadCount,
+                identifier: "sidebar.feed.\(feed.id)"
+            )
+        }
+        .padding(.leading, indented ? Spacing.section : 0)
+        .accessibilityElement(children: .contain)
+        .tag(ArticleQuery.Scope.feed(feed.id))
+    }
+
+    // MARK: - Pieces
+
+    /// A title with its unread count, as one accessibility element.
+    ///
+    /// The count is spoken as part of the label rather than left as a loose
+    /// number after the name — "Ars Technica, 12 unread" instead of
+    /// "Ars Technica" then "12".
+    private func row(
+        title: String,
+        font: Font,
+        count: Int,
+        identifier: String
+    ) -> some View {
+        HStack(spacing: Spacing.small) {
+            Text(title)
+                .font(font)
+                .foregroundStyle(Palette.primaryText)
+                .lineLimit(1)
+                // Without this the title yields width to the spacer and
+                // truncates while there's still room beside the count.
+                .layoutPriority(1)
+            Spacer(minLength: Spacing.small)
+            unreadBadge(count)
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(count > 0 ? "\(title), \(count) unread" : title)
+        .accessibilityIdentifier(identifier)
+    }
+
+    /// Nothing is drawn for zero — a column of "0"s is noise, and Reeder
+    /// Classic doesn't draw them either.
+    @ViewBuilder
+    private func unreadBadge(_ count: Int) -> some View {
+        if count > 0 {
+            Text(count.formatted())
+                .font(Typography.unreadCount)
+                .foregroundStyle(Palette.secondaryText)
+                .monospacedDigit()
+                // Never truncates. A narrow sidebar was rendering "20" as "…",
+                // which is worse than a shortened feed name — the count is the
+                // one thing on the row that can't be guessed from context.
+                .fixedSize()
+        }
+    }
+}
+
+/// The line beneath the server host.
+///
+/// Separated from the view so the branch selection is testable; the formatted
+/// date itself is locale-dependent and deliberately not asserted on.
+nonisolated enum SyncStatusText {
+    static func describe(state: SyncState, lastSyncedAt: Date?) -> String {
+        if state.isSyncing { return "Syncing…" }
+        guard let lastSyncedAt else { return "Never synced" }
+        return "Updated " + relative(lastSyncedAt)
+    }
+
+    private static func relative(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        // "Today at 11:16 AM" — `doesRelativeDateFormatting` is what turns the
+        // date half into "Today" / "Yesterday".
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        formatter.doesRelativeDateFormatting = true
+        return formatter.string(from: date)
+    }
+}
