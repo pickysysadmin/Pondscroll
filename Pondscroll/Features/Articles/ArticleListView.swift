@@ -1,0 +1,447 @@
+//
+//  ArticleListView.swift
+//  Pondscroll
+//
+
+import SwiftUI
+
+/// Pane 2 — the article list.
+///
+/// Top to bottom: the selected feed or category, a count beneath it, an
+/// optional search field, then date-grouped rows. A floating bar sits at the
+/// bottom with mark-all-as-read on the left, the unread/all filter centred and
+/// search on the right.
+///
+/// Nothing here reads a `ModelContext`. Everything comes from
+/// `ArticleListModel` over the store protocols, and every read-state change
+/// goes through `PendingOperationQueue`.
+struct ArticleListView: View {
+
+    @Environment(AppEnvironment.self) private var environment
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// What Pane 1 has selected.
+    let scope: ArticleQuery.Scope
+    /// The detail column's stack. Watched rather than driven: a push is how the
+    /// view learns which article became sticky.
+    @Binding var path: [String]
+
+    @State private var isSearching = false
+    @State private var isConfirmingMarkAll = false
+    @FocusState private var isSearchFocused: Bool
+
+    private var model: ArticleListModel { environment.articleList }
+
+    /// Feed titles and favicons for the rows. Taken from the sidebar's snapshots
+    /// rather than fetched again — Pane 1 has already loaded them, and there are
+    /// as many as the user has subscriptions.
+    private var feedsByID: [String: FeedSnapshot] {
+        Dictionary(
+            environment.sidebar.feedSnapshots.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    var body: some View {
+        @Bindable var model = environment.articleList
+
+        List {
+            headerSection(searchText: $model.searchText)
+
+            ForEach(model.groups) { group in
+                Section {
+                    ForEach(group.articles) { article in
+                        row(article)
+                    }
+                } header: {
+                    Text(group.title)
+                        .font(Typography.dateHeader)
+                        .foregroundStyle(Palette.tertiaryText)
+                        .textCase(nil)
+                        .accessibilityIdentifier("articles.group")
+                }
+            }
+        }
+        .listStyle(.plain)
+        // Chunk 4's launch test asserts on this identifier. It stays on the
+        // `List` itself so it exists with an empty cache too.
+        .accessibilityIdentifier("articles.root")
+        .navigationTitle(title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .navigationDestination(for: String.self) { id in
+            ArticleReaderPlaceholderView(articleID: id)
+        }
+        // Overlay first, bar second. The other order puts the empty state over
+        // the bottom bar — which paints across it and, worse, takes it out of
+        // the accessibility tree entirely.
+        .overlay {
+            emptyState
+        }
+        .safeAreaInset(edge: .bottom) {
+            bottomBar
+        }
+        .confirmationDialog(
+            "Mark all as read?",
+            isPresented: $isConfirmingMarkAll,
+            titleVisibility: .visible
+        ) {
+            Button("Mark \(model.scopeUnreadCount) as Read", role: .destructive) {
+                Task { await markAllRead() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "Every unread article in \(title) is marked read, here and on the server. "
+                + "The search field doesn't narrow this."
+            )
+        }
+        .task(id: scope) {
+            model.setScope(scope)
+            await model.load()
+        }
+        // A sync rewrites the cache underneath this list.
+        .task(id: environment.lastSyncedAt) {
+            await model.load()
+        }
+        .onChange(of: path) { _, newPath in
+            // A push means the reader was opened on that article; it becomes the
+            // sticky one. A pop means it may have been marked read while it was
+            // open, so the list is re-read either way.
+            if let opened = newPath.last {
+                model.open(opened)
+            }
+            Task { await reload() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // A list left open across midnight has "TODAY" headers that are no
+            // longer today. Re-grouping re-reads the clock.
+            guard phase == .active else { return }
+            Task { await model.load() }
+        }
+    }
+
+    // MARK: - Header
+
+    private func headerSection(searchText: Binding<String>) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
+                Text(title)
+                    .font(Typography.listTitle)
+                    .foregroundStyle(Palette.primaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    // Labelled explicitly for the same reason Pane 1's host is:
+                    // AppKit otherwise reports an empty label for a `Text` in a
+                    // list row.
+                    .accessibilityLabel(title)
+                    .accessibilityIdentifier("articles.title")
+
+                Text(subtitle)
+                    .font(Typography.listSubtitle)
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityLabel(subtitle)
+                    .accessibilityIdentifier("articles.subtitle")
+
+                if isSearching {
+                    searchField(text: searchText)
+                        .padding(.top, Spacing.small)
+                }
+            }
+            .padding(.vertical, Spacing.small)
+            .listRowSeparator(.hidden)
+            .selectionDisabled()
+        }
+    }
+
+    private var title: String {
+        switch scope {
+        case .all:
+            "Unread"
+        case .category(let id):
+            environment.sidebar.categories.first { $0.id == id }?.name ?? "Category"
+        case .feed(let id):
+            feedsByID[id]?.title ?? "Feed"
+        }
+    }
+
+    /// The scope's unread count normally, the match count while searching —
+    /// mirroring what the list is actually showing.
+    private var subtitle: String {
+        if isSearching, model.query.normalizedSearchText != nil {
+            let noun = model.matchCount == 1 ? "Item" : "Items"
+            return "Filtering: \(model.matchCount) \(noun)"
+        }
+        let noun = model.scopeUnreadCount == 1 ? "Unread Item" : "Unread Items"
+        return "\(model.scopeUnreadCount) \(noun)"
+    }
+
+    private func searchField(text: Binding<String>) -> some View {
+        HStack(spacing: Spacing.small) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(Palette.tertiaryText)
+
+            TextField("Search", text: text)
+                .textFieldStyle(.plain)
+                .foregroundStyle(Palette.primaryText)
+                .focused($isSearchFocused)
+                .submitLabel(.search)
+                .accessibilityIdentifier("articles.search.field")
+                #if os(iOS)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                #endif
+
+            if !text.wrappedValue.isEmpty {
+                Button {
+                    text.wrappedValue = ""
+                    Task { await model.load() }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Palette.tertiaryText)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+                .accessibilityIdentifier("articles.search.clear")
+            }
+        }
+        .padding(.horizontal, Spacing.medium)
+        .padding(.vertical, Spacing.small)
+        .background(Palette.selection, in: .rect(cornerRadius: Metrics.cornerRadius * 2))
+        // A control inside a list row, so the row must contain rather than
+        // merge its subtree — otherwise the field is unreachable, exactly as
+        // Pane 1's disclosure chevron was.
+        .accessibilityElement(children: .contain)
+        .onChange(of: text.wrappedValue) {
+            Task { await model.load() }
+        }
+    }
+
+    // MARK: - Rows
+
+    private func row(_ article: ArticleSnapshot) -> some View {
+        NavigationLink(value: article.id) {
+            VStack(alignment: .leading, spacing: Spacing.tight) {
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
+                    Text(feedTitle(for: article).localizedUppercase)
+                        .font(Typography.articleSource)
+                        .foregroundStyle(Palette.secondaryText)
+                        .lineLimit(1)
+                    Spacer(minLength: Spacing.small)
+                    Text(article.publishedAt, format: .dateTime.hour().minute())
+                        .font(Typography.articleTime)
+                        .foregroundStyle(Palette.secondaryText)
+                        .monospacedDigit()
+                        // Never truncates, for the same reason Pane 1's unread
+                        // count doesn't: it can't be guessed from context.
+                        .fixedSize()
+                }
+                // Lines the source up with the title rather than the favicon.
+                .padding(.leading, Metrics.faviconSize + Spacing.small)
+
+                HStack(alignment: .top, spacing: Spacing.small) {
+                    FeedIconView(iconData: feedsByID[article.feedID]?.iconData)
+                    Text(displayTitle(for: article))
+                        .font(Typography.articleTitle)
+                        .foregroundStyle(article.isRead ? Palette.secondaryText : Palette.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.vertical, Spacing.tight)
+            .contentShape(.rect)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityLabel(for: article))
+        }
+        .listRowSeparator(.hidden)
+        // The sticky article stays highlighted on return from the reader, which
+        // is the visible half of "stays visible and selected".
+        .listRowBackground(
+            article.id == model.stickyArticleID ? Palette.selection : Color.clear
+        )
+        .accessibilityIdentifier("articles.row.\(article.id)")
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                Task { await toggleRead(article) }
+            } label: {
+                Label(
+                    article.isRead ? "Unread" : "Read",
+                    systemImage: article.isRead ? "circle" : "checkmark.circle"
+                )
+            }
+            .tint(Palette.accent)
+        }
+        // The swipe has no equivalent on a Mac trackpad worth relying on, and a
+        // custom accessibility action is not something XCUITest or a keyboard
+        // reaches either.
+        .contextMenu {
+            Button(article.isRead ? "Mark as Unread" : "Mark as Read") {
+                Task { await toggleRead(article) }
+            }
+        }
+        .accessibilityAction(named: article.isRead ? "Mark as unread" : "Mark as read") {
+            Task { await toggleRead(article) }
+        }
+    }
+
+    private func feedTitle(for article: ArticleSnapshot) -> String {
+        feedsByID[article.feedID]?.title ?? "Unknown feed"
+    }
+
+    private func displayTitle(for article: ArticleSnapshot) -> String {
+        article.title.isEmpty ? "Untitled" : article.title
+    }
+
+    /// One spoken line per row — source, time, headline, read state — rather
+    /// than four fragments VoiceOver reads in isolation.
+    private func accessibilityLabel(for article: ArticleSnapshot) -> String {
+        let time = article.publishedAt.formatted(date: .omitted, time: .shortened)
+        let state = article.isRead ? "read" : "unread"
+        return "\(feedTitle(for: article)), \(time), \(displayTitle(for: article)), \(state)"
+    }
+
+    // MARK: - Bottom bar
+
+    private var bottomBar: some View {
+        HStack(spacing: Spacing.small) {
+            Button {
+                isConfirmingMarkAll = true
+            } label: {
+                Image(systemName: "checkmark.circle")
+                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            // Nothing unread means `markAllRead(in:)` would return nil and do
+            // nothing, so the confirmation is skipped by never offering it.
+            .disabled(model.scopeUnreadCount == 0)
+            .foregroundStyle(
+                model.scopeUnreadCount == 0 ? Palette.tertiaryText : Palette.secondaryText
+            )
+            .accessibilityLabel("Mark all as read")
+            .accessibilityIdentifier("articles.bar.markAllRead")
+
+            Spacer(minLength: 0)
+
+            filterButton(
+                .unread,
+                systemImage: "circle",
+                label: "Show unread only",
+                identifier: "articles.bar.unread"
+            )
+            filterButton(
+                .all,
+                systemImage: "line.3.horizontal",
+                label: "Show all articles",
+                identifier: "articles.bar.all"
+            )
+
+            Spacer(minLength: 0)
+
+            Button {
+                toggleSearch()
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(isSearching ? Palette.accent : Palette.secondaryText)
+            .accessibilityLabel(isSearching ? "Hide search" : "Search")
+            .accessibilityIdentifier("articles.bar.search")
+        }
+        .font(.title3)
+        .padding(.horizontal, Spacing.large)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, Spacing.large)
+        .padding(.bottom, Spacing.small)
+        // **No identifier on this container.** An accessibility identifier on a
+        // container propagates down and overwrites the identifier of every
+        // descendant — all three bar buttons came back as `articles.bar` and
+        // none of them could be addressed. That's the opposite direction from
+        // Chunk 4's finding, where a `List` row absorbed a child's identifier.
+    }
+
+    private func filterButton(
+        _ filter: ArticleQuery.ReadFilter,
+        systemImage: String,
+        label: String,
+        identifier: String
+    ) -> some View {
+        let isActive = model.readFilter == filter
+        return Button {
+            guard !isActive else { return }
+            model.readFilter = filter
+            Task { await model.load() }
+        } label: {
+            Image(systemName: systemImage)
+                .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isActive ? Palette.accent : Palette.secondaryText)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isActive ? [.isSelected] : [])
+        .accessibilityIdentifier(identifier)
+    }
+
+    // MARK: - Empty states
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if let failure = model.failure {
+            ContentUnavailableView(
+                "Couldn't read the cache",
+                systemImage: "exclamationmark.triangle",
+                description: Text(failure)
+            )
+        } else if model.hasLoaded, model.groups.isEmpty {
+            if model.query.normalizedSearchText != nil {
+                ContentUnavailableView.search(text: model.searchText)
+            } else if model.readFilter == .unread {
+                ContentUnavailableView(
+                    "No unread articles",
+                    systemImage: "checkmark.circle",
+                    description: Text("Everything here has been read.")
+                )
+            } else {
+                ContentUnavailableView(
+                    "Nothing here yet",
+                    systemImage: "tray",
+                    description: Text("Pull down in the sidebar to sync.")
+                )
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    private func toggleSearch() {
+        isSearching.toggle()
+        if isSearching {
+            isSearchFocused = true
+        } else {
+            isSearchFocused = false
+            guard !model.searchText.isEmpty else { return }
+            model.searchText = ""
+            Task { await model.load() }
+        }
+    }
+
+    private func toggleRead(_ article: ArticleSnapshot) async {
+        await model.toggleRead(article)
+        // Pane 1's counts come from the same cache and have just changed.
+        await environment.sidebar.load()
+    }
+
+    private func markAllRead() async {
+        await model.markAllRead()
+        await environment.sidebar.load()
+    }
+
+    private func reload() async {
+        await model.load()
+        await environment.sidebar.load()
+    }
+}

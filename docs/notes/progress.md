@@ -384,3 +384,136 @@ appearance, cache, services, AI and iCloud around it — see the plan.
   nothing is wrong.
 - Verification left the dev account's credentials in the Keychain of both simulators and the
   Mac login keychain. Expected, and harmless — it's the dev account.
+
+---
+
+## Chunk 5 — Pane 2 article list ✅ 2026-08-05
+
+**Landed** — the first chunk that changes read state for real.
+
+| File | Contents |
+|---|---|
+| `Features/Articles/ArticleGroup.swift` | `ArticleGroup` and the pure `ArticleGrouping` day-splitting and header wording |
+| `Features/Articles/ArticleListModel.swift` | Pane 2's query, its sticky article, and the only user-driven read-state changes in the app |
+| `Features/Articles/ArticleListView.swift` | Pane 2 — header, search field, date-grouped rows, swipe, floating bottom bar |
+| `Features/Articles/ArticleReaderPlaceholderView.swift` | Chunk 4's reader placeholder, moved unchanged. **Chunk 6 replaces it** |
+
+`ArticleListPlaceholderView.swift` is deleted. `AppEnvironment` gained `articleList`; `RootView`
+gained the detail column's `NavigationStack` path.
+
+**Verified**
+
+- Builds clean, zero warnings: macOS, iPad Pro 11-inch (M5) and iPhone 17 Pro.
+- macOS 239 unit + 5 UI tests, all passing. iPad and iPhone 233 unit + 5 UI, all passing.
+  38 unit tests are new. (The unit count differs by platform for the same reason it always has —
+  the Keychain and image-decoder suites are conditional.)
+- Live against `rss.fizi.ca` on the iPad simulator, driven as a temporary XCUITest:
+  - Sidebar as Chunk 4 left it: 45 unread, Category 1 30 (Ars 20 + Krebs 10), Category,2 15,
+    Category&3 0, Uncategorized 0.
+  - Date headers rendered `THURSDAY, JULY 30, 2026`, `TUESDAY, JULY 21, 2026`, … in publish
+    order, with rows reading `BleepingComputer, 16:39, <title>, unread`.
+  - **Sticky read, end to end.** Opened an article, went back, marked it read by swipe: the row
+    stayed listed under the Unread filter with its label now reading `read`, and the count
+    dropped 15 → 14. Opening a *different* article dropped it out, as specified.
+  - Marking it unread again restored it, and a refresh confirmed the server agreed — the queued
+    push went through and the pull did not revert it.
+  - **Mark-all-as-read is scoped and ignores search.** With the search field narrowing Krebs to
+    5 visible rows, the confirmation read "Mark 9 as Read" and all 9 unread articles in the feed
+    were marked. Total went 45 → 35, Krebs 10 → 0, Ars stayed 20 and BleepingComputer stayed 15.
+    The button then disabled itself.
+- **The dev account was restored**, and re-checked against `unread-count`: 45 unread, Ars 20,
+  Krebs 10, BleepingComputer 15 — exactly as Chunk 4 left it. The BleepingComputer article used
+  for the sticky test was restored through the app itself; the 10 Krebs articles the
+  mark-all-as-read check consumed were marked unread again with a direct `edit-tag` call.
+
+**The read-backfill question, answered: no backfill**
+
+Chunk 3 deferred it and Chunk 4 didn't touch it. Settled now, and folded into the plan's decision
+table so it can't be relitigated.
+
+The deciding argument is retention rather than effort. `CachePruner` deletes read articles older
+than the retention setting (0–30 days, default 30), so a backfill reaching further back than
+retention is deleted by the very next prune — it would buy a temporarily fuller `all` view and
+nothing else. A backfill shallower than retention fills a window that ordinary use fills anyway:
+after 30 days of running Pondscroll every article read in that window is already cached. What's
+left is "articles read before install", a gap that shrinks to nothing on its own.
+
+So the `all` filter means "everything Pondscroll has seen", not "everything the server has". That
+also means `ot` now has no defensible use anywhere in the app — Chunk 3's carve-out for it is
+closed.
+
+**`@Query` call sites introduced: none.** `ArticleListModel` has no SwiftData import and goes
+through `ArticleStore` and `PendingOperationQueue` only. Reloads are explicit: scope change,
+filter change, keystroke, sync, read-state change, and foregrounding.
+
+**Three defects the verification found, all fixed**
+
+- **The empty state hid the bottom bar.** `.overlay` was applied after `.safeAreaInset`, so the
+  `ContentUnavailableView` covered the bar — and took it out of the accessibility tree entirely,
+  which is how the UI test found it. Overlay first, inset second.
+- **All three bar buttons reported the same accessibility identifier.** An
+  `.accessibilityIdentifier` on the bar's `HStack` propagates *down* and overwrites every
+  descendant's, so `articles.bar.markAllRead` and the rest were all reported as `articles.bar`
+  and none could be addressed. This is the exact opposite of Chunk 4's finding, where a
+  selectable `List` row absorbed a nested button's identifier upward. Identify leaves, never
+  containers.
+- **A test asserting on row order was asserting on nothing.** Two articles seeded with the same
+  `publishedAt` have no defined order, so `groups.first?.articles.first` picked an arbitrary one
+  and a sticky-read test passed for the wrong reason. Tests look rows up by id now.
+
+**Notes for the next chunk**
+
+- **Chunk 6 needs no list-side change for sticky read.** `ArticleListModel.open(_:)` fires on
+  every push onto the detail stack, so the article is already sticky before the reader has
+  rendered. Adding mark-read-on-open is the whole job; the row stays visible and highlighted by
+  itself. Verified by marking read via swipe, which is the same code path.
+- **`RootView` owns the detail column's `path`.** Pane 2 takes the binding and *watches* it —
+  `.onChange(of: path)` is how it learns which article was opened and when to re-read the cache.
+  Chunk 6's X button and left-edge swipe both pop that same path; there's nothing else to build.
+- **The bottom bar is a `.safeAreaInset(edge: .bottom)`, not a toolbar.**
+  `ToolbarItemPlacement.bottomBar` behaves differently across the three platforms; a floating
+  glass capsule in a safe-area inset is one code path everywhere. Pane 3's bar should match.
+- **`ArticleListModel.load()` carries a load token.** Every keystroke starts a fetch, the store
+  is an actor, and completions don't necessarily arrive in the order they were started — without
+  the token a stale result can overwrite a newer one. Any future async load on a view model that
+  a keystroke can retrigger needs the same guard.
+- **The row limit is 500, applied after search.** Nothing in the app pages past it yet. If a
+  cache ever gets big enough for that to bite, the fix is a paging fetch, not a bigger number.
+- **Search text survives a scope change**, deliberately: the field is a filter over whatever's
+  selected, not per-selection state. Mark-all-as-read ignores it either way, and the confirmation
+  dialog says so out loud.
+- **The `.all` scope's Pane 2 title is "Unread"**, matching the sidebar row it comes from, even
+  under the `all` read filter. It's the name of the selection, not a description of the contents.
+- **Nothing calls `ArticleStore.setRead` but the sync engine.** Still true after this chunk, and
+  it's the invariant worth checking first if read state ever starts reverting.
+- **`edit-tag` can apply partially and still answer `200 OK`.** Restoring the dev account, one
+  POST carrying ten `i=` parameters came back `OK` having applied nine of them; the tenth took
+  effect when retried on its own. Observed once, outside the app, so it isn't pinned by a test —
+  but it's worth knowing that the push half can't be trusted to be all-or-nothing on the strength
+  of its status alone. The id-diff design already absorbs this: the next pull's reconciliation
+  sees the server's actual read state and re-applies the difference in whichever direction it
+  went. That is a decent argument against ever "optimising" reconciliation into trusting the
+  push.
+
+**Testing notes**
+
+- `ArticleGroupTests` pins a UTC gregorian calendar with an `en_US` locale, because it asserts the
+  header wording exactly. The midnight test holds the article's day fixed and moves `now` across
+  the boundary — the reason `ArticleGrouping.title` takes `now` as a parameter at all.
+- Live data never produced a `TODAY` or `YESTERDAY` header: the dev instance's newest article is
+  from late July. Those two branches are covered by unit tests only.
+- **`XCUIElement.swipeRight()` reveals a swipe action, it doesn't perform it**, even with
+  `allowsFullSwipe: true` — the synthesized gesture is too slow for a full swipe. The first
+  verification pass swiped, saw nothing change, and concluded sticky read worked when the row was
+  simply still unread. Tap the revealed button by label (`app.buttons["Read"]`).
+- **`xcodebuild` swallows a UI test's `print` output** because `PondscrollUITests` is
+  parallelized. `-parallel-testing-enabled NO` on the command line gets it back without touching
+  the shared scheme, which is what the live walkthrough used.
+- The two new committed UI tests (`testArticleListShowsItsBottomBar`,
+  `testSearchButtonRevealsAReachableField`) launch with `-PondscrollUITesting`, so they run
+  against an empty in-memory cache with no account and touch neither the network nor the dev
+  account. Safe in a parallelized target.
+- **The live walkthrough ran as a temporary XCUITest and was then deleted**, same as Chunk 4's.
+  It signs into the shared dev account and mutates read state, which is exactly what must not be
+  committed to a parallelizable target.
+- `PondscrollTests` is still non-parallelizable in the shared scheme, deliberately. Unchanged.

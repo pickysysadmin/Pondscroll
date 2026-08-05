@@ -83,6 +83,61 @@ nonisolated final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["sidebar.row.all"].exists)
     }
 
+    /// Pane 2's bottom bar, on an empty in-memory cache and with no account —
+    /// so this touches neither the network nor the dev account, and is safe in
+    /// a parallelized target.
+    @MainActor
+    func testArticleListShowsItsBottomBar() {
+        let app = launchApp()
+
+        let sidebar = app.descendants(matching: .any)["sidebar.root"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 10), "Pane 1 did not appear")
+
+        // A collapsed split view shows one column at a time, so the phone has to
+        // be pushed into Pane 2 first.
+        if isCompact {
+            let unread = app.descendants(matching: .any)["sidebar.row.all"]
+            XCTAssertTrue(unread.waitForExistence(timeout: 5), "The Unread row did not appear")
+            unread.tap()
+        }
+
+        let list = app.descendants(matching: .any)["articles.root"]
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "Pane 2 did not appear")
+
+        // Mark-all-as-read is present but disabled: an empty cache has nothing
+        // unread, which is the case where `markAllRead(in:)` returns nil.
+        let markAll = app.descendants(matching: .any)["articles.bar.markAllRead"]
+        XCTAssertTrue(markAll.waitForExistence(timeout: 5), "Mark all as read is missing")
+        XCTAssertFalse(markAll.isEnabled, "Mark all as read should be disabled with nothing unread")
+
+        XCTAssertTrue(app.descendants(matching: .any)["articles.bar.unread"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["articles.bar.all"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["articles.bar.search"].exists)
+    }
+
+    /// The search field is a control inside a list row, and Chunk 4 learned that
+    /// a selectable row otherwise swallows one whole.
+    @MainActor
+    func testSearchButtonRevealsAReachableField() {
+        let app = launchApp()
+
+        let sidebar = app.descendants(matching: .any)["sidebar.root"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 10), "Pane 1 did not appear")
+
+        if isCompact {
+            let unread = app.descendants(matching: .any)["sidebar.row.all"]
+            XCTAssertTrue(unread.waitForExistence(timeout: 5), "The Unread row did not appear")
+            unread.tap()
+        }
+
+        let search = app.descendants(matching: .any)["articles.bar.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "Search button did not appear")
+        search.tap()
+
+        let field = app.descendants(matching: .any)["articles.search.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Search field is unreachable")
+    }
+
     @MainActor
     func testSettingsButtonOpensTheAccountSheet() {
         let app = launchApp()

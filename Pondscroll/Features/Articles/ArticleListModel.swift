@@ -1,0 +1,208 @@
+//
+//  ArticleListModel.swift
+//  Pondscroll
+//
+
+import Foundation
+
+/// What Pane 2 draws, and the only place its read-state changes are made.
+///
+/// **No `@Query`.** Same reasoning as `SidebarModel`: the list needs a scoped,
+/// searched, read-filtered fetch that `ArticleQuery` already expresses, and
+/// expressing it as a `@Query` would need a `ModelContext` in the view. Reloads
+/// are explicit — after a scope change, a filter change, a keystroke, a sync,
+/// a read-state change, and on returning to the foreground.
+///
+/// **Every read-state change here goes through `PendingOperationQueue`.**
+/// `ArticleStore.setRead` writes locally without queueing a push, so the next
+/// sync's read-by-absence pass would revert it — the store call is the sync
+/// engine's alone.
+@MainActor
+@Observable
+final class ArticleListModel {
+
+    /// Ceiling on rows fetched at once. Applied after search, so a match that
+    /// sorts late isn't dropped before the filter sees it.
+    nonisolated static let fetchLimit = 500
+
+    private let articles: any ArticleStore
+    private let queue: PendingOperationQueue
+    private let calendar: Calendar
+    /// Injected so the midnight boundary is testable without the wall clock.
+    private let now: @Sendable () -> Date
+
+    // MARK: Inputs
+
+    private(set) var scope: ArticleQuery.Scope
+    var readFilter: ArticleQuery.ReadFilter = .unread
+    /// Live filter over title and body, within the current scope.
+    var searchText = ""
+
+    // MARK: Outputs
+
+    private(set) var groups: [ArticleGroup] = []
+    /// Rows currently listed. What the header reports while a search is active.
+    private(set) var matchCount = 0
+    /// Unread in the *scope*, independent of the search field and the read
+    /// filter — it's what mark-all-as-read would act on, so it's what the
+    /// header and that button read.
+    private(set) var scopeUnreadCount = 0
+    private(set) var failure: String?
+    private(set) var hasLoaded = false
+
+    /// The article the reader was last opened on.
+    ///
+    /// Sticky read is this id layered over the query result, never a mutation
+    /// of stored read state: an article marked read on open stays visible and
+    /// highlighted on return, giving a last chance to mark it unread. It clears
+    /// when a different article or a different scope is chosen.
+    private(set) var stickyArticleID: String?
+
+    /// Guards against an older in-flight load overwriting a newer one. Typing
+    /// in the search field starts one per keystroke and the store is an actor,
+    /// so completion order isn't the order they were started in.
+    private var loadToken = 0
+
+    init(
+        articles: any ArticleStore,
+        queue: PendingOperationQueue,
+        scope: ArticleQuery.Scope = .all,
+        calendar: Calendar = .current,
+        now: @escaping @Sendable () -> Date = { .now }
+    ) {
+        self.articles = articles
+        self.queue = queue
+        self.scope = scope
+        self.calendar = calendar
+        self.now = now
+    }
+
+    /// The one value the fetch is built from. Scope, read filter, search, sort
+    /// and limit are all already in `ArticleQuery`, so nothing else takes
+    /// parameters.
+    var query: ArticleQuery {
+        ArticleQuery(
+            scope: scope,
+            readFilter: readFilter,
+            searchText: searchText,
+            sort: .newestFirst,
+            limit: Self.fetchLimit
+        )
+    }
+
+    // MARK: - Selection
+
+    /// Points the list at a different feed or category.
+    ///
+    /// Clears the sticky article: it belongs to what was on screen, and leaving
+    /// it set would splice a row from the old scope into the new one.
+    func setScope(_ newScope: ArticleQuery.Scope) {
+        guard newScope != scope else { return }
+        scope = newScope
+        stickyArticleID = nil
+    }
+
+    /// Records that the reader was opened on an article. Replaces any previous
+    /// sticky article, which is what makes opening a different one clear it.
+    func open(_ id: String) {
+        stickyArticleID = id
+    }
+
+    // MARK: - Loading
+
+    func load() async {
+        loadToken += 1
+        let token = loadToken
+        let query = self.query
+
+        do {
+            var results = try await articles.articles(matching: query)
+            let unread = try await articles.unreadIDs(inScope: query.scope).count
+
+            if let sticky = try await stickyArticle(missingFrom: results, query: query) {
+                results = Self.splice(sticky, into: results)
+            }
+
+            // A newer load started while this one was in the store. Its results
+            // are the current ones; these are stale by definition.
+            guard token == loadToken else { return }
+
+            matchCount = results.count
+            scopeUnreadCount = unread
+            groups = ArticleGrouping.groups(for: results, now: now(), calendar: calendar)
+            failure = nil
+        } catch {
+            guard token == loadToken else { return }
+            failure = error.localizedDescription
+        }
+        hasLoaded = true
+    }
+
+    /// The opened article, when the read filter has just dropped it out from
+    /// under the user.
+    ///
+    /// Nil under the `all` filter, because it's already in the results, and nil
+    /// while a search is active — a typed search is the user looking for
+    /// something else, and splicing in a row that doesn't match reads as a
+    /// search bug rather than a courtesy.
+    private func stickyArticle(
+        missingFrom results: [ArticleSnapshot],
+        query: ArticleQuery
+    ) async throws -> ArticleSnapshot? {
+        guard let stickyArticleID,
+              query.readFilter == .unread,
+              query.normalizedSearchText == nil,
+              !results.contains(where: { $0.id == stickyArticleID })
+        else { return nil }
+
+        return try await articles.article(id: stickyArticleID)
+    }
+
+    /// Puts the sticky article back where the user last saw it rather than at
+    /// the end, so the row doesn't jump on return.
+    nonisolated static func splice(
+        _ article: ArticleSnapshot,
+        into results: [ArticleSnapshot]
+    ) -> [ArticleSnapshot] {
+        var results = results
+        let index = results.firstIndex { $0.publishedAt < article.publishedAt } ?? results.count
+        results.insert(article, at: index)
+        return results
+    }
+
+    // MARK: - Read state
+
+    /// The swipe action. Goes through the queue, so the change is pushed on the
+    /// next sync instead of being reverted by it.
+    func toggleRead(_ article: ArticleSnapshot) async {
+        do {
+            try await queue.setRead(article.id, !article.isRead)
+        } catch {
+            failure = error.localizedDescription
+            return
+        }
+        await load()
+    }
+
+    /// Marks everything unread in the current scope as read.
+    ///
+    /// Scope, not query: `markAllRead(in:)` resolves its own cutoff from
+    /// `newestCrawledAt`, and the server call can honour neither the search
+    /// field nor the row limit — so the local half mustn't either, or the two
+    /// sides disagree about which articles were covered.
+    ///
+    /// Returns false when the scope had nothing unread and no operation was
+    /// made, which is also the moment to skip the confirmation.
+    @discardableResult
+    func markAllRead() async -> Bool {
+        let cutoff: Date?
+        do {
+            cutoff = try await queue.markAllRead(in: scope)
+        } catch {
+            failure = error.localizedDescription
+            return false
+        }
+        await load()
+        return cutoff != nil
+    }
+}

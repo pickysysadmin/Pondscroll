@@ -32,6 +32,10 @@ struct RootView: View {
     /// nil launch selection — this alone was not enough.
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @State private var sheet: Sheet?
+    /// The detail column's stack, holding at most the open article's id. Owned
+    /// here rather than inside Pane 2 so selecting a different feed can pop the
+    /// reader, and so Pane 2 can watch pushes to track its sticky article.
+    @State private var path: [String] = []
 
     /// One sheet slot rather than several `.sheet` modifiers — stacking those on
     /// one view is unreliable, and sign-in and Settings are the same screen here
@@ -61,11 +65,15 @@ struct RootView: View {
                 max: Metrics.sidebarMaxWidth
             )
         } detail: {
-            NavigationStack {
-                ArticleListPlaceholderView(scope: selection ?? .all)
+            NavigationStack(path: $path) {
+                ArticleListView(scope: selection ?? .all, path: $path)
             }
         }
         .navigationSplitViewStyle(.balanced)
+        // Choosing a different feed or category while an article is open would
+        // otherwise leave the reader on screen showing something from the old
+        // scope.
+        .onChange(of: selection) { path.removeAll() }
         .sheet(item: $sheet) { _ in
             AccountView()
         }

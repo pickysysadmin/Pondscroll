@@ -20,6 +20,7 @@ Requirements come from `docs/notes/01-startingPlace.md` and the annotated screen
 | Mark read | On open; toggle via Pane 3 bottom-bar dot **and** left-to-right swipe in Pane 2. A read article stays visible and selected in Pane 2 until a different article or category is chosen |
 | iCloud | Settings only, `NSUbiquitousKeyValueStore`. Credentials in Keychain. FreshRSS remains source of truth for read state |
 | Search | Local cache only, scoped to current selection, live-filtering titles and bodies |
+| Read backfill | **None.** The `all` filter shows read articles only while they stay cached from when they were unread. Settled in Chunk 5 — see [that section](#chunk-5--pane-2-article-list) for why a backfill is self-defeating against retention |
 | Sync strategy | Id-diff, never `ot`. The server's unread id list is the authoritative unread set; bodies are fetched only for ids the local store is missing. See [Sync strategy](#sync-strategy) for why |
 | Sync timestamps | `crawlTimeMsec` for every sync and retention decision. `published` is display-only |
 
@@ -54,9 +55,10 @@ Pondscroll/
 
 **`AppEnvironment` is where everything is constructed**, as built in Chunk 4: one
 `ModelContainer`, one `SwiftDataStore` over it, and `SyncEngine`, `PendingOperationQueue`,
-`CachePruner` and `FaviconLoader` all hanging off that store. It's an `@Observable` passed down
-with `.environment(_:)`. Later chunks reach for what's already there rather than building a
-second one. The container is deliberately **not** installed via `.modelContainer(_:)` — nothing
+`CachePruner` and `FaviconLoader` all hanging off that store. It also owns the two view models
+that outlive a single view: `SidebarModel` (Chunk 4) and `ArticleListModel` (Chunk 5), the latter
+holding Pane 2's query and its sticky article. It's an `@Observable` passed down with
+`.environment(_:)`. Later chunks reach for what's already there rather than building a second one. The container is deliberately **not** installed via `.modelContainer(_:)` — nothing
 reads a `ModelContext` from the SwiftUI environment, and putting it there would only offer a way
 around the seam.
 
@@ -282,11 +284,11 @@ Against a mock conforming to `GReaderAPI`, the protocol `GReaderClient` already 
 
 **Verify:** tests green. A temporary debug command that runs a real sync against `rss.fizi.ca` and prints resulting counts. **These runs mutate read state — dev account only.**
 
-#### Open decision, deferred to Chunk 5
+#### Open decision, deferred to Chunk 5 — since answered
 
 Pulling unread ids only means the "All" filter in Pane 2 shows read articles solely as long as they're still cached from when they were unread. Nothing read before install appears, and nothing read then pruned comes back. Alkarex suggests backfilling read articles when the all-view is refreshed, bounded by `n` and an `ot` of the last read-including sync — the one place `ot` is defensible, since a read backfill is a convenience rather than a correctness guarantee.
 
-Chunk 3 accepts the cache-only behaviour. Revisit once Pane 2 exists and the gap is visible in practice.
+Chunk 3 accepted the cache-only behaviour provisionally. **Chunk 5 made it permanent: no backfill, ever.** The reasoning is in that chunk's section and in the decision table. `ot` therefore has no defensible use left anywhere in Pondscroll.
 
 ---
 
@@ -325,20 +327,30 @@ kind, which is why Chunk 4 never had to touch `PendingOperationQueue`.
 - Mark-all-as-read calls `PendingOperationQueue.markAllRead(in:)` with the current scope. It resolves its own cutoff and returns nil when the scope has nothing unread, which is also the right moment to skip the confirmation. It ignores the search field by design — see the Chunk 3 note.
 - **Sticky read behaviour:** when an article is opened and marked read, it stays visible and selected in Pane 2 on return even under the Unread filter, giving a last chance to mark it unread. It disappears once a different article or category is selected. Implement as a `stickyArticleID` on the list view model, layered over the query result — not as a mutation of the stored read state.
 - Search filters the local cache live over title and body within the current scope. `ArticleQuery` already expresses all of this — scope, read filter, search text, sort, limit — so the view model builds one value and re-runs the fetch. Matching is case- and diacritic-insensitive, and happens in memory after the scoped fetch rather than in the predicate; the `limit` is applied after search for the same reason.
-- **Decide the read-backfill question Chunk 3 deferred.** The `all` filter shows read articles only while they remain cached from when they were unread — nothing read before install, nothing read then pruned. Judge here whether that's acceptable or whether the all-view needs a bounded backfill of read articles.
+- **The read-backfill question Chunk 3 deferred is answered: no backfill.** The `all` filter shows read articles only while they remain cached from when they were unread. The deciding argument is retention, not effort: `CachePruner` deletes read articles older than the retention setting (0–30 days), so a backfill reaching deeper than retention is deleted by the very next prune, and a backfill shallower than retention fills a window that ordinary use fills anyway. After 30 days of running Pondscroll the `all` view is already complete; the only permanent gap is "articles read before install", which shrinks to nothing on its own. **Do not reintroduce this as an optimization**, and note that it leaves `ot` with no defensible use anywhere in the app.
+- **`@Query` call sites introduced: none.** `ArticleListModel` goes entirely through `ArticleStore` and `PendingOperationQueue` and has no SwiftData import, same as `SidebarModel`. Reloads are explicit: scope change, filter change, keystroke, sync, read-state change, and foregrounding.
 
 **Verify:** run against real data. Check group boundaries around midnight, the sticky-read flow end to end, and that mark-all-as-read applies only to the current scope.
+
+**As built**, for the chunks that follow:
+
+- **`RootView` owns the detail column's `NavigationStack` path** (`@State private var path: [String]`), and passes the binding to `ArticleListView`. Selecting a different feed or category pops it. Pane 2 doesn't drive it — it *watches* it, because a push is how the list learns which article became sticky.
+- **Sticky read is already wired and keyed on the reader opening**, not on read state. `ArticleListModel.open(_:)` runs on every push, so the row will stay put the moment Chunk 6 starts marking read on open. Chunk 6 needs to add no list-side behaviour at all.
+- **The bottom bar is a `.safeAreaInset(edge: .bottom)`, not a toolbar.** `ToolbarItemPlacement.bottomBar` differs across platforms; a floating glass capsule in a safe-area inset is one code path for all three. Pane 3's bottom bar should follow the same shape.
 
 ---
 
 ### Chunk 6 — Pane 3 reader
 
-- Full screen. Back to Pane 1/2 via left-edge swipe and an X button.
+Chunk 5 left `ArticleReaderPlaceholderView` standing — a plain-text reader with no bottom bar and
+no read-state change. Replace it.
+
+- Full screen. Back to Pane 1/2 via left-edge swipe and an X button. Both pop `RootView`'s `path`, which Chunk 5 introduced; there is no separate dismissal mechanism to build.
 - Header: publish date and time, title, author, source.
 - Body in a `WKWebView` wrapped for both UIKit and AppKit, with injected CSS for font family, size and theme. `WKWebView` rather than `AttributedString` because feed HTML carries images and embeds that need a real renderer.
 - Bottom bar: read/unread dot, full-text button (stubbed this chunk), next article, share sheet. Star and Bionic Reading are both dropped per the notes.
 - Typography controls: font size, system font family, reset to defaults. Persisted through the settings layer.
-- Marks read on open.
+- **Marks read on open — through `PendingOperationQueue`, never `ArticleStore.setRead`.** Pane 2 already handles the consequence: opening an article makes it Pane 2's sticky row, so it stays visible and highlighted on return under the Unread filter with no list-side change. The reader is pushed by Pane 2's `NavigationLink(value:)`, and Pane 2 reloads on every path change, so the row's read state updates on return by itself.
 
 **Verify:** read several real articles on all three platforms. Confirm font changes apply live and survive relaunch.
 
@@ -413,10 +425,13 @@ The on-device model has a small context window, and long articles will exceed it
 - Accessibility: Dynamic Type, VoiceOver labels on all bar buttons.
 - Light/dark verification across every screen.
 
-Three things Chunk 4 learned the hard way, so this chunk doesn't rediscover them:
+Six things Chunks 4 and 5 learned the hard way, so this chunk doesn't rediscover them:
 
 - **Assert frames, not screenshots, for the rotation case.** An XCUITest screenshot of a landscape device is captured unrotated with black margins and reads exactly like the layout bug being tested for. `app.frame` flipping 834×1210 → 1210×834 is the decisive check.
 - **A selectable `List` row merges its whole subtree into one accessibility element**, taking a nested button's identifier and label with it. Rows carrying a control need `.accessibilityElement(children: .contain)`, and Chunk 4's sidebar rows already do.
+- **An accessibility identifier on a container overwrites the identifier of every descendant.** The exact opposite direction from the point above, and it cost Chunk 5 a debugging round: an `.accessibilityIdentifier` on the bottom bar's `HStack` left all three buttons reporting that same identifier, so none of them could be addressed. Identify the leaves, never the container.
+- **`.overlay` applied *after* `.safeAreaInset` covers the inset**, and takes it out of the accessibility tree entirely. Pane 2's empty state hid its own bottom bar until the two were swapped. Order the overlay first.
+- **`XCUIElement.swipeRight()` reveals a swipe action rather than performing it**, even with `allowsFullSwipe: true` — the synthesized gesture isn't fast enough for a full swipe. Tap the revealed button by its label (`app.buttons["Read"]`). A test that swipes and then asserts is asserting on an unchanged row.
 - **AppKit reports an empty accessibility label for a `Text` in a `List` row**, even with an explicit `.accessibilityLabel`. Don't write a macOS assertion that depends on one; assert on rows that set their own label, or on identifiers alone.
 
 Live UI tests need credentials, and `#filePath` doesn't help — the UI test bundle runs on the simulator, where the repo doesn't exist. `xcodebuild` forwards host environment variables prefixed `TEST_RUNNER_` into the runner with the prefix stripped, so `TEST_RUNNER_PONDSCROLL_TEST_URL=…` arrives as `PONDSCROLL_TEST_URL`. Any such test must be `.serialized` or the target made non-parallel first — `PondscrollUITests` is still parallelizable, and two workers signing into one shared account is the Chunk 3 race again.

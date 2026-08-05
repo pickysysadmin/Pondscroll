@@ -80,6 +80,7 @@ final class AppEnvironment {
     let pruner: CachePruner
     let favicons: FaviconLoader
     let sidebar: SidebarModel
+    let articleList: ArticleListModel
 
     let isUITesting: Bool
     /// Set when the on-disk container couldn't be opened and an in-memory one
@@ -137,12 +138,16 @@ final class AppEnvironment {
 
         let store = SwiftDataStore(modelContainer: built)
         self.store = store
-        self.queue = PendingOperationQueue(articles: store, operations: store)
+        let queue = PendingOperationQueue(articles: store, operations: store)
+        self.queue = queue
         // Chunk 7's slider replaces the default. Until then every install keeps
         // read articles for 30 days.
         self.pruner = CachePruner(articles: store)
         self.favicons = FaviconLoader(feeds: store, session: session)
         self.sidebar = SidebarModel(feeds: store, articles: store)
+        // Pane 2 gets the same queue, not the store's `setRead`. It is the only
+        // thing in the app that changes read state on the user's behalf.
+        self.articleList = ArticleListModel(articles: store, queue: queue)
 
         self.lastSyncedAt = defaults.object(forKey: Self.lastSyncDefaultsKey) as? Date
         if let stored = try? credentialStore.load() {
