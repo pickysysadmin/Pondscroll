@@ -1405,3 +1405,50 @@ where it used to be twelve.
 
 The eleven already on this machine hold the literal string `one` and are removed by
 hand; nothing in the repo creates them any more.
+
+---
+
+## Issues
+
+Post-plan work, tracked in Forgejo at `git.pickysysadmin.ca/eric/Pondscroll`.
+
+### #1 — Automatically hide the sidebar when an article opens ✅ 2026-08-06
+
+Pane 1 now collapses when an article is opened for reading and comes back when the
+reader closes. Two lines in `RootView`, driven by the detail stack rather than by the
+row tap:
+
+```swift
+.onChange(of: path) { _, path in
+    withAnimation { columnVisibility = path.isEmpty ? .all : .detailOnly }
+}
+```
+
+`path` is the only thing every route into the reader has in common — the row tap, the
+next-article button, and a scope change popping the stack all move it, so watching it
+covers all three without a callback threaded through Pane 2. Collapsed iPhone ignores
+`columnVisibility` altogether, which is the right answer there rather than a gap: the
+stack already shows one pane at a time.
+
+**Restoring on close was not in the issue but is not optional.** Without it the first
+article a user opens hides Pane 1 for the rest of the session, and the whole existing
+UI suite — every test that closes the reader and then reaches for a feed row — would
+have had to learn to reveal the sidebar by hand. Coming back when the stack empties
+keeps the sidebar exactly where it was for anyone not reading.
+
+**The rotation test had to change, and it is worth knowing why.** Chunk 10's
+`testIPadKeepsItsLayoutAcrossBackgroundAndRotation` asserted `sidebar.root` was on
+screen in landscape *with an article open* — the second half of the Reeder Classic
+signature, a split view collapsed to a stack. That assertion is now testing the new
+behaviour rather than the bug, and would fail for the right reason. It is replaced by
+the same claim made a step later: close the reader, Pane 1 comes back, reopen the
+article, and the body still fills the detail column. A collapsed split view fails that
+just as loudly.
+
+Confirmed by measurement rather than by reasoning: `sidebar.root.exists` really does go
+false when the column hides, on both iPad and macOS, which is what the new
+`testOpeningAnArticleHidesTheSidebar` polls for in both directions.
+
+Full UI suite green on all three shapes — iPad Pro 11-inch 26/26, macOS 22 passed with
+its 3 standing platform skips, iPhone 17 Pro 24 passed with the two iPad-only cases
+skipped. The unit suite was not re-run: nothing outside `RootView`'s body changed.

@@ -79,6 +79,18 @@ struct RootView: View {
         // otherwise leave the reader on screen showing something from the old
         // scope.
         .onChange(of: selection) { path.removeAll() }
+        // Pane 1 gets out of the way while an article is open and comes back
+        // when the reader closes, so reading gets the whole window without the
+        // sidebar having to be dismissed by hand.
+        //
+        // Driven from `path` rather than from the row tap, so every route into
+        // the reader is covered — the next-article button and a scope change
+        // popping the stack included. Collapsed iPhone ignores
+        // `columnVisibility` entirely, which is the right answer there: the
+        // stack already shows one pane at a time.
+        .onChange(of: path) { _, path in
+            withAnimation { columnVisibility = path.isEmpty ? .all : .detailOnly }
+        }
         .sheet(item: $sheet) { sheet in
             Group {
                 switch sheet {

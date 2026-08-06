@@ -114,6 +114,60 @@ nonisolated final class NavigationTests: XCTestCase {
         }
     }
 
+    /// Opening an article hides Pane 1; closing it brings Pane 1 back.
+    ///
+    /// iPad and Mac only. The phone's split view is collapsed, so Pane 1 is
+    /// already off screen whenever Pane 2 or Pane 3 is on it and there is no
+    /// hiding left to observe.
+    @MainActor
+    func testOpeningAnArticleHidesTheSidebar() throws {
+        try XCTSkipIf(UITest.isCompact, "A collapsed split view shows one pane at a time anyway")
+
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+
+        let sidebar = UITest.element("sidebar.root", in: app)
+        XCTAssertTrue(sidebar.exists, "Pane 1 should be on screen before an article is opened")
+
+        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        XCTAssertTrue(
+            UITest.element("reader.title", in: app).waitForExistence(timeout: 10),
+            "The reader did not open"
+        )
+        // The column animates out, so this is a wait rather than a bare read.
+        XCTAssertTrue(
+            waitForSidebar(sidebar, toExist: false),
+            "Pane 1 is still on screen with an article open"
+        )
+
+        app.buttons["reader.close"].firstMatch.tap()
+        XCTAssertTrue(
+            UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
+            "Closing the reader did not return to Pane 2"
+        )
+        XCTAssertTrue(
+            waitForSidebar(sidebar, toExist: true),
+            "Pane 1 did not come back after the reader closed"
+        )
+    }
+
+    /// Polls the sidebar's existence, since `waitForExistence` only waits one
+    /// way and this test needs both.
+    @MainActor
+    private func waitForSidebar(
+        _ sidebar: XCUIElement,
+        toExist expected: Bool,
+        timeout: TimeInterval = 10
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if sidebar.exists == expected { return true }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return sidebar.exists == expected
+    }
+
     // MARK: - Sticky read
 
     /// An article opened under the Unread filter stays listed on return, and

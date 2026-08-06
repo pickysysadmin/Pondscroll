@@ -64,12 +64,19 @@ nonisolated final class LayoutTests: XCTestCase {
         )
         XCTAssertTrue(body.waitForExistence(timeout: 10), "The reader is gone after rotating")
         assertReaderFillsTheDetailColumn(app: app, body: body, stage: "landscape")
-        // Pane 1 is still beside it: a split view that collapsed to a stack is
-        // the other half of what the bug looked like.
+        // Pane 1 is hidden on purpose while an article is open, so its absence
+        // says nothing either way. What still has to be true is that the split
+        // view is intact rather than collapsed to a stack: closing the reader
+        // brings Pane 1 back beside Pane 2, and reopening the article lands in
+        // a wide detail column rather than an iPhone-width one.
+        app.buttons["reader.close"].firstMatch.tap()
         XCTAssertTrue(
-            UITest.element("sidebar.root", in: app).exists,
-            "The sidebar is gone in landscape — the split view collapsed"
+            UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10),
+            "The sidebar did not come back in landscape — the split view collapsed"
         )
+        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        XCTAssertTrue(body.waitForExistence(timeout: 10), "The reader did not reopen in landscape")
+        assertReaderFillsTheDetailColumn(app: app, body: body, stage: "landscape, reopened")
 
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(
