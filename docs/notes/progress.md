@@ -1360,3 +1360,27 @@ carry it.
   row's id, which is what the sticky-read and reopen tests then hold on to.
 - **"Application failed preflight checks … Busy"** wanted a simulator reboot twice this chunk, and
   a plain re-run never once.
+
+### Addendum — the feed tree does not survive an account switch
+
+Found after the Chunk 10 commit, checking what a first launch against the *real*
+account would do to the dev cache still on this Mac. Nothing shipped is wrong; the
+advice was.
+
+`replaceFeeds(from:)` deletes feeds the server no longer lists and cascades their
+articles, which is right — but it matches on feed id, and a FreshRSS feed id is a row
+in one user's database, numbered from 1. A different instance will reuse `feed/1`,
+`feed/2` and so on, so those are **matched rather than deleted**: the row takes the new
+feed's title and URL while the old articles keep that `feedID` and go on rendering under
+it. Read ones leave at the retention boundary; unread ones never do.
+
+Deliberately not fixed in code. An account switch happens once, and a store trying to
+detect one would be guessing at it. The plan now documents starting from an empty cache
+as the way to change instances, in Working notes, with the reasoning in Chunk 3's
+ordering section.
+
+Worth knowing alongside it: **a live UI walkthrough leaves a real account and a real
+cache behind**, because it launches without `-PondscrollUITesting` precisely so it can
+drive a real sync. This Mac and both simulators are signed into the dev account with its
+articles cached, and a rebuild launches straight into it. Committed tests never do this —
+they are hermetic on the fixture.

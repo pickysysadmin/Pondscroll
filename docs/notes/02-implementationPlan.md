@@ -229,6 +229,10 @@ Pull, in order:
 
 Both feed-tree calls are **replace, not merge** — the server owns the tree, so a folder or subscription deleted there disappears locally, and an unsubscribed feed takes its articles with it. That makes the ordering load-bearing: run them the other way round and every feed briefly points at a `categoryID` that no longer exists.
 
+**The replace is keyed on feed id, and a feed id is only meaningful within one instance.** `feed/2` is a row in *that* FreshRSS user's database, and every instance numbers its feeds from 1. So the tree reconciles perfectly against the server it was built from and cannot reconcile at all against a different one: pointing an existing install at a new instance leaves the colliding ids **matched rather than deleted**, and `Feed.apply(_:sortIndex:)` overwrites the title, URL and icon while the old articles keep that `feedID` and go on rendering under the new feed's name. Read ones leave at the retention boundary; unread ones never do. Only ids the new server doesn't use at all get the cascade delete.
+
+This is not worth code — an account switch is a once-ever action, and a store that tried to detect it would be guessing. **Changing instances means starting from an empty cache**, which is the procedure in [Working notes](#working-notes). Found after Chunk 10, while checking what a first real-account launch would do to the dev cache; nothing shipped is wrong, but "switch the account in Settings" was the wrong advice.
+
 `unread-count` is **not** part of the sync path. A full ids pull already yields exact per-feed counts, and using the endpoint as a skip-the-pull pre-check is unsafe: one article read and one arriving leaves the total unchanged. If it's kept at all it is for diagnostics and must never gate the pull.
 
 #### Reconciling read state
@@ -635,6 +639,30 @@ Despite the file being gitignored, tests never hardcode credentials. The live in
 - The iPad regression that motivated the project — background, foreground, rotate with an article open — gets checked at Chunk 4, Chunk 6 and Chunk 10.
 
 ## Working notes
+
+### Changing which FreshRSS instance an install points at
+
+Including the one that matters most: moving a development machine off the dev
+account and onto the real one. **Not** Settings ▸ Change Account on its own —
+see [the id-collision note in Chunk 3](#ordering) for why the cached tree can't
+follow. Quit Pondscroll, then:
+
+```
+rm -rf ~/Library/Containers/Honk-Tech.Pondscroll
+security delete-generic-password -s "ca.fizi.Pondscroll.freshrss" -a primary
+```
+
+The first removes the SwiftData store and the app's `UserDefaults`; the second
+removes the credentials, which live in the login keychain and outlive the
+container. On iOS, deleting the app does both. Relaunching gives an empty cache
+and the non-dismissible sign-in sheet, and the first sync builds the tree from
+nothing — which is the only state the tree is correct in.
+
+Note that a live UI walkthrough leaves exactly this behind, by design: it
+launches without `-PondscrollUITesting` so it can drive a real sync, so it
+writes the real keychain and the real store. Committed tests never do.
+
+### Everything else
 
 - Docs and screenshots stay in `docs/`, outside `Pondscroll/`, so synchronized groups can't sweep them into the app bundle.
 - One commit per chunk, so a bad chunk can be dropped without unpicking others.
