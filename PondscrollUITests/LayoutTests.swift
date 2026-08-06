@@ -338,6 +338,50 @@ nonisolated final class LayoutTests: XCTestCase {
         )
     }
 
+    // MARK: - Build stamp
+
+    /// The version is readable in both places it's drawn.
+    ///
+    /// Both surfaces exist for the same reason — quoting a build in a bug report
+    /// — so both are checked here rather than only the one that's easier to
+    /// reach. The sidebar stamp is pinned to Pane 1, which on the phone means
+    /// starting there and not navigating away first.
+    @MainActor
+    func testVersionIsVisibleInTheSidebarAndInSettings() throws {
+        let app = UITest.launch(UITest.seeded)
+
+        let stamp = UITest.element("sidebar.version", in: app)
+        XCTAssertTrue(
+            stamp.waitForExistence(timeout: 20),
+            "No version stamp in the bottom-left corner of Pane 1"
+        )
+        // Label *or* value: AppKit files a SwiftUI `accessibilityLabel` on a
+        // static text under `value` and leaves the label empty — measured, and
+        // true of the server host beside it too. Either one being non-empty is
+        // what "VoiceOver has something to say" means across both platforms.
+        XCTAssertFalse(
+            (stamp.label + ((stamp.value as? String) ?? "")).isEmpty,
+            "The sidebar version stamp is unlabelled — VoiceOver would say nothing"
+        )
+
+        XCTAssertTrue(UITest.openSettings(in: app), "Settings did not open")
+        XCTAssertTrue(
+            UITest.scrollTo("settings.about.version", in: app),
+            "The About section's version row never appeared"
+        )
+        XCTAssertTrue(
+            UITest.element("settings.about.build", in: app).exists,
+            "Settings shows a version but no build number"
+        )
+
+        // A placeholder here means the build settings didn't reach Info.plist,
+        // which is the failure this whole feature is meant to make visible.
+        let version = UITest.element("settings.about.version", in: app)
+        let shown = version.label + ((version.value as? String) ?? "")
+        XCTAssertFalse(shown.isEmpty, "The version row is empty")
+        XCTAssertFalse(shown.contains("—"), "Settings reports no marketing version")
+    }
+
     /// Picks a theme in Settings, closes it, and measures.
     @MainActor
     private func brightness(after theme: String, in app: XCUIApplication) throws -> Double {

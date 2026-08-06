@@ -1452,3 +1452,35 @@ false when the column hides, on both iPad and macOS, which is what the new
 Full UI suite green on all three shapes — iPad Pro 11-inch 26/26, macOS 22 passed with
 its 3 standing platform skips, iPhone 17 Pro 24 passed with the two iPad-only cases
 skipped. The unit suite was not re-run: nothing outside `RootView`'s body changed.
+
+### #15 — Version and build number visible in the app ✅ 2026-08-06
+
+`MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` are build settings, so the only
+honest runtime source is `Info.plist`. `AppVersion` reads `CFBundleShortVersionString`
+and `CFBundleVersion` through `describe(info:)`, which takes the dictionary rather than
+reaching for `Bundle.main` itself — that is what makes the formatting testable without
+a bundle, and what let the blank-key and wrong-type cases be pinned in
+`AppVersionTests`.
+
+Two surfaces, as the issue asked. Settings gets an **About** section at the bottom with
+Version and Build on separate rows; Pane 1 gets `1.0 (2)` in its bottom-left corner as a
+`safeAreaInset(edge: .bottom, alignment: .leading)` — pinned rather than a last list
+row, because a build stamp nobody can find without scrolling a long feed tree is not a
+build stamp. Glass behind it, like the sync banner: feed rows scroll underneath.
+
+**A missing key degrades to `—` rather than crashing or printing `Optional(2)`.** An
+empty string counts as missing too — `GENERATE_INFOPLIST_FILE` will happily stamp one in
+when a build setting is cleared, and `1.0 ()` is worse than `1.0`.
+
+**The macOS run caught two things reasoning did not.** First, `accessibilityLabel`
+applied *outside* the padding and glass reports an empty label under AppKit; moving both
+accessibility modifiers onto the `Text` itself, before the decoration, is what fixed it
+— the same trap the server host hit in Chunk 4. Second, even then AppKit files a
+SwiftUI `accessibilityLabel` on a static text under `value` and leaves `label` empty, so
+the UI test asserts on label-or-value. Measured, not assumed.
+
+Full UI suite green on all three shapes — macOS 26/26 with its 4 standing platform
+skips, iPad Pro 11-inch and iPhone 17 Pro green. Two iPhone failures in the first
+parallel run (`testThemeSurvivesRelaunch`, `testSwitchingScopesStaysResponsive`) and two
+iPad ones were simulator runner-launch flakes — "the request was denied by service
+delegate (SBMainWorkspace)" and "(ipc/mig) server died" — and all passed on rerun.

@@ -26,6 +26,9 @@ nonisolated enum Typography {
     static let feedName = Font.system(.body)
     /// Unread counts, right-aligned.
     static let unreadCount = Font.system(.body)
+    /// "1.0 (2)" in the sidebar's bottom-left corner. The smallest role in the
+    /// scale on purpose — it's a build stamp for testers, not navigation.
+    static let versionStamp = Font.system(.caption)
 
     // MARK: Article list (Pane 2)
 

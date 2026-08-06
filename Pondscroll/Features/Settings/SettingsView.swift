@@ -56,6 +56,7 @@ struct SettingsView: View {
             servicesSection
             aiSection($settings)
             cloudSection($settings)
+            aboutSection
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
@@ -474,6 +475,32 @@ struct SettingsView: View {
             Text(settings.wrappedValue.isCloudSyncAvailable
                  ? "Appearance, cache, service and summary settings sync to your other devices. Your server password stays in the Keychain and is never written to iCloud key-value storage."
                  : "Unavailable: this build carries no iCloud entitlement, or no iCloud account is signed in on this device.")
+        }
+    }
+
+    // MARK: - About
+
+    /// Last section on purpose: it's the one thing here that's read rather than
+    /// changed, and a build number is what a tester quotes in a report.
+    ///
+    /// Version and build are separate rows rather than one `1.0 (2)` line, so
+    /// each can be read out on its own — the sidebar's corner is where the
+    /// combined form belongs, because there is only room for one line there.
+    private var aboutSection: some View {
+        Section {
+            LabeledContent("Version") {
+                Text(AppVersion.short)
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityIdentifier("settings.about.version")
+            }
+            LabeledContent("Build") {
+                Text(AppVersion.build)
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityIdentifier("settings.about.build")
+            }
+        } header: {
+            Text("About")
         }
     }
 }
