@@ -15,9 +15,9 @@ nonisolated struct ExtractedArticle: Sendable, Equatable {
     let title: String?
     let byline: String?
 
-    /// Whitespace-only content is a failure dressed as a success — every one of
-    /// the three services answers 200 with an empty `content` when it can't find
-    /// an article.
+    /// Whitespace-only content is a failure dressed as a success — both remote
+    /// services answer 200 with an empty `content` when they can't find an
+    /// article.
     var isEmpty: Bool {
         html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

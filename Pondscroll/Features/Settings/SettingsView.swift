@@ -366,9 +366,8 @@ struct SettingsView: View {
         }
     }
 
-    /// **Full-Text RSS only.** Mercury and readability-js accept no key, so
-    /// offering a field for one would invite a secret to be typed where it can
-    /// only be leaked.
+    /// **Full-Text RSS only.** Mercury accepts no key, so offering a field for
+    /// one would invite a secret to be typed where it can only be leaked.
     ///
     /// One control per row, per Chunk 7's finding. The field starts empty on
     /// every appearance and is cleared after a save: what's on screen is what

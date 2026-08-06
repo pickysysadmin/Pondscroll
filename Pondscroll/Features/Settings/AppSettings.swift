@@ -113,10 +113,15 @@ nonisolated enum AppTheme: String, CaseIterable, Identifiable, Sendable {
 
 /// The remote full-text services Chunk 8 falls back to when local Readability
 /// isn't enough. Chunk 7 owns their configuration only — enabled, and a URL.
+///
+/// A `readabilityJS` case was here through Chunks 7–10 and was removed: the
+/// containerized readability-js server strips the formatting out of everything
+/// it returns, and the on-device Readability — which is the same library, run
+/// against the real page — has no such problem. Two remotes remain for the
+/// pages neither of them handles. `Key.legacy` cleans up what it left behind.
 nonisolated enum FullTextService: String, CaseIterable, Identifiable, Sendable {
     case fiveFilters
     case mercury
-    case readabilityJS
 
     var id: String { rawValue }
 
@@ -124,7 +129,6 @@ nonisolated enum FullTextService: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .fiveFilters: "Full-Text RSS"
         case .mercury: "Mercury Parser"
-        case .readabilityJS: "readability-js"
         }
     }
 
@@ -132,7 +136,6 @@ nonisolated enum FullTextService: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .fiveFilters: "rss-ft.example.com"
         case .mercury: "mercury.example.com"
-        case .readabilityJS: "readability.example.com"
         }
     }
 }
@@ -216,6 +219,15 @@ final class AppSettings {
             [fontSize, fontFamily, theme, retentionDays, aiSystemPrompt]
                 + FullTextService.allCases.flatMap { [serviceURL($0), serviceEnabled($0)] }
         }
+
+        /// Keys a removed service left behind. Spelled out rather than derived,
+        /// because the case they came from no longer exists — and they have to
+        /// be cleared rather than ignored: an untouched value in the iCloud
+        /// mirror outlives every device that wrote it.
+        static let legacy = [
+            "ca.fizi.Pondscroll.service.readabilityJS.url",
+            "ca.fizi.Pondscroll.service.readabilityJS.enabled",
+        ]
     }
 
     private let storage: any SettingsStoring
@@ -286,10 +298,10 @@ final class AppSettings {
 
     // MARK: Supplemental services
 
-    /// Keyed rather than three properties, so Chunk 8 can iterate
+    /// Keyed rather than one property per service, so Chunk 8 can iterate
     /// `FullTextService.allCases` without knowing which ones exist here.
     /// `@Observable` tracks the whole dictionary, which is enough — the settings
-    /// screen redraws all three rows together anyway.
+    /// screen redraws every row together anyway.
     private(set) var services: [FullTextService: FullTextServiceSetting] = [:]
 
     func setting(for service: FullTextService) -> FullTextServiceSetting {
@@ -408,6 +420,21 @@ final class AppSettings {
         // Property observers don't run during `init`, so reading stored values
         // here can't write them straight back out.
         load()
+        clearLegacyKeys()
+    }
+
+    /// Drops the keys of services this build no longer has, locally and — when
+    /// the mirror is on — from iCloud too.
+    ///
+    /// Runs on every launch rather than behind a version stamp: it writes only
+    /// when a value is actually there, so a device that has already been
+    /// cleaned does nothing, and one that syncs a stale value down later still
+    /// gets cleaned on the next launch.
+    private func clearLegacyKeys() {
+        for key in Key.legacy {
+            if storage.string(forKey: key) != nil { storage.setString(nil, forKey: key) }
+            if storage.bool(forKey: key) != nil { storage.setBool(nil, forKey: key) }
+        }
     }
 
     /// Re-reads everything from storage without writing anything back.

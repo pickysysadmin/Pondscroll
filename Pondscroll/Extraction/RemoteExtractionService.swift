@@ -7,24 +7,22 @@ import Foundation
 
 /// One self-hosted extractor, called over its own HTTP shape.
 ///
-/// The three services agree on almost nothing — two endpoints are `GET`, one is
-/// a `POST` of JSON to the root; two call the author `author` and one calls it
-/// `byline` — so the differences live in `request(for:)` and `Payload`, and
-/// everything else is shared.
+/// Both services are a `GET` with the article URL in the query and both name
+/// the author `author`, so the differences left are the path and the key, which
+/// live in `endpointURL` and `queryItems(for:)`.
 ///
 /// Shapes were established against the dev instance rather than assumed:
 ///
 /// - **Full-Text RSS** — `GET {base}/extract.php?url=…&format=json`
 /// - **Mercury Parser** — `GET {base}/parser?url=…`
-/// - **readability-js** — `POST {base}/` with `{"url": "…"}`
 nonisolated struct RemoteExtractionService: ArticleExtracting {
 
     let service: FullTextService
     let baseURL: URL
-    /// **Full-Text RSS only.** Mercury and readability-js accept no key at all,
-    /// and `queryItems(for:)` refuses to attach one to either — a key sent to a
-    /// service that doesn't want it is a secret leaked into someone else's logs
-    /// for no benefit.
+    /// **Full-Text RSS only.** Mercury accepts no key at all, and
+    /// `queryItems(for:)` refuses to attach one to it — a key sent to a service
+    /// that doesn't want it is a secret leaked into someone else's logs for no
+    /// benefit.
     let apiKey: String?
 
     private let session: URLSession
@@ -68,11 +66,11 @@ nonisolated struct RemoteExtractionService: ArticleExtracting {
         let article = ExtractedArticle(
             html: payload.content ?? "",
             title: payload.title?.nonEmpty,
-            byline: (payload.byline ?? payload.author)?.nonEmpty
+            byline: payload.author?.nonEmpty
         )
-        // Every one of the three answers 200 with a null or empty `content` when
-        // it can't find an article, so an empty result is a failure here rather
-        // than an empty reader.
+        // Both answer 200 with a null or empty `content` when they can't find an
+        // article, so an empty result is a failure here rather than an empty
+        // reader.
         guard !article.isEmpty else { throw ExtractionError.noArticleFound }
         return article
     }
@@ -80,27 +78,17 @@ nonisolated struct RemoteExtractionService: ArticleExtracting {
     // MARK: - Requests
 
     func request(for articleURL: URL) throws -> URLRequest {
-        switch service {
-        case .fiveFilters, .mercury:
-            guard var components = URLComponents(
-                url: endpointURL,
-                resolvingAgainstBaseURL: false
-            ) else {
-                throw ExtractionError.malformedResponse("bad service address")
-            }
-            components.queryItems = queryItems(for: articleURL)
-            guard let url = components.url else {
-                throw ExtractionError.malformedResponse("bad service address")
-            }
-            return URLRequest(url: url)
-
-        case .readabilityJS:
-            var request = URLRequest(url: endpointURL)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(["url": articleURL.absoluteString])
-            return request
+        guard var components = URLComponents(
+            url: endpointURL,
+            resolvingAgainstBaseURL: false
+        ) else {
+            throw ExtractionError.malformedResponse("bad service address")
         }
+        components.queryItems = queryItems(for: articleURL)
+        guard let url = components.url else {
+            throw ExtractionError.malformedResponse("bad service address")
+        }
+        return URLRequest(url: url)
     }
 
     /// The service's own path, appended to whatever the user configured — so a
@@ -109,7 +97,6 @@ nonisolated struct RemoteExtractionService: ArticleExtracting {
         switch service {
         case .fiveFilters: baseURL.appending(path: "extract.php")
         case .mercury: baseURL.appending(path: "parser")
-        case .readabilityJS: baseURL
         }
     }
 
@@ -127,26 +114,23 @@ nonisolated struct RemoteExtractionService: ArticleExtracting {
                 // one request into two.
                 items.append(URLQueryItem(name: "key_redirect", value: "0"))
             }
-        case .mercury, .readabilityJS:
-            // No key. Neither service accepts one, and `init` has already
+        case .mercury:
+            // No key. Mercury doesn't accept one, and `init` has already
             // dropped anything that was passed.
             break
         }
         return items
     }
 
-    /// The union of the three response shapes.
+    /// The union of both response shapes.
     ///
-    /// One type rather than three because they overlap almost entirely: all
-    /// three name the body `content`, Full-Text RSS and Mercury name the author
-    /// `author`, and readability-js names it `byline`. Every field is optional
-    /// because every service omits at least one of them on a page it couldn't
-    /// parse.
+    /// One type rather than two because they overlap almost entirely — same
+    /// `content`, same `title`, same `author`. Every field is optional because
+    /// both services omit at least one of them on a page they couldn't parse.
     private struct Payload: Decodable {
         let content: String?
         let title: String?
         let author: String?
-        let byline: String?
     }
 }
 

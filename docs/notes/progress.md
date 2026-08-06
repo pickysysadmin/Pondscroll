@@ -1484,3 +1484,26 @@ skips, iPad Pro 11-inch and iPhone 17 Pro green. Two iPhone failures in the firs
 parallel run (`testThemeSurvivesRelaunch`, `testSwitchingScopesStaysResponsive`) and two
 iPad ones were simulator runner-launch flakes — "the request was denied by service
 delegate (SBMainWorkspace)" and "(ipc/mig) server died" — and all passed on rerun.
+
+### #2 — Remote readability-js support removed ✅ 2026-08-06
+
+The containerized readability-js server returns content with the formatting stripped
+out, and on-device Readability is the same library run against the real page, so the
+remote copy had nothing left to offer. The `.readabilityJS` case is gone from
+`FullTextService`, which is the enum everything else iterates — Settings' service rows,
+the extractor's `availableSources`, the Keychain key store and the iCloud key list all
+shrank without a line of their own changing. On-device Readability is untouched.
+
+`RemoteExtractionService` lost its only `POST` branch with it. Both remaining services
+are a `GET` with the article URL in the query, so `request(for:)` is no longer a switch,
+and `Payload` lost `byline` — readability-js was the one that named the author that.
+
+**Stored keys outlive the case that wrote them**, which is why `Key.legacy` exists:
+`ca.fizi.Pondscroll.service.readabilityJS.{url,enabled}` are cleared on every launch,
+locally and — when the mirror is on — from iCloud too. A key left in
+`NSUbiquitousKeyValueStore` outlives every device that wrote it, so ignoring it was not
+an option; the cleanup writes only when a value is actually there, so a cleaned device
+does nothing and one that syncs a stale value down later still gets cleaned next launch.
+
+Fixtures `extract-readabilityjs{,-notfound}.json` deleted with their tests. Full suite
+green on iPhone 17 Pro.

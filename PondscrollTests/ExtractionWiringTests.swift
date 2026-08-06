@@ -118,11 +118,11 @@ struct ExtractionSourceTests {
     @Test("Order follows the enum, so the menu doesn't reshuffle itself")
     func orderIsStable() {
         let settings = makeSettings(services: [
-            .readabilityJS: "readability.example.com",
+            .mercury: "mercury.example.com",
             .fiveFilters: "rss-ft.example.com",
         ])
         #expect(extractor(settings).availableSources
-            == [.local, .remote(.fiveFilters), .remote(.readabilityJS)])
+            == [.local, .remote(.fiveFilters), .remote(.mercury)])
     }
 
     /// Settings can be open beside the reader on iPad and Mac, so a service can
@@ -200,7 +200,7 @@ struct ServiceKeyStoreTests {
         defer { clear(store) }
         try store.setKey("one", for: .fiveFilters)
         #expect(store.key(for: .mercury) == nil)
-        #expect(!store.hasKey(for: .readabilityJS))
+        #expect(!store.hasKey(for: .mercury))
     }
 
     /// Chunk 7 verified four ways that nothing credential-shaped reaches the

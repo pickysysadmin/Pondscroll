@@ -70,9 +70,9 @@ final class FullTextExtractor: FullTextExtracting {
             guard setting.isUsable, let baseURL = setting.url else {
                 throw ExtractionError.serviceUnavailable(service.displayName)
             }
-            // Full-Text RSS is the only one of the three that accepts a key;
-            // `RemoteExtractionService.init` drops one passed to either other,
-            // and this doesn't read the Keychain for them at all.
+            // Full-Text RSS is the only one that accepts a key;
+            // `RemoteExtractionService.init` drops one passed to Mercury, and
+            // this doesn't read the Keychain for it at all.
             let apiKey = service == .fiveFilters ? keys.key(for: service) : nil
             let remote = try RemoteExtractionService(
                 service: service,

@@ -7,13 +7,13 @@ import Testing
 import Foundation
 @testable import Pondscroll
 
-/// The three supplemental extractors.
+/// Both supplemental extractors.
 ///
 /// Every response fixture here was recorded off the dev instance rather than
-/// written by hand — including the three *failure* shapes, which turned out to
-/// disagree with each other completely: Full-Text RSS answers 200 with an empty
-/// `content`, Mercury with `{"error", "message", "failed"}`, and readability-js
-/// with `{"error", "details"}`. All three have to come out of here as one error.
+/// written by hand — including the *failure* shapes, which turned out to
+/// disagree completely: Full-Text RSS answers 200 with an empty `content` and
+/// Mercury with `{"error", "message", "failed"}`. Both have to come out of here
+/// as one error.
 @Suite("Remote extraction services", .serialized)
 struct RemoteExtractionServiceTests {
 
@@ -56,18 +56,6 @@ struct RemoteExtractionServiceTests {
         #expect(components.queryItems?.map(\.name) == ["url"])
     }
 
-    @Test("readability-js is a POST of JSON to the root")
-    func readabilityJSRequest() throws {
-        let request = try service(.readabilityJS).request(for: articleURL)
-
-        #expect(request.httpMethod == "POST")
-        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
-        #expect(request.url?.absoluteString == "https://service.example.com")
-
-        let body = try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())
-        #expect(body == ["url": articleURL.absoluteString])
-    }
-
     /// A copy hosted under a subdirectory has to work without a special case.
     @Test("The service path is appended to whatever was configured")
     func honoursASubdirectory() throws {
@@ -89,13 +77,11 @@ struct RemoteExtractionServiceTests {
         #expect(items.first { $0.name == "key_redirect" }?.value == "0")
     }
 
-    /// Neither of the other two accepts a key, and sending one anyway would
-    /// leak a secret into a third party's logs for nothing.
-    @Test("Mercury and readability-js never carry a key", arguments: [
-        FullTextService.mercury, .readabilityJS
-    ])
-    func otherServicesDropTheKey(_ kind: FullTextService) throws {
-        let built = try service(kind, apiKey: "s3cret")
+    /// Mercury doesn't accept a key, and sending one anyway would leak a secret
+    /// into a third party's logs for nothing.
+    @Test("Mercury never carries a key")
+    func mercuryDropsTheKey() throws {
+        let built = try service(.mercury, apiKey: "s3cret")
         #expect(built.apiKey == nil)
 
         let request = try built.request(for: articleURL)
@@ -128,21 +114,9 @@ struct RemoteExtractionServiceTests {
         #expect(article.byline == nil)
     }
 
-    /// readability-js is the one that calls the author `byline`.
-    @Test("readability-js's byline decodes as the author")
-    func decodesReadabilityJS() async throws {
-        StubURLProtocol.install { _ in .ok(Fixture.data("extract-readabilityjs")) }
-        defer { StubURLProtocol.reset() }
-
-        let article = try await service(.readabilityJS).extract(from: articleURL)
-        #expect(!article.html.isEmpty)
-        #expect(article.byline == "Nate Anderson")
-    }
-
-    @Test("All three no-article shapes come out as one error", arguments: [
+    @Test("Both no-article shapes come out as one error", arguments: [
         (FullTextService.fiveFilters, "extract-fivefilters-notfound"),
         (.mercury, "extract-mercury-notfound"),
-        (.readabilityJS, "extract-readabilityjs-notfound"),
     ])
     func emptyContentIsAFailure(_ kind: FullTextService, _ fixture: String) async throws {
         StubURLProtocol.install { _ in .ok(Fixture.data(fixture)) }

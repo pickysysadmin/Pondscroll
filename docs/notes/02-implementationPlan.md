@@ -12,7 +12,7 @@ Requirements come from `docs/notes/01-startingPlace.md` and the annotated screen
 
 | Area | Decision |
 |---|---|
-| Full text | Bundle Mozilla Readability and run it on-device first; self-hosted FiveFilters / Mercury / readability-js stay as optional configured fallbacks. Readability updates manually from Settings, never automatically on launch |
+| Full text | Bundle Mozilla Readability and run it on-device first; self-hosted FiveFilters / Mercury stay as optional configured fallbacks. Readability updates manually from Settings, never automatically on launch. **readability-js was removed after Chunk 10** (issue #2) — the containerized server strips the formatting out of everything it returns, and on-device Readability is the same library run against the real page |
 | Transport | `https://` only, everywhere. No `http://` support, no ATS exception |
 | Persistence | SwiftData, with all data access behind a repository protocol so the store can be swapped without touching views |
 | Testing | Broad — Swift Testing for API/sync/extraction, XCUITest for navigation and layout |

@@ -204,14 +204,32 @@ struct AppSettingsTests {
         let storage = InMemorySettingsStore()
         let settings = AppSettings(storage: storage)
 
-        settings.setService(.readabilityJS, enabled: true)
-        #expect(!settings.setting(for: .readabilityJS).isEnabled)
+        settings.setService(.mercury, enabled: true)
+        #expect(!settings.setting(for: .mercury).isEnabled)
 
         // And a stored `true` against an unparsable URL stays off on the way
         // back in, rather than handing Chunk 8 a service it can't call.
-        storage.setBool(true, forKey: AppSettings.Key.serviceEnabled(.readabilityJS))
-        storage.setString("http://nope.example.com", forKey: AppSettings.Key.serviceURL(.readabilityJS))
-        #expect(!AppSettings(storage: storage).setting(for: .readabilityJS).isEnabled)
+        storage.setBool(true, forKey: AppSettings.Key.serviceEnabled(.mercury))
+        storage.setString("http://nope.example.com", forKey: AppSettings.Key.serviceURL(.mercury))
+        #expect(!AppSettings(storage: storage).setting(for: .mercury).isEnabled)
+    }
+
+    /// readability-js was dropped after Chunk 10 — the containerized server
+    /// strips the formatting out of what it returns. Its keys have to go with
+    /// it: one left in the iCloud mirror outlives every device that wrote it.
+    @Test("A removed service's stored keys are cleared on launch")
+    func legacyServiceKeysAreCleared() {
+        let storage = InMemorySettingsStore(
+            strings: ["ca.fizi.Pondscroll.service.readabilityJS.url": "https://readability.example.com"],
+            bools: ["ca.fizi.Pondscroll.service.readabilityJS.enabled": true]
+        )
+
+        _ = AppSettings(storage: storage)
+
+        for key in AppSettings.Key.legacy {
+            #expect(storage.string(forKey: key) == nil)
+            #expect(storage.bool(forKey: key) == nil)
+        }
     }
 
     // MARK: - AI
