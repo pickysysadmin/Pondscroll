@@ -55,4 +55,9 @@ nonisolated enum Typography {
     static let readerTitle = Font.system(.title, weight: .bold)
     /// Author and source beneath the headline.
     static let readerByline = Font.system(.subheadline)
+
+    /// The Apple Intelligence summary. Native SwiftUI rather than WebKit, so
+    /// unlike the article body it *does* follow Dynamic Type — a few sentences
+    /// of chrome-adjacent text, not a document the reader's font setting owns.
+    static let summaryBody = Font.system(.body)
 }

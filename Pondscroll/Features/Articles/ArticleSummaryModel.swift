@@ -1,0 +1,231 @@
+//
+//  ArticleSummaryModel.swift
+//  Pondscroll
+//
+
+import Foundation
+
+/// The summarize control's state, and the only place a summary is generated or
+/// cached.
+///
+/// One instance for the whole app, built in `AppEnvironment` beside the reader
+/// model it shadows — Pane 3 is a single screen that changes which article it
+/// points at, and so is this.
+///
+/// **No `@Query`.** The cached summary arrives on the `ArticleSnapshot` the
+/// reader already fetched, and is written back through
+/// `ArticleStore.setAISummary(_:id:)`.
+@MainActor
+@Observable
+final class ArticleSummaryModel {
+
+    enum Phase: Equatable {
+        case idle
+        case streaming
+        case finished
+        case failed(String)
+    }
+
+    private let articles: any ArticleStore
+    private let summarizer: any ArticleSummarizing
+    private let settings: ReaderSettings
+
+    /// Re-read on every `prepare`, not cached at launch: `modelNotReady`
+    /// resolves on its own, and Apple Intelligence can be switched off in
+    /// System Settings while Pondscroll is open beside it.
+    private(set) var availability: SummaryAvailability = .unknown
+    private(set) var phase: Phase = .idle
+    /// What the sheet shows. The cached summary on open, then each cumulative
+    /// snapshot as the model writes a new one.
+    private(set) var summary = ""
+    /// Nil until the pre-check has run, which needs the model and is therefore
+    /// nil forever on a device that hasn't got one.
+    private(set) var lengthCheck: SummaryLengthCheck?
+    /// True while `summary` is the one that came out of the cache rather than
+    /// one generated this session.
+    private(set) var isCached = false
+
+    private(set) var articleID: String?
+    private var text = ""
+    /// Same guard as the reader's and the list's: `measure` is async and the
+    /// next-article button can outrun it.
+    private var prepareToken = 0
+    private var generation: Task<Void, Never>?
+
+    init(
+        articles: any ArticleStore,
+        summarizer: any ArticleSummarizing,
+        settings: ReaderSettings
+    ) {
+        self.articles = articles
+        self.summarizer = summarizer
+        self.settings = settings
+    }
+
+    // MARK: - What the bar shows
+
+    /// Whether the bottom bar draws the control at all.
+    ///
+    /// The plan is explicit that an unavailable model hides the button rather
+    /// than showing a dead one, so the bar has two shapes: five controls where
+    /// Apple Intelligence is available and four where it isn't.
+    var isButtonVisible: Bool { availability.isAvailable }
+
+    var isTooLong: Bool { lengthCheck.map { !$0.fits } ?? false }
+
+    var hasSummary: Bool { !summary.isEmpty }
+
+    /// Greyed out with nothing to show and no way to make one.
+    ///
+    /// A cached summary keeps the button live even on an article that is now
+    /// too long to regenerate — refusing to show work already done would be a
+    /// strange kind of correctness.
+    var isButtonDisabled: Bool {
+        if phase == .streaming { return true }
+        if hasSummary { return false }
+        return text.isEmpty || isTooLong
+    }
+
+    /// The line the reader shows above the bar when the button is greyed out.
+    ///
+    /// The plan asks for the button to *state why* rather than looking broken,
+    /// and a disabled control can't be tapped to find out. It appears only on
+    /// articles that are actually over the threshold, in the same slot a failed
+    /// extraction uses.
+    var disabledExplanation: String? {
+        guard isButtonVisible, isTooLong, !hasSummary else { return nil }
+        return lengthCheck?.explanation
+    }
+
+    // MARK: - Preparing
+
+    /// Reads the cache, refreshes availability and runs the length pre-check.
+    ///
+    /// Driven by the reader's `documentID`, so it re-runs when the full-text
+    /// toggle changes the body — **the text measured is the text on screen**,
+    /// which is the whole reason to key it that way.
+    func prepare(article: ArticleSnapshot?, html: String) async {
+        prepareToken += 1
+        let token = prepareToken
+        generation?.cancel()
+        generation = nil
+
+        guard let article else {
+            reset()
+            return
+        }
+
+        articleID = article.id
+        availability = summarizer.availability
+        text = ArticlePlainText.forSummary(title: article.title, html: html)
+        summary = article.aiSummary ?? ""
+        isCached = article.aiSummary != nil
+        phase = isCached ? .finished : .idle
+        lengthCheck = nil
+
+        guard availability.isAvailable, !text.isEmpty else { return }
+        let check = await summarizer.measure(text: text, instructions: settings.aiSystemPrompt)
+        guard token == prepareToken else { return }
+        lengthCheck = check
+    }
+
+    private func reset() {
+        articleID = nil
+        text = ""
+        summary = ""
+        isCached = false
+        phase = .idle
+        lengthCheck = nil
+        availability = summarizer.availability
+    }
+
+    // MARK: - Generating
+
+    /// What the sheet calls when it appears. A cached summary is shown as-is —
+    /// the model is expensive and its answer was already paid for.
+    func summarizeIfNeeded() async {
+        guard !hasSummary else { return }
+        await generate()
+    }
+
+    /// The sheet's explicit re-run, which discards the cached summary.
+    func regenerate() async {
+        await generate()
+    }
+
+    private func generate() async {
+        guard let id = articleID else { return }
+
+        availability = summarizer.availability
+        guard availability.isAvailable else {
+            phase = .failed(SummarizationError.unavailable(availability).localizedDescription)
+            return
+        }
+        guard !text.isEmpty else {
+            phase = .failed(SummarizationError.emptyArticle.localizedDescription)
+            return
+        }
+        if let lengthCheck, !lengthCheck.fits {
+            phase = .failed(SummarizationError.articleTooLong.localizedDescription)
+            return
+        }
+
+        generation?.cancel()
+        phase = .streaming
+        summary = ""
+        isCached = false
+
+        let instructions = settings.aiSystemPrompt
+        let text = self.text
+        let task = Task { @MainActor in
+            do {
+                for try await snapshot in summarizer.summarize(
+                    text: text,
+                    instructions: instructions
+                ) {
+                    // The reader can move to the next article mid-stream.
+                    guard articleID == id else { return }
+                    summary = snapshot
+                }
+                // A cancelled `AsyncThrowingStream` ends its iteration rather
+                // than throwing, so without this a summary abandoned halfway
+                // would be marked finished and written to the cache as if it
+                // were whole.
+                try Task.checkCancellation()
+                guard articleID == id else { return }
+                phase = .finished
+                // Cached only once it's whole. A cancelled or failed stream
+                // would otherwise leave half a summary on disk looking like a
+                // finished one.
+                try await articles.setAISummary(summary, id: id)
+            } catch is CancellationError {
+                // Closing the sheet mid-stream isn't a failure to report.
+            } catch {
+                guard articleID == id else { return }
+                let mapped = ArticleSummarizer.mapped(error)
+                // The pre-check said it fitted and the model disagreed. Believe
+                // the model: the button greys from here, rather than inviting
+                // the user to fail again.
+                if mapped == .articleTooLong, let check = lengthCheck {
+                    lengthCheck = SummaryLengthCheck(
+                        tokens: check.budget + 1,
+                        budget: check.budget,
+                        isExact: check.isExact
+                    )
+                }
+                summary = ""
+                phase = .failed(mapped.localizedDescription)
+            }
+        }
+        generation = task
+        await task.value
+    }
+
+    /// Stops a stream the user has walked away from. The partial text is left
+    /// on screen; it just stops growing and is never cached.
+    func cancel() {
+        generation?.cancel()
+        generation = nil
+        if phase == .streaming { phase = hasSummary ? .finished : .idle }
+    }
+}

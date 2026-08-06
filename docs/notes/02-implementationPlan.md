@@ -45,7 +45,8 @@ Pondscroll/
 ├── Sync/                 SyncEngine, PendingOperationQueue, CachePruner
 ├── Extraction/           ArticleExtracting, LocalReadability, RemoteExtractionService,
 │                         FullTextExtractor, ReadabilityLibrary
-├── Intelligence/         ArticleSummarizer
+├── Intelligence/         ArticleSummarizing, ArticleSummarizer, SummaryBudget,
+│                         ArticlePlainText
 ├── Features/
 │   ├── Feeds/            Pane 1
 │   ├── Articles/         Pane 2
@@ -88,6 +89,7 @@ protocol ArticleStore: Sendable {
     func setRead(_ id: String, _ isRead: Bool) async throws
     func setRead(_ ids: [String], _ isRead: Bool) async throws
     func setExtractedHTML(_ html: String?, id: String) async throws   // Chunk 8
+    func setAISummary(_ summary: String?, id: String) async throws    // Chunk 9
     func existingIDs(among ids: [String]) async throws -> Set<String>
     func unreadIDs(inScope scope: ArticleQuery.Scope) async throws -> Set<String>
     func newestCrawledAt(inScope scope: ArticleQuery.Scope) async throws -> Date?
@@ -475,13 +477,39 @@ Optional later addition, not in this chunk: a silent background *check* that bad
 
 The on-device model has a small context window, and long articles will exceed it. Handle it up front rather than discovering it at runtime:
 
-- **First, at implementation time, check whether Foundation Models exposes a public token-counting API.** As of writing it does not appear to, so the plan assumes estimation — but confirm before building the fallback, since an exact count is strictly better.
-- Estimate from character count of the extracted text (~4 characters per token) with a conservative margin.
-- Over the threshold: the summarize button is disabled and states why — that the article is too long for on-device summarization — rather than silently failing or appearing broken.
+- **It does expose one, and the assumption above was out of date.** `SystemLanguageModel.tokenCount(for:)` is public as of iOS/macOS 26.4 and Pondscroll deploys to 26.5, so the exact count is the normal path. `SystemLanguageModel.contextSize` is public too — 26.0, back-deployed, reporting 4 096 — so the window is **read from the model** rather than compiled in.
+- The ~4-characters-per-token estimate survives only as a fallback for when `tokenCount` throws, and is deliberately conservative in the direction that refuses an article rather than failing mid-generation.
+- Over the threshold: the summarize button is disabled and states why — that the article is too long for on-device summarization — rather than silently failing or appearing broken. A disabled control can't be tapped to find out, so the reason goes in the line above the bar.
 - Catch `LanguageModelSession.GenerationError.exceededContextWindowSize` regardless, as a backstop for when the estimate is wrong.
-- **Put the window size and margin in one constant, in one file.** When iOS 27 expands the model's capabilities, changing that number is the entire migration — the greying-out, threshold and messaging all follow from it.
+- **One file owns the numbers: `Intelligence/SummaryBudget.swift`.** Because the window is an API, a wider model on iOS 27 widens Pondscroll's threshold with nothing edited at all; what is left in that file is the reserve kept back for the response, the fallback ratio and the fallback window. The greying-out, threshold and messaging all follow from it.
 
 **Verify:** summarize several real articles including one long enough to trip the threshold. Confirm the button greys with a readable explanation rather than failing. Confirm graceful behaviour on a device with Apple Intelligence disabled.
+
+**As built**, for the chunks that follow:
+
+- **A simulator runs Apple Intelligence.** It inherits the host Mac's, so with the
+  feature switched on for the Mac both simulators reported `available` and generated real
+  summaries. This is the opposite of `WKWebView` in the unit-test target and of the assumption
+  this section was written under. What still cannot run it is `PondscrollTests`, which is why the
+  seam exists.
+- **The seam is `ArticleSummarizing`**, with `SummaryAvailability`, `SummaryLengthCheck` and
+  `SummarizationError` beside it in `Intelligence/`. `ArticleSummarizer` is the only file that
+  builds a `LanguageModelSession`, and `ArticleSummaryModel` — one instance on `AppEnvironment`,
+  shadowing the reader — is the only place a summary is generated or cached.
+- **A fresh session per summary.** A `LanguageModelSession` carries its transcript, and the
+  transcript spends the same context window the article does; reusing one would shrink the budget
+  with every summary.
+- **`ToolbarItem(placement: .primaryAction)` inside a sheet draws on iOS and draws nothing on
+  macOS.** The regenerate control was there first and was simply absent on the Mac, taking the only
+  way to ask for a second summary with it. It lives in the sheet's own content now — one code path,
+  and the same class of trap as Chunk 8's `Menu` in the reader's bar.
+- **The bar has two shapes and both are load-bearing.** Five controls where the model is available,
+  four where it isn't, with `Spacer(minLength: 0)` between each so the remainder redistribute
+  rather than leaving a hole. Verified on all three platforms in both shapes.
+- **The summary sheet needs its own `.preferredColorScheme`**, for the reason `RootView` already
+  documents: a sheet is hosted separately.
+- **`@Query` call sites introduced: none.** The cached summary arrives on the `ArticleSnapshot` the
+  reader already fetched and is written back through `ArticleStore.setAISummary(_:id:)`.
 
 ---
 
@@ -503,7 +531,7 @@ Two things Chunk 7 leaves open for this chunk:
   predates Chunk 7 — reproduced against Chunk 6's committed code with the account sheet — and the
   likely fix is clearing Pane 2's list selection when the reader pops.
 
-Twenty-three things Chunks 4 through 8 learned the hard way, so this chunk doesn't rediscover them:
+Twenty-seven things Chunks 4 through 9 learned the hard way, so this chunk doesn't rediscover them:
 
 - **Assert frames, not screenshots, for the rotation case.** An XCUITest screenshot of a landscape device is captured unrotated with black margins and reads exactly like the layout bug being tested for. `app.frame` flipping 834×1210 → 1210×834 is the decisive check.
 - **A selectable `List` row merges its whole subtree into one accessibility element**, taking a nested button's identifier and label with it. Rows carrying a control need `.accessibilityElement(children: .contain)`, and Chunk 4's sidebar rows already do.
@@ -528,6 +556,10 @@ Twenty-three things Chunks 4 through 8 learned the hard way, so this chunk doesn
 - **`typeText` of a repeated delete key does not clear a field.** Sixty deletes in one call removed a handful of characters and the rest of the typing appended to the remainder. Check the value after each keystroke, or `⌘A` then delete on macOS.
 - **`app.buttons[…]` misses a control whose element type changes with state.** Pondscroll's full-text control was a `Button` with no service configured and a `Menu` with one, and AppKit exposes those as different types — found on iOS, missed on macOS, same app. `descendants(matching: .any)[…].firstMatch` works everywhere; `XCUIElement.elementType` is the tell.
 - **Enumerating `app.buttons` while a menu is open throws** — "No matches found for Element at index N", because elements go away mid-enumeration. Keep diagnostics on stable queries.
+- **A toolbar item inside a sheet is a per-platform gamble.** `ToolbarItem(placement: .primaryAction)` in the summary sheet drew on both simulators and drew *nothing* on macOS — the control was absent from the screen and from the accessibility tree alike, so the feature it carried was unreachable there. `.confirmationAction` in the same toolbar drew fine. Put a sheet's own actions in its content unless the placement has been checked on the Mac.
+- **AppKit's empty-label finding extends to a plain `Text` in a sheet**, not just to one in a `List` row. Chunk 9's summary rendered visibly and reported `label == ""` on macOS while both simulators reported the full string. The portable measurement is the element's **frame height**, which grows as the text fills — the same trick Chunk 6 used on the reader's paragraph.
+- **Poll on a control's `isEnabled`, not on text, when waiting for async work to finish.** Chunk 9's first attempt waited for a status label to stop saying "Summarizing" — a condition that is instantly true on macOS, where the label is empty — and every assertion after it ran against a half-finished screen while the test still passed. A button that is disabled for exactly the duration of the work is a signal every platform reports.
+- **A simulator inherits the Mac's Apple Intelligence.** With the feature on for the host, both simulators reported `available` and generated real on-device summaries. Don't assume a system model is un-driveable there the way `WKWebView` is un-driveable from the unit-test target.
 
 Live UI tests need credentials, and `#filePath` doesn't help — the UI test bundle runs on the simulator, where the repo doesn't exist. `xcodebuild` forwards host environment variables prefixed `TEST_RUNNER_` into the runner with the prefix stripped, so `TEST_RUNNER_PONDSCROLL_TEST_URL=…` arrives as `PONDSCROLL_TEST_URL`. Any such test must be `.serialized` or the target made non-parallel first — `PondscrollUITests` is still parallelizable, and two workers signing into one shared account is the Chunk 3 race again.
 

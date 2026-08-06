@@ -1058,3 +1058,144 @@ dozen third parties, and it's faster for the same reason.
 - **The dev instance's API password is the `API Key` line in `docs/DEV_INSTANCE.md`, not the
   `Password` line.** `ClientLogin` answers 401 for the latter. `.env.local` has always had this
   right; a session reading the doc top-to-bottom will not.
+
+---
+
+## Chunk 9 — Apple Intelligence summary ✅ 2026-08-05
+
+**Landed** — on-device summaries, streamed into a sheet and cached on the article.
+
+| File | Contents |
+|---|---|
+| `Intelligence/ArticleSummarizing.swift` | `SummaryAvailability`, `SummarizationError`, and the `ArticleSummarizing` seam |
+| `Intelligence/ArticleSummarizer.swift` | The only file that builds a `LanguageModelSession`. Availability, exact token counting, streaming, error mapping |
+| `Intelligence/SummaryBudget.swift` | The reserve, the fallbacks, and `SummaryLengthCheck` |
+| `Intelligence/ArticlePlainText.swift` | HTML down to words, for measuring and for the prompt |
+| `Features/Articles/ArticleSummaryModel.swift` | What the control shows, and the only place a summary is generated or cached |
+| `Features/Articles/ArticleSummarySheet.swift` | The sheet, its streaming text and its regenerate button |
+
+`ArticleStore` gained `setAISummary(_:id:)`. `AppEnvironment` gained `summary` and an injectable
+`summarizer`. `ArticleReaderView` gained the fifth bar control, the sheet, and one shared
+above-the-bar message shape. `Typography` gained `summaryBody`.
+
+**The plan's central assumption was out of date — there is an exact token count**
+
+The plan says to check for a public token-counting API and expects not to find one. It exists:
+
+- **`SystemLanguageModel.tokenCount(for:)`** — iOS/macOS **26.4**, and Pondscroll deploys to 26.5,
+  so it needs no availability check and is the normal path. Overloads for a prompt and for
+  `Instructions`, which is what lets the user's system prompt be measured alongside the article.
+- **`SystemLanguageModel.contextSize`** — 26.0, back-deployed, reporting **4 096**.
+
+So the window is *read from the model* rather than compiled in, and the plan's "changing one number
+is the entire migration" is better than that: a wider model on iOS 27 widens the threshold with
+nothing edited. `SummaryBudget` is still the one file, holding what Apple can't tell us — the
+1 024-token reserve kept back for the response — plus the two fallbacks. The ~4-characters-per-token
+estimate survives only for a model that is present and refuses to tokenize; measured against the
+real thing it is conservative in the safe direction (40 500 characters counted 9 009 tokens, so
+4.5 characters each).
+
+**What unit tests cover and what needed the running app, decided before building**
+
+- **Unit-tested (43 new):** availability mapping for all three reasons and the wording each gets;
+  the budget arithmetic and the fits/too-long boundary; the pre-check refusing without reaching the
+  model; prompt plumbing, including that an edited `settings.aiSystemPrompt` is what the session is
+  instructed with and that the instructions are measured too; HTML→text, script/style removal and
+  the title lead; `setAISummary` and its survival across a re-upsert; cached-summary-without-the-model;
+  regenerate replacing the cache; progressive snapshots; cancellation caching nothing; moving to
+  another article mid-stream; and the `exceededContextWindowSize` backstop greying the button.
+- **Only provable in the running app:** that the real model generates anything at all.
+
+**Verified**
+
+- Builds clean, zero warnings: macOS, iPad Pro 11-inch (M5), iPhone 17 Pro.
+- 371 unit tests pass on all three (43 new). UI tests: 5 on the simulators, 4 on macOS.
+- Live against `rss.fizi.ca` on both simulators **and macOS**, as a temporary XCUITest since deleted:
+  - **Real summaries, on all three.** Ars articles summarized in 2.4 s (Mac), 3.7–4.7 s (iPhone),
+    3.4–4.6 s (iPad), each one an accurate three-or-four-sentence account of the article.
+  - **It streams.** The rendered text's frame height grew in steps within a single run —
+    82 → 114 pt (Mac), 64 → 130 → 240 → 306 pt (iPhone), 42 → 108 → 174 pt (iPad).
+  - **The cache is real.** Reopening the article showed the identical summary at the identical
+    height with no generation, and the button's label had flipped to "Show summary".
+  - **The threshold, met by real feed content.** Krebs's "'Popa' Botnet Linked to Publicly-Traded
+    Israeli Firm" is 18 290 characters ≈ 4 060 tokens against a 3 072-token budget: the button greyed,
+    its label read "Too long to summarize on this device", and the message appeared above the bar.
+    Its stablemate "FBI Seizes NetNut Proxy Platform, Popa Botnet" (7 937 characters) summarizes fine,
+    so the line is in a sensible place.
+  - **The unavailable path, end to end.** `ArticleSummarizer.availability` was temporarily hard-coded
+    to `appleIntelligenceNotEnabled` — the same trick Chunk 8 used on `bundledVersion` — and the
+    button vanished on all three platforms with the remaining four controls redistributing evenly
+    (Mac 235 pt apart against 176 with five; iPhone 98 against 73; iPad 145 against 109). Both bar
+    shapes look deliberate. Reverted afterwards.
+- **The dev account was restored.** The walkthroughs read 15 articles across the three platforms;
+  each was marked unread again. Final check: 69 items in the reading list, 69 unread, 0 read —
+  Ars 36, Krebs 10, BleepingComputer 23. Chunk 8 left 66/66; the extra three are articles the feeds
+  published since.
+
+**Apple Intelligence had to be switched on, and a simulator inherits it**
+
+The Mac reported `appleIntelligenceNotEnabled` at the start of the chunk — eligible M4 hardware with
+the feature off — so Eric was asked before anything was built, and turned it on. The useful surprise
+is what that did to the simulators: **both of them then reported `available` and ran the real model**,
+because a simulator uses the host's Apple Intelligence. That is the opposite of Chunk 6's `WKWebView`
+finding, where the constraint was the test host itself. `PondscrollTests` still can't drive the model,
+which is why the seam exists — but "you can't test an on-device model on a simulator" is not true here.
+
+**Two defects the verification found, both fixed**
+
+- **The regenerate control didn't exist on macOS.** It was a `ToolbarItem(placement: .primaryAction)`
+  inside the sheet, which draws on both simulators and draws nothing at all on the Mac — absent from
+  the screen and from the accessibility tree, taking with it the only way to ask for a second summary.
+  `.confirmationAction` in the same toolbar drew fine, so this is placement-specific rather than
+  sheets-have-no-toolbar. Moved into the sheet's own content, which is one code path everywhere.
+  Same family as Chunk 8's `Menu` finding.
+- **A cancelled stream would have cached half a summary.** A cancelled `AsyncThrowingStream` *ends*
+  its iteration rather than throwing, so the code after the `for try await` ran normally and wrote a
+  partial summary to the store as though it were whole. An explicit `Task.checkCancellation()` after
+  the loop is the fix, and `cancellationCachesNothing` pins it.
+
+**`@Query` call sites introduced: none.** The cached summary arrives on the `ArticleSnapshot` the
+reader already fetched, and is written back through `ArticleStore.setAISummary(_:id:)`.
+
+**Notes for the next chunk**
+
+- **The summarize button is `reader.bar.summarize`, and it isn't always there.** Any Chunk 10 test
+  touching the bar has to handle both shapes: five controls where the model is available, four where
+  it isn't. `reader.summarize.unavailable` is the message above the bar, present only when the article
+  is over the threshold *and* has no cached summary.
+- **A cached summary keeps the button live on an article that is now too long to regenerate.**
+  Deliberate, and pinned by `cachedSummaryOutlivesTheThreshold`.
+- **The summary is generated from `ArticleReaderModel.bodyHTML`**, keyed on `documentID` — so
+  toggling full text re-measures and re-points the model at the text on screen. The article the user
+  is reading and the text the model read always agree.
+- **`ArticleSummaryModel` re-reads availability before every generation**, not only at prepare:
+  `modelNotReady` resolves on its own and Apple Intelligence can be switched off in System Settings
+  while Pondscroll is open beside it.
+- **A fresh `LanguageModelSession` per summary.** Its transcript spends the same context window the
+  article does, so a reused session would shrink the budget with every summary until a piece that
+  fitted an hour ago no longer did.
+- **Nothing calls `ArticleStore.setRead` but the sync engine.** Still true.
+
+**Testing notes**
+
+- **Waiting on text is not portable; waiting on a control's `isEnabled` is.** The first walkthrough
+  polled a status label until it stopped saying "Summarizing" — instantly true on macOS, where AppKit
+  reports an empty label — so every later assertion ran against a half-finished screen and the run
+  still passed. The regenerate button is disabled for exactly as long as generation runs, and every
+  platform reports that.
+- **AppKit's empty-label finding covers a plain `Text` in a sheet too**, not just one in a `List` row.
+  The summary rendered visibly and read back as `""` on macOS while both simulators returned the whole
+  string. Frame height is the portable measurement, and it is what showed the streaming.
+- **A screenshot answered it again, twice** — once showing the sheet still spinning when the harness
+  thought it had finished, once showing the four-control bar looks deliberate rather than gap-toothed.
+  Third chunk running that this has been the fastest route.
+- **A summarized article's row can vanish before you can reopen it.** Sticky read keeps only the
+  *last* opened article listed under the Unread filter, so a cache check that opens A, then B, then A
+  again has to switch to the All filter first — and then scroll, because the list is lazy.
+- On iPhone the split view is collapsed, so Pane 1 is a back-tap away from Pane 2; a walkthrough that
+  selects a second feed has to navigate back first.
+- `FakeSummarizer` in `PondscrollTests/Support/SummarySupport.swift` has a manual mode that hands the
+  test the stream's continuation, so a partial summary can be observed rather than raced against.
+- The temporary walkthrough was deleted, same as Chunks 4–8. `-parallel-testing-enabled NO` and
+  `TEST_RUNNER_`-prefixed variables are still what make a live UI test usable, and *"Application
+  failed preflight checks … Busy"* still wanted a simulator reboot rather than a re-run this time.

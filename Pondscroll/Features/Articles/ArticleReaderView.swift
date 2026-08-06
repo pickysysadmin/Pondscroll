@@ -30,9 +30,11 @@ struct ArticleReaderView: View {
     @Binding var path: [String]
 
     @State private var isShowingTypography = false
+    @State private var isShowingSummary = false
 
     private var model: ArticleReaderModel { environment.reader }
     private var settings: ReaderSettings { environment.settings }
+    private var summary: ArticleSummaryModel { environment.summary }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -96,19 +98,23 @@ struct ArticleReaderView: View {
                 // leaves the original perfectly readable, so it must not cover
                 // it. `failure` is the other thing — that one blanks the screen.
                 if let message = model.extractionFailure {
-                    Label(message, systemImage: "exclamationmark.triangle")
-                        .font(Typography.syncStatus)
-                        .foregroundStyle(Palette.secondaryText)
-                        // Not `.fixedSize` vertically — see the headline above.
-                        .lineLimit(3)
-                        .padding(.horizontal, Spacing.medium)
-                        .padding(.vertical, Spacing.small)
-                        .glassEffect(.regular, in: .capsule)
-                        .padding(.horizontal, Spacing.large)
-                        .accessibilityIdentifier("reader.fullText.error")
+                    barMessage(message, identifier: "reader.fullText.error")
+                }
+                // The greyed-out summarize button's explanation. A disabled
+                // control can't be tapped to find out why, and the plan asks
+                // for it to say so rather than look broken.
+                if let message = summary.disabledExplanation {
+                    barMessage(message, identifier: "reader.summarize.unavailable")
                 }
                 bottomBar
             }
+        }
+        .sheet(isPresented: $isShowingSummary) {
+            ArticleSummarySheet()
+                // Same reason `RootView` repeats it: a sheet is hosted
+                // separately, and `preferredColorScheme` is a preference that
+                // travels up to its host rather than down the view tree.
+                .preferredColorScheme(settings.theme.colorScheme)
         }
         .task(id: articleID) {
             await model.open(articleID)
@@ -116,6 +122,26 @@ struct ArticleReaderView: View {
             // screen beside the reader on iPad and Mac.
             await environment.sidebar.load()
         }
+        // Keyed on `documentID`, not on the article: it changes when the
+        // full-text toggle changes the body, so the text measured — and the
+        // text the model is eventually given — is the text on screen.
+        .task(id: model.documentID) {
+            await summary.prepare(article: model.article, html: model.bodyHTML)
+        }
+    }
+
+    /// The one shape both above-the-bar messages take, so they can't drift.
+    private func barMessage(_ text: String, identifier: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle")
+            .font(Typography.syncStatus)
+            .foregroundStyle(Palette.secondaryText)
+            // Not `.fixedSize` vertically — see the headline above.
+            .lineLimit(3)
+            .padding(.horizontal, Spacing.medium)
+            .padding(.vertical, Spacing.small)
+            .glassEffect(.regular, in: .capsule)
+            .padding(.horizontal, Spacing.large)
+            .accessibilityIdentifier(identifier)
     }
 
     // MARK: - Header
@@ -217,6 +243,16 @@ struct ArticleReaderView: View {
 
             fullTextButton
 
+            // The bar has two shapes. Five controls where Apple Intelligence
+            // is available and four where it isn't — the plan asks for the
+            // button to be absent rather than dead, and `Spacer(minLength: 0)`
+            // either side means the remaining four redistribute rather than
+            // leaving a hole where this was.
+            if summary.isButtonVisible {
+                Spacer(minLength: 0)
+                summarizeButton
+            }
+
             Spacer(minLength: 0)
 
             Button {
@@ -243,6 +279,37 @@ struct ArticleReaderView: View {
         .padding(.bottom, Spacing.small)
         // No identifier on this container: one here would overwrite every
         // button's, exactly as it did in Pane 2's bar.
+    }
+
+    // MARK: Summarize
+
+    /// Drawn only where the on-device model exists — `isButtonVisible` above is
+    /// the gate. Disabled where it exists but this article is too long for it,
+    /// with the reason in the line above the bar.
+    private var summarizeButton: some View {
+        Button {
+            isShowingSummary = true
+        } label: {
+            // One symbol, tinted rather than swapped: the accent colour is how
+            // the other bar buttons say "this article already has one".
+            Image(systemName: "apple.intelligence")
+                .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(summary.isButtonDisabled)
+        .foregroundStyle(
+            summary.isButtonDisabled ? Palette.tertiaryText
+                : summary.hasSummary ? Palette.accent : Palette.secondaryText
+        )
+        .accessibilityLabel(summarizeLabel)
+        .accessibilityIdentifier("reader.bar.summarize")
+    }
+
+    private var summarizeLabel: String {
+        if summary.hasSummary { return "Show summary" }
+        if summary.isTooLong { return "Too long to summarize on this device" }
+        return "Summarize article"
     }
 
     // MARK: Full text

@@ -131,6 +131,13 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
         try modelContext.save()
     }
 
+    func setAISummary(_ summary: String?, id: String) throws {
+        guard let canonical = ItemIdentifier.canonical(id),
+              let article = try articles(withIDs: [canonical])[canonical] else { return }
+        article.aiSummary = summary
+        try modelContext.save()
+    }
+
     func existingIDs(among ids: [String]) throws -> Set<String> {
         let canonical = ids.compactMap(ItemIdentifier.canonical)
         guard !canonical.isEmpty else { return [] }

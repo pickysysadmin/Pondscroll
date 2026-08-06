@@ -38,6 +38,15 @@ nonisolated protocol ArticleStore: Sendable {
     /// article keeps the work already spent extracting it.
     func setExtractedHTML(_ html: String?, id: String) async throws
 
+    /// Caches an Apple Intelligence summary against an article, or clears it
+    /// with nil.
+    ///
+    /// Same shape and same reasoning as `setExtractedHTML` above: not ingest,
+    /// so not part of `upsert`, and `Article.apply` leaves `aiSummary` alone so
+    /// a re-synced article keeps a summary the model already spent time
+    /// generating.
+    func setAISummary(_ summary: String?, id: String) async throws
+
     /// Which of `ids` are already cached. The additive half of Chunk 3's diff:
     /// bodies are fetched only for the ids this doesn't return.
     func existingIDs(among ids: [String]) async throws -> Set<String>

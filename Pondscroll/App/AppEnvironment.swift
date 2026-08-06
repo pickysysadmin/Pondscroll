@@ -82,6 +82,9 @@ final class AppEnvironment {
     let sidebar: SidebarModel
     let articleList: ArticleListModel
     let reader: ArticleReaderModel
+    /// Pane 3's Apple Intelligence summary. Shadows the reader — same one
+    /// instance, pointed at whichever article the reader is showing.
+    let summary: ArticleSummaryModel
     /// The one owner of every persisted setting except the account. Chunk 6
     /// built it for the reader's font; Chunk 7 grew it into the whole Settings
     /// screen and put the iCloud mirror underneath it.
@@ -125,7 +128,8 @@ final class AppEnvironment {
         inMemory: Bool? = nil,
         session: URLSession = .shared,
         cloudSettings: (any KeyValueStoring)? = nil,
-        serviceKeys: (any ServiceKeyStoring)? = nil
+        serviceKeys: (any ServiceKeyStoring)? = nil,
+        summarizer: (any ArticleSummarizing)? = nil
     ) {
         let uiTesting = ProcessInfo.processInfo.arguments.contains(Self.uiTestingArgument)
         self.isUITesting = uiTesting
@@ -218,6 +222,16 @@ final class AppEnvironment {
         self.extraction = extraction
         // Pane 3 marks read on open, through that same queue.
         self.reader = ArticleReaderModel(articles: store, queue: queue, extractor: extraction)
+        // On-device only: `SystemLanguageModel.default` is the model that ships
+        // with the OS, and there is no network call anywhere behind this. The
+        // summarizer is built unconditionally — asking it for `availability` is
+        // what decides whether the button is drawn, and on a simulator or a Mac
+        // with Apple Intelligence off that answer is "no".
+        self.summary = ArticleSummaryModel(
+            articles: store,
+            summarizer: summarizer ?? ArticleSummarizer(),
+            settings: settings
+        )
 
         self.lastSyncedAt = defaults.object(forKey: Self.lastSyncDefaultsKey) as? Date
         if let stored = try? credentialStore.load() {
