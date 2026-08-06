@@ -33,7 +33,7 @@ struct ArticleReaderView: View {
     @State private var isShowingSummary = false
 
     private var model: ArticleReaderModel { environment.reader }
-    private var settings: ReaderSettings { environment.settings }
+    private var settings: AppSettings { environment.settings }
     private var summary: ArticleSummaryModel { environment.summary }
 
     var body: some View {

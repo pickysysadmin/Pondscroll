@@ -88,7 +88,7 @@ final class AppEnvironment {
     /// The one owner of every persisted setting except the account. Chunk 6
     /// built it for the reader's font; Chunk 7 grew it into the whole Settings
     /// screen and put the iCloud mirror underneath it.
-    let settings: ReaderSettings
+    let settings: AppSettings
     /// Full-text extraction, and the Readability library behind it. Settings
     /// reads `extraction.library` for the version row; the reader goes through
     /// `ArticleReaderModel`.
@@ -122,9 +122,24 @@ final class AppEnvironment {
     /// The FreshRSS host, shown at the top of Pane 1.
     var serverHost: String { credentials?.serverURL.host() ?? "No account" }
 
+    /// Where a UI-test run's settings go.
+    ///
+    /// Not `.standard`: the runner launches the real app bundle, so a test that
+    /// drags the font size or flips the theme would otherwise change — and
+    /// leave changed — the developer's own settings, and the next run would
+    /// start from wherever the last one stopped. Wiped at launch, so every
+    /// seeded run begins at the documented defaults.
+    static let uiTestingDefaultsSuite = "ca.fizi.Pondscroll.uitests"
+
+    /// Suppresses the wipe above for the second half of a persistence test —
+    /// change a setting, relaunch with this, confirm it survived. Without it
+    /// there would be no way to tell a setting that persisted from one that was
+    /// never written, because every launch would start clean.
+    static let keepUITestingSettingsArgument = "-PondscrollUITestKeepSettings"
+
     init(
         credentialStore: any CredentialStoring = KeychainCredentialStore(),
-        defaults: UserDefaults = .standard,
+        defaults: UserDefaults? = nil,
         inMemory: Bool? = nil,
         session: URLSession = .shared,
         cloudSettings: (any KeyValueStoring)? = nil,
@@ -134,6 +149,21 @@ final class AppEnvironment {
         let uiTesting = ProcessInfo.processInfo.arguments.contains(Self.uiTestingArgument)
         self.isUITesting = uiTesting
         self.credentialStore = credentialStore
+
+        let resolvedDefaults: UserDefaults
+        if let defaults {
+            resolvedDefaults = defaults
+        } else if uiTesting, let scratch = UserDefaults(suiteName: Self.uiTestingDefaultsSuite) {
+            let keep = ProcessInfo.processInfo.arguments
+                .contains(Self.keepUITestingSettingsArgument)
+            if !keep {
+                scratch.removePersistentDomain(forName: Self.uiTestingDefaultsSuite)
+            }
+            resolvedDefaults = scratch
+        } else {
+            resolvedDefaults = .standard
+        }
+        let defaults = resolvedDefaults
         self.defaults = defaults
         // The real ubiquitous store is a process singleton wired to the app's
         // iCloud container. A test host or a UI-test run that wrote it would
@@ -189,7 +219,7 @@ final class AppEnvironment {
             settingsStorage = local
             cloudControl = nil
         }
-        let settings = ReaderSettings(storage: settingsStorage, cloud: cloudControl)
+        let settings = AppSettings(storage: settingsStorage, cloud: cloudControl)
         self.settings = settings
         // The retention slider feeds exactly this one argument. Changing it
         // later goes through `applyRetention()`, which takes effect at the next
@@ -237,6 +267,27 @@ final class AppEnvironment {
         if let stored = try? credentialStore.load() {
             adopt(stored)
         }
+    }
+
+    // MARK: - UI testing
+
+    /// Seeds the deterministic corpus, when the runner asked for it.
+    ///
+    /// Called from `RootView.task` ahead of `loadFromCache()` rather than from
+    /// `init`, because the store is an actor and `init` isn't async. Both
+    /// arguments are required: `-PondscrollUITesting` is what makes the
+    /// container in-memory and suppresses the launch sync, and seeding an
+    /// on-disk cache would write the developer's real one.
+    func seedUITestFixtureIfRequested() async {
+        guard isUITesting, UITestFixture.isRequested else { return }
+        await UITestFixture.seed(into: store)
+        // Both panes may already have read the store — `ArticleListView`'s
+        // `.task(id: scope)` and this one start together, and whichever wins
+        // decides what is on screen. Reloading here means the seed is what the
+        // user sees whichever order they finished in; neither model observes
+        // SwiftData, by design.
+        await sidebar.load()
+        await articleList.load()
     }
 
     // MARK: - Settings

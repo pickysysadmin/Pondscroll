@@ -28,7 +28,7 @@ final class ArticleSummaryModel {
 
     private let articles: any ArticleStore
     private let summarizer: any ArticleSummarizing
-    private let settings: ReaderSettings
+    private let settings: AppSettings
 
     /// Re-read on every `prepare`, not cached at launch: `modelNotReady`
     /// resolves on its own, and Apple Intelligence can be switched off in
@@ -55,7 +55,7 @@ final class ArticleSummaryModel {
     init(
         articles: any ArticleStore,
         summarizer: any ArticleSummarizing,
-        settings: ReaderSettings
+        settings: AppSettings
     ) {
         self.articles = articles
         self.summarizer = summarizer

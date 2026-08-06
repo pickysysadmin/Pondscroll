@@ -75,14 +75,14 @@ struct ArticleSummaryModelTests {
     private struct Harness {
         let store: SwiftDataStore
         let summarizer: FakeSummarizer
-        let settings: ReaderSettings
+        let settings: AppSettings
         let model: ArticleSummaryModel
     }
 
     private func harness() throws -> Harness {
         let store = try makeTestStore()
         let summarizer = FakeSummarizer()
-        let settings = ReaderSettings(storage: InMemorySettingsStore())
+        let settings = AppSettings(storage: InMemorySettingsStore())
         return Harness(
             store: store,
             summarizer: summarizer,
@@ -218,7 +218,7 @@ struct ArticleSummaryModelTests {
         await harness.model.prepare(article: article, html: article.contentHTML)
 
         await harness.model.summarizeIfNeeded()
-        #expect(harness.summarizer.prompts.last?.instructions == ReaderSettings.defaultAISystemPrompt)
+        #expect(harness.summarizer.prompts.last?.instructions == AppSettings.defaultAISystemPrompt)
 
         harness.settings.aiSystemPrompt = "One sentence only."
         await harness.model.regenerate()

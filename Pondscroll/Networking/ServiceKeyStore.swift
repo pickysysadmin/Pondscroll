@@ -10,7 +10,7 @@ import Security
 ///
 /// **Keychain, never `SettingsStoring`.** Chunk 7 verified four ways that nothing
 /// credential-shaped reaches the key-value store, and an API key is a secret by
-/// exactly the same argument the account password is: `ReaderSettings.Key.synced`
+/// exactly the same argument the account password is: `AppSettings.Key.synced`
 /// is the complete list of what the iCloud mirror carries, and no key belongs on
 /// it.
 ///

@@ -22,13 +22,13 @@ struct CloudSettingsStoreTests {
         let local = InMemorySettingsStore()
         let cloud = FakeKeyValueStore()
         let store: CloudBackedSettingsStore
-        let settings: ReaderSettings
+        let settings: AppSettings
 
         init() {
             let local = self.local
             let store = CloudBackedSettingsStore(local: local, cloud: cloud)
             self.store = store
-            self.settings = ReaderSettings(storage: store, cloud: store)
+            self.settings = AppSettings(storage: store, cloud: store)
         }
     }
 
@@ -42,7 +42,7 @@ struct CloudSettingsStoreTests {
         rig.settings.retentionDays = 5
 
         #expect(rig.cloud.writtenKeys.isEmpty)
-        #expect(rig.local.double(forKey: ReaderSettings.Key.fontSize) == 22)
+        #expect(rig.local.double(forKey: AppSettings.Key.fontSize) == 22)
     }
 
     @Test("With the toggle on, every write lands in both stores")
@@ -55,26 +55,26 @@ struct CloudSettingsStoreTests {
         rig.settings.retentionDays = 5
         rig.settings.setServiceURL("rss-ft.fizi.ca", for: .fiveFilters)
 
-        #expect(rig.cloud.object(forKey: ReaderSettings.Key.fontSize) as? Double == 22)
-        #expect(rig.cloud.object(forKey: ReaderSettings.Key.theme) as? String == "dark")
-        #expect(rig.cloud.object(forKey: ReaderSettings.Key.retentionDays) as? Double == 5)
+        #expect(rig.cloud.object(forKey: AppSettings.Key.fontSize) as? Double == 22)
+        #expect(rig.cloud.object(forKey: AppSettings.Key.theme) as? String == "dark")
+        #expect(rig.cloud.object(forKey: AppSettings.Key.retentionDays) as? Double == 5)
         // The local copy is written too, so a launch with iCloud unreachable
         // still has the last known settings.
-        #expect(rig.local.double(forKey: ReaderSettings.Key.fontSize) == 22)
-        #expect(rig.local.string(forKey: ReaderSettings.Key.serviceURL(.fiveFilters))
+        #expect(rig.local.double(forKey: AppSettings.Key.fontSize) == 22)
+        #expect(rig.local.string(forKey: AppSettings.Key.serviceURL(.fiveFilters))
                 == "https://rss-ft.fizi.ca")
     }
 
     @Test("iCloud wins the read when it has the key")
     func cloudValueWinsOnRead() {
         let rig = Rig()
-        rig.local.setDouble(14, forKey: ReaderSettings.Key.fontSize)
-        rig.cloud.set(26.0, forKey: ReaderSettings.Key.fontSize)
+        rig.local.setDouble(14, forKey: AppSettings.Key.fontSize)
+        rig.cloud.set(26.0, forKey: AppSettings.Key.fontSize)
 
-        #expect(rig.store.double(forKey: ReaderSettings.Key.fontSize) == 14)
+        #expect(rig.store.double(forKey: AppSettings.Key.fontSize) == 14)
 
         rig.store.setCloudEnabled(true)
-        #expect(rig.store.double(forKey: ReaderSettings.Key.fontSize) == 26)
+        #expect(rig.store.double(forKey: AppSettings.Key.fontSize) == 26)
     }
 
     @Test("Switching the toggle on adopts iCloud's values and publishes the rest")
@@ -83,15 +83,15 @@ struct CloudSettingsStoreTests {
         // size iCloud hasn't seen. Neither should lose.
         let rig = Rig()
         rig.settings.fontSize = 23
-        rig.cloud.set(AppTheme.dark.rawValue, forKey: ReaderSettings.Key.theme)
+        rig.cloud.set(AppTheme.dark.rawValue, forKey: AppSettings.Key.theme)
 
         rig.settings.isCloudSyncEnabled = true
 
         #expect(rig.settings.theme == .dark)
         #expect(rig.settings.fontSize == 23)
-        #expect(rig.cloud.object(forKey: ReaderSettings.Key.fontSize) as? Double == 23)
+        #expect(rig.cloud.object(forKey: AppSettings.Key.fontSize) as? Double == 23)
         // The value iCloud already held is not overwritten on the way up.
-        #expect(rig.cloud.object(forKey: ReaderSettings.Key.theme) as? String == "dark")
+        #expect(rig.cloud.object(forKey: AppSettings.Key.theme) as? String == "dark")
     }
 
     @Test("The toggle's own state stays on the device")
@@ -117,8 +117,8 @@ struct CloudSettingsStoreTests {
         rig.settings.isCloudSyncEnabled = false
         rig.settings.fontSize = 15
 
-        #expect(rig.cloud.object(forKey: ReaderSettings.Key.fontSize) as? Double == 22)
-        #expect(rig.local.double(forKey: ReaderSettings.Key.fontSize) == 15)
+        #expect(rig.cloud.object(forKey: AppSettings.Key.fontSize) as? Double == 22)
+        #expect(rig.local.double(forKey: AppSettings.Key.fontSize) == 15)
     }
 
     // MARK: - Credentials
@@ -138,7 +138,7 @@ struct CloudSettingsStoreTests {
             rig.settings.setService(service, enabled: true)
         }
 
-        let allowed = Set(ReaderSettings.Key.synced)
+        let allowed = Set(AppSettings.Key.synced)
         #expect(Set(rig.cloud.writtenKeys).subtracting(allowed).isEmpty)
         #expect(!rig.cloud.keys.isEmpty)
     }
@@ -150,13 +150,13 @@ struct CloudSettingsStoreTests {
         // in either direction. This pins the other half: whatever is added to
         // `Key.synced` later, it can't be a credential without failing here.
         let forbidden = ["password", "passwd", "credential", "token", "auth", "secret"]
-        for key in ReaderSettings.Key.synced {
+        for key in AppSettings.Key.synced {
             let lowered = key.lowercased()
             #expect(!forbidden.contains { lowered.contains($0) }, "Suspicious mirrored key: \(key)")
         }
         // 5 scalars plus a URL and a toggle for each service. A new key has to
         // be added here deliberately.
-        #expect(ReaderSettings.Key.synced.count == 5 + FullTextService.allCases.count * 2)
+        #expect(AppSettings.Key.synced.count == 5 + FullTextService.allCases.count * 2)
     }
 
     @Test("Saving credentials writes nothing to the key-value store")

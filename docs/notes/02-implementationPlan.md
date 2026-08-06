@@ -38,7 +38,7 @@ Single multiplatform target. Swift 6 language mode, strict concurrency.
 
 ```
 Pondscroll/
-├── App/                  PondscrollApp, RootView, AppEnvironment
+├── App/                  PondscrollApp, RootView, AppEnvironment, UITestFixture
 ├── Design/               Typography, Spacing, Palette, GlassStyles
 ├── Networking/           GReaderClient, Endpoints, DTOs, AuthStore, FaviconLoader
 ├── Persistence/          Models (SwiftData), Stores (protocols), SwiftDataStore
@@ -393,10 +393,11 @@ no read-state change. Replace it.
   `Pondscroll.entitlements` sits in the repo unreferenced; setting `CODE_SIGN_ENTITLEMENTS` in
   both app configurations is the whole change once the account can carry it. **The cross-device
   verification above is still owed** and moves to Chunk 10 or to whenever that happens.
-- **The settings type covers the whole app now**, still called `ReaderSettings` and still reached
-  as `environment.settings`. `SettingsStoring` gained `bool`/`setBool`; every accessor returns nil
-  for an unwritten key. A key that must not sync goes to the local store directly, as
-  `CloudBackedSettingsStore.enabledKey` does.
+- **The settings type covers the whole app now** and is reached as `environment.settings`.
+  `SettingsStoring` gained `bool`/`setBool`; every accessor returns nil for an unwritten key. A key
+  that must not sync goes to the local store directly, as `CloudBackedSettingsStore.enabledKey`
+  does. It was called `ReaderSettings` through Chunk 9 and **is `AppSettings` from Chunk 10 on** —
+  the rename this section deferred. `ReaderFontFamily` and `ReaderTypography` keep their names.
 - **Theme is a key on that type** — a persisted, mirrored setting needs the one owner — but it
   reaches neither `ReaderTypography` nor `ReaderDocument`. Applying it is
   `preferredColorScheme` on the `WindowGroup`'s content *and* on the sheet's: it's a preference
@@ -531,7 +532,7 @@ Two things Chunk 7 leaves open for this chunk:
   predates Chunk 7 — reproduced against Chunk 6's committed code with the account sheet — and the
   likely fix is clearing Pane 2's list selection when the reader pops.
 
-Twenty-seven things Chunks 4 through 9 learned the hard way, so this chunk doesn't rediscover them:
+Thirty-three things Chunks 4 through 10 learned the hard way, so nothing rediscovers them:
 
 - **Assert frames, not screenshots, for the rotation case.** An XCUITest screenshot of a landscape device is captured unrotated with black margins and reads exactly like the layout bug being tested for. `app.frame` flipping 834×1210 → 1210×834 is the decisive check.
 - **A selectable `List` row merges its whole subtree into one accessibility element**, taking a nested button's identifier and label with it. Rows carrying a control need `.accessibilityElement(children: .contain)`, and Chunk 4's sidebar rows already do.
@@ -560,10 +561,45 @@ Twenty-seven things Chunks 4 through 9 learned the hard way, so this chunk doesn
 - **AppKit's empty-label finding extends to a plain `Text` in a sheet**, not just to one in a `List` row. Chunk 9's summary rendered visibly and reported `label == ""` on macOS while both simulators reported the full string. The portable measurement is the element's **frame height**, which grows as the text fills — the same trick Chunk 6 used on the reader's paragraph.
 - **Poll on a control's `isEnabled`, not on text, when waiting for async work to finish.** Chunk 9's first attempt waited for a status label to stop saying "Summarizing" — a condition that is instantly true on macOS, where the label is empty — and every assertion after it ran against a half-finished screen while the test still passed. A button that is disabled for exactly the duration of the work is a signal every platform reports.
 - **A simulator inherits the Mac's Apple Intelligence.** With the feature on for the host, both simulators reported `available` and generated real on-device summaries. Don't assume a system model is un-driveable there the way `WKWebView` is un-driveable from the unit-test target.
+- **`-UIPreferredContentSizeCategoryName` silently ignores a name it doesn't recognise.** The valid values are the `UICTContentSizeCategory…` constants — `…AccessibilityXXXL`, not `…AccessibilityExtraExtraExtraLarge`. Chunk 10's first Dynamic Type run passed against an unchanged font size and proved nothing; the tell was a summary measuring 262 points at "AX5" and 3 163 once the name was right. A Dynamic Type test that only asserts existence cannot detect this — assert something that must *change*.
+- **`swipeUp()` on the application element fails outright on macOS** — "Unable to find hit point for Application", because an AppKit application isn't a thing you can put a finger on. Scroll a specific element with `scroll(byDeltaX:deltaY:)` there, and remember two windows may be open at once (the main one and the `Settings` scene), so a search that doesn't know which is frontmost scrolls both.
+- **`XCUIApplication.screenshot()` on macOS captures the whole desktop**, not the app, so a mean-brightness reading says as much about the wallpaper as about the theme. Measure `app.windows.firstMatch.screenshot()`: it moved the light reading from 0.54 to 0.97 against the same 0.13 dark.
+- **A `List` selection binding is a per-platform decision, not a preference.** macOS needs `List(selection:)` so the selection can be cleared when the reader pops — without it the row stays selected, selecting it again isn't a change, and the same article can never be reopened. iOS must *not* have one: there the binding takes the tap and the `NavigationLink` never fires. One `#if os(macOS)` around the `List` itself, with identical content inside.
+- **A UI-test launch is the real app bundle, so it writes the real `UserDefaults`.** A settings test would otherwise change the developer's own font size and leave it changed, and the next run would start from wherever the last one stopped. `AppEnvironment` gives a UI-test launch a scratch suite, wiped unless `-PondscrollUITestKeepSettings` is passed — which is also the only way a persistence test can have a second launch to check.
+- **Seeding a cache after launch races the views that read it.** `RootView`'s `.task` and `ArticleListView`'s `.task(id: scope)` start together, and whichever finishes last decides what is on screen — the first seeded run showed an empty list with a fully populated store behind it. Neither model observes SwiftData by design, so the seed reloads both itself.
+- **AppKit *does* report a `Button`'s accessibility label.** The empty-label finding covers a `Text` in a `List` row, a `Text` in a sheet and the rendered web document — not the bar buttons. All three bars' labels are asserted on every platform.
 
 Live UI tests need credentials, and `#filePath` doesn't help — the UI test bundle runs on the simulator, where the repo doesn't exist. `xcodebuild` forwards host environment variables prefixed `TEST_RUNNER_` into the runner with the prefix stripped, so `TEST_RUNNER_PONDSCROLL_TEST_URL=…` arrives as `PONDSCROLL_TEST_URL`. Any such test must be `.serialized` or the target made non-parallel first — `PondscrollUITests` is still parallelizable, and two workers signing into one shared account is the Chunk 3 race again.
 
 **Verify:** full suite green on iPhone, iPad and Mac.
+
+**As built:**
+
+- **The articles come from a seeded fixture, not from the dev account.** The two
+  honest options were a fixture cache behind the launch argument or a
+  non-parallel target pointed at `rss.fizi.ca`; the fixture won, and the reason
+  is that a *permanent* suite pointed at a shared account marks articles read on
+  every run and has to un-mark them to stay repeatable. `UITestFixture` is
+  seeded by `-PondscrollUITestFixture` alongside `-PondscrollUITesting`, decodes
+  through the same `JSONDecoder` → DTO → `replaceCategories`/`replaceFeeds`/
+  `upsert` path a real sync uses, and costs one seam in the app target plus
+  `UITestFixtureTests` pinning its shape. The suite stays hermetic,
+  parallelizable and offline; live runs against the dev account remain what they
+  have been since Chunk 4 — temporary walkthroughs, deleted after.
+- **A UI-test launch gets a scratch `UserDefaults` suite**,
+  `AppEnvironment.uiTestingDefaultsSuite`, wiped at launch unless
+  `-PondscrollUITestKeepSettings` says otherwise. Without it a settings test
+  would change — and leave changed — the developer's own settings, and every run
+  would start from wherever the last one stopped. The keep argument is what
+  makes a persistence test possible at all.
+- **The macOS already-selected row is fixed**, and the fix is per-platform:
+  `List(selection:)` on macOS only. macOS needs the explicit binding so the
+  selection can be cleared when the reader pops; iOS must *not* have one,
+  because there a selection binding takes the tap and the `NavigationLink` never
+  fires. Verified both ways on all three platforms.
+- **The iCloud cross-device check is still owed and still can't run.** The
+  toggle reports itself unavailable honestly, which is asserted; the entitlement
+  is unchanged.
 
 ---
 
@@ -594,7 +630,7 @@ Despite the file being gitignored, tests never hardcode credentials. The live in
 ## Verification throughout
 
 - Build via `BuildProject`; tests via `RunSomeTests` / `RunAllTests`.
-- **`PondscrollTests` is not parallelizable** in the shared scheme. Xcode's parallel workers run the same test in more than one host process, and the live suites mutate one shared FreshRSS account — two workers toggling the same article race each other and one of them fails. `PondscrollUITests` is left parallelizable.
+- **`PondscrollTests` is not parallelizable** in the shared scheme. Xcode's parallel workers run the same test in more than one host process, and the live suites mutate one shared FreshRSS account — two workers toggling the same article race each other and one of them fails. `PondscrollUITests` is left parallelizable, and Chunk 10 kept it that way by seeding a fixture rather than signing in: verified running five simulator clones at once. On macOS the parallel worker is a process rather than a cloned device, so two tests there would share the one scratch defaults suite — in practice macOS UI tests run serially because there is one app instance per machine, but a future macOS test that both writes a setting and relies on it should not assume otherwise.
 - From Chunk 4 on, every chunk is exercised manually against the test account on at least two platforms. Final checks before a chunk is called done can use the real account where read state isn't mutated.
 - The iPad regression that motivated the project — background, foreground, rotate with an article open — gets checked at Chunk 4, Chunk 6 and Chunk 10.
 

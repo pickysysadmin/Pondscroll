@@ -15,6 +15,9 @@ struct ArticleSummarySheet: View {
 
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.dismiss) private var dismiss
+    /// The sheet is native SwiftUI, so unlike the article body it follows
+    /// Dynamic Type — see `footerRow`.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var model: ArticleSummaryModel { environment.summary }
 
@@ -70,6 +73,27 @@ struct ArticleSummarySheet: View {
                     .accessibilityIdentifier("summary.text")
             }
 
+            footerRow
+        }
+    }
+
+    /// Attribution and the regenerate button, side by side — until they can't
+    /// be.
+    ///
+    /// At an accessibility text size the `HStack` gave each of them about 150
+    /// points of a 370-point sheet, and both became ten-line columns of two
+    /// words a line. The article body escapes this because WebKit never sees
+    /// Dynamic Type at all; this sheet is the one screen in Pondscroll where a
+    /// long piece of generated text meets a scaling font, which is why it is
+    /// the one place that needs the stacked form.
+    @ViewBuilder
+    private var footerRow: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: Spacing.medium) {
+                footer
+                regenerateButton
+            }
+        } else {
             HStack(spacing: Spacing.medium) {
                 footer
                 Spacer(minLength: Spacing.medium)

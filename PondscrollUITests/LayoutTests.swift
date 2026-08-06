@@ -1,0 +1,358 @@
+//
+//  LayoutTests.swift
+//  PondscrollUITests
+//
+
+import XCTest
+
+/// The layout checks: the iPad rotation case that motivated Pondscroll, Dynamic
+/// Type on the chrome, and light versus dark.
+nonisolated final class LayoutTests: XCTestCase {
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    override func tearDown() {
+        #if os(iOS)
+        MainActor.assumeIsolated {
+            XCUIDevice.shared.orientation = .portrait
+        }
+        #endif
+    }
+
+    // MARK: - The regression this project exists for
+
+    /// Background, foreground, rotate — with an article open.
+    ///
+    /// This is the Reeder Classic bug: switching out of and back into the app
+    /// with an article open squished the content to the left as if on an
+    /// iPhone. The plan has it checked at Chunks 4, 6 and 10; this is the first
+    /// time it is pinned by a committed test rather than a walkthrough.
+    ///
+    /// **Frames, never screenshots.** An XCUITest screenshot of a landscape
+    /// device is captured unrotated with black margins down the sides, which
+    /// reads exactly like the bug. `app.frame` flipping is the decisive signal,
+    /// and the body's width against it is the decisive assertion.
+    @MainActor
+    func testIPadKeepsItsLayoutAcrossBackgroundAndRotation() throws {
+        #if os(iOS)
+        try XCTSkipUnless(UITest.isPad, "The rotation regression is an iPad one")
+
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+
+        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        let body = UITest.element("reader.body", in: app)
+        XCTAssertTrue(body.waitForExistence(timeout: 10), "The reader did not open")
+
+        let portrait = app.frame
+        XCTAssertGreaterThan(portrait.height, portrait.width, "Expected to start in portrait")
+        assertReaderFillsTheDetailColumn(app: app, body: body, stage: "portrait, before backgrounding")
+
+        // Out and back in. This alone was enough to break Reeder Classic.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(body.waitForExistence(timeout: 10), "The reader is gone after foregrounding")
+        assertReaderFillsTheDetailColumn(app: app, body: body, stage: "portrait, after foregrounding")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(
+            waitForFrame(of: app, isLandscape: true),
+            "The app never reported a landscape frame — was \(app.frame)"
+        )
+        XCTAssertTrue(body.waitForExistence(timeout: 10), "The reader is gone after rotating")
+        assertReaderFillsTheDetailColumn(app: app, body: body, stage: "landscape")
+        // Pane 1 is still beside it: a split view that collapsed to a stack is
+        // the other half of what the bug looked like.
+        XCTAssertTrue(
+            UITest.element("sidebar.root", in: app).exists,
+            "The sidebar is gone in landscape — the split view collapsed"
+        )
+
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(
+            waitForFrame(of: app, isLandscape: false),
+            "The app never came back to portrait — was \(app.frame)"
+        )
+        assertReaderFillsTheDetailColumn(app: app, body: body, stage: "portrait, after rotating back")
+        #else
+        throw XCTSkip("iOS only")
+        #endif
+    }
+
+    /// The bug's signature is the body laid out at roughly iPhone width inside
+    /// an iPad window, so the assertion is a fraction rather than a number:
+    /// a healthy detail column is about 70% of the window, and the squished one
+    /// was about 30%.
+    @MainActor
+    private func assertReaderFillsTheDetailColumn(
+        app: XCUIApplication,
+        body: XCUIElement,
+        stage: String
+    ) {
+        let window = app.frame
+        let fraction = body.frame.width / window.width
+        if fraction <= 0.5 {
+            UITest.dumpScreenshot("rotation-\(stage.replacingOccurrences(of: " ", with: "-"))")
+        }
+        XCTAssertGreaterThan(
+            fraction,
+            0.5,
+            "\(stage): the reader is \(Int(fraction * 100))% of the window wide "
+            + "(body \(body.frame), window \(window)) — that is the squished layout"
+        )
+    }
+
+    @MainActor
+    private func waitForFrame(of app: XCUIApplication, isLandscape: Bool) -> Bool {
+        for _ in 0..<40 {
+            let frame = app.frame
+            if (frame.width > frame.height) == isLandscape { return true }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return false
+    }
+
+    // MARK: - Dynamic Type
+
+    /// Every bar control survives the largest accessibility text size.
+    ///
+    /// The article body is rendered by `WKWebView` and doesn't see Dynamic Type
+    /// at all — which is exactly why its size is a user setting — but all three
+    /// bars are native SwiftUI and do. What breaks at AX5 is chrome running out
+    /// of the window, so the assertion is containment rather than existence:
+    /// an element can be present in the tree and still be off the screen, which
+    /// is precisely the shape of the macOS defect Chunk 6 found.
+    @MainActor
+    func testBarsSurviveTheLargestTextSize() throws {
+        #if os(iOS)
+        let app = UITest.launch(
+            UITest.seeded,
+            extra: [
+                "-UIPreferredContentSizeCategoryName",
+                "UICTContentSizeCategoryAccessibilityXXXL"
+            ]
+        )
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+
+        for identifier in ["articles.bar.markAllRead", "articles.bar.unread",
+                           "articles.bar.all", "articles.bar.search"] {
+            assertOnScreen(identifier, in: app, context: "Pane 2's bar at AX5")
+        }
+
+        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        XCTAssertTrue(
+            UITest.element("reader.body", in: app).waitForExistence(timeout: 10),
+            "The reader did not open"
+        )
+
+        // The reader's bar has two shapes — five controls where Apple
+        // Intelligence is available, four where it isn't — so the summarize
+        // button is checked only when it is there. A committed test that
+        // assumed either count would be wrong on the other machine.
+        for identifier in ["reader.bar.read", "reader.bar.fullText",
+                           "reader.bar.next", "reader.bar.share"] {
+            assertOnScreen(identifier, in: app, context: "the reader's bar at AX5")
+        }
+        let summarize = UITest.element("reader.bar.summarize", in: app)
+        if summarize.exists {
+            assertOnScreen("reader.bar.summarize", in: app, context: "the reader's bar at AX5")
+        }
+
+        // Pane 1's toolbar is the third bar.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        if UITest.isCompact {
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+        XCTAssertTrue(
+            UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10),
+            "Could not get back to Pane 1"
+        )
+        for identifier in ["sidebar.settings", "sidebar.refresh"] {
+            let element = app.buttons[identifier].firstMatch
+            XCTAssertTrue(element.exists, "\(identifier) is missing from Pane 1's toolbar at AX5")
+            XCTAssertTrue(
+                app.frame.contains(element.frame),
+                "\(identifier) is outside the window at AX5: \(element.frame) in \(app.frame)"
+            )
+        }
+        #else
+        throw XCTSkip("macOS has no Dynamic Type")
+        #endif
+    }
+
+    @MainActor
+    private func assertOnScreen(_ identifier: String, in app: XCUIApplication, context: String) {
+        let element = UITest.element(identifier, in: app)
+        XCTAssertTrue(element.exists, "\(identifier) is missing from \(context)")
+        guard element.exists else { return }
+        XCTAssertTrue(
+            element.isHittable,
+            "\(identifier) is present but unreachable in \(context) — frame \(element.frame)"
+        )
+        XCTAssertTrue(
+            app.frame.contains(element.frame),
+            "\(identifier) is outside the window in \(context): \(element.frame) in \(app.frame)"
+        )
+    }
+
+    /// The summary sheet at the largest accessibility text size.
+    ///
+    /// The one screen in Pondscroll where generated text of unknown length
+    /// meets a scaling font: the article body is rendered by WebKit and never
+    /// sees Dynamic Type, but this sheet is native SwiftUI and does. A summary
+    /// that measured 262 points at the default size measured 3 163 at AX5, so
+    /// "does it still fit" is a real question rather than a formality.
+    ///
+    /// Skipped where Apple Intelligence is unavailable, which is also the
+    /// machine where the bar has four controls instead of five.
+    @MainActor
+    func testSummarySheetIsUsableAtTheLargestTextSize() throws {
+        #if os(iOS)
+        let app = UITest.launch(
+            UITest.seeded,
+            extra: [
+                "-UIPreferredContentSizeCategoryName",
+                "UICTContentSizeCategoryAccessibilityXXXL"
+            ]
+        )
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+
+        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        XCTAssertTrue(
+            UITest.element("reader.body", in: app).waitForExistence(timeout: 15),
+            "The reader did not open"
+        )
+
+        let summarize = UITest.element("reader.bar.summarize", in: app)
+        try XCTSkipUnless(summarize.exists, "Apple Intelligence is unavailable on this machine")
+        try XCTSkipUnless(summarize.isEnabled, "This article is over the summarization threshold")
+        summarize.tap()
+
+        let done = app.buttons["summary.done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 20), "The summary sheet never appeared")
+        // Done sits in the sheet's navigation bar and must not move with the
+        // text however long it gets.
+        XCTAssertTrue(done.isHittable, "Done is unreachable at AX5")
+
+        // Poll on `isEnabled`, never on text: regenerate is disabled for
+        // exactly as long as generation runs, and AppKit reports an empty label
+        // for a `Text` in a sheet. Chunk 9 lost a walkthrough to waiting on a
+        // status string that is always empty on the Mac.
+        let regenerate = UITest.element("summary.regenerate", in: app)
+        XCTAssertTrue(regenerate.waitForExistence(timeout: 20), "No regenerate button")
+        var finished = false
+        for _ in 0..<120 where !finished {
+            if regenerate.isEnabled { finished = true; break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertTrue(finished, "The summary never finished generating")
+
+        let text = UITest.element("summary.text", in: app)
+        XCTAssertTrue(text.exists, "The summary rendered nothing")
+        XCTAssertGreaterThan(text.frame.height, 0, "The summary has no height")
+
+        // The sheet scrolls, so the button below a very long summary is reached
+        // rather than lost — but it does have to be reachable.
+        let sheet = app.scrollViews.firstMatch
+        for _ in 0..<20 where !regenerate.isHittable {
+            UITest.scroll(sheet.exists ? sheet : app, towardsEnd: true)
+        }
+        if !regenerate.isHittable { UITest.dumpScreenshot("summary-ax5") }
+        XCTAssertTrue(
+            regenerate.isHittable,
+            "Regenerate can't be reached at AX5 even after scrolling to the end"
+        )
+        XCTAssertTrue(
+            app.frame.contains(regenerate.frame),
+            "Regenerate is outside the window at AX5: \(regenerate.frame) in \(app.frame)"
+        )
+        #else
+        throw XCTSkip("macOS has no Dynamic Type")
+        #endif
+    }
+
+    // MARK: - Light and dark
+
+    /// The theme picker actually changes what is on screen, in both directions.
+    ///
+    /// Measured, because nothing about a colour reaches the accessibility tree:
+    /// the app's own screenshot drawn into a 1×1 context gives a mean
+    /// brightness, and light-versus-dark becomes a number. Both readings are
+    /// taken of the same screen, one after the other in one launch, so nothing
+    /// but the theme differs between them.
+    @MainActor
+    func testThemeSwitchesBetweenLightAndDark() throws {
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+
+        let dark = try brightness(after: "Dark", in: app)
+        let light = try brightness(after: "Light", in: app)
+
+        XCTAssertGreaterThan(
+            light,
+            dark + 0.1,
+            "Light (\(String(format: "%.3f", light))) is not meaningfully brighter than "
+            + "dark (\(String(format: "%.3f", dark))) — the theme setting isn't reaching the app"
+        )
+    }
+
+    /// A theme chosen in Settings survives a relaunch.
+    ///
+    /// The second launch carries `-PondscrollUITestKeepSettings`, which is what
+    /// stops the scratch defaults suite being wiped. Without it every launch
+    /// starts clean and a persistence test could never fail.
+    @MainActor
+    func testThemeSurvivesRelaunch() throws {
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+
+        let dark = try brightness(after: "Dark", in: app)
+        app.terminate()
+
+        let relaunched = UITest.launch(UITest.seeded, extra: [UITest.keepSettings])
+        XCTAssertTrue(UITest.openArticleList(in: relaunched), "Pane 2 did not appear on relaunch")
+        XCTAssertTrue(UITest.waitForSeededRows(in: relaunched), "The fixture seeded no rows")
+
+        let afterRelaunch = try XCTUnwrap(
+            UITest.meanBrightness(of: relaunched),
+            "Could not measure the relaunched app"
+        )
+        XCTAssertLessThan(
+            afterRelaunch,
+            dark + 0.1,
+            "The app came back light after being set to dark — the theme didn't persist"
+        )
+    }
+
+    /// Picks a theme in Settings, closes it, and measures.
+    @MainActor
+    private func brightness(after theme: String, in app: XCUIApplication) throws -> Double {
+        XCTAssertTrue(UITest.openSettings(in: app), "Settings did not open")
+        XCTAssertTrue(
+            UITest.scrollTo("settings.appearance.theme", in: app),
+            "The theme picker never appeared"
+        )
+        let segment = UITest.element("settings.appearance.theme", in: app)
+            .descendants(matching: .any)[theme].firstMatch
+        XCTAssertTrue(segment.waitForExistence(timeout: 5), "No \(theme) segment in the theme picker")
+        segment.tap()
+        XCTAssertTrue(UITest.closeSettings(in: app), "Settings did not close")
+
+        // The window redraws asynchronously; a measurement taken in the same
+        // run loop turn reads the old theme.
+        Thread.sleep(forTimeInterval: 1.5)
+        let value = try XCTUnwrap(
+            UITest.meanBrightness(of: app),
+            "Could not measure the app after choosing \(theme)"
+        )
+        print("[UITest] mean brightness with \(theme): \(String(format: "%.3f", value))")
+        return value
+    }
+}

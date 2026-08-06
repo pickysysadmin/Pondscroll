@@ -1199,3 +1199,164 @@ reader already fetched, and is written back through `ArticleStore.setAISummary(_
 - The temporary walkthrough was deleted, same as Chunks 4–8. `-parallel-testing-enabled NO` and
   `TEST_RUNNER_`-prefixed variables are still what make a live UI test usable, and *"Application
   failed preflight checks … Busy"* still wanted a simulator reboot rather than a re-run this time.
+
+---
+
+## Chunk 10 — UI tests and polish ✅ 2026-08-05
+
+**Landed** — a permanent XCUITest suite that can actually open an article, the macOS
+already-selected-row defect fixed, and the deferred rename done.
+
+| File | Contents |
+|---|---|
+| `App/UITestFixture.swift` | The seeded corpus: 3 categories, 5 feeds, 120 articles over 10 days |
+| `PondscrollUITests/UITestSupport.swift` | Launch, query, scroll, settings and measurement helpers |
+| `PondscrollUITests/NavigationTests.swift` | Three panes, sticky read, scope selection, the reopen defect |
+| `PondscrollUITests/LayoutTests.swift` | iPad background/foreground/rotate, Dynamic Type, light/dark |
+| `PondscrollUITests/AccessibilityTests.swift` | VoiceOver labels across all three bars |
+| `PondscrollUITests/SettingsRoundTripTests.swift` | A setting written, relaunched and reset; the iCloud toggle |
+| `PondscrollUITests/PerformanceTests.swift` | Scroll, scope switch and reader round trip against 120 articles |
+| `PondscrollTests/UITestFixtureTests.swift` | Pins the corpus shape the UI tests assert against |
+
+`Features/Settings/ReaderSettings.swift` became `AppSettings.swift`. `AppEnvironment` gained
+`seedUITestFixtureIfRequested()` and a scratch `UserDefaults` suite for UI-test launches.
+`ArticleListView` gained a macOS-only `List(selection:)`. `ArticleSummarySheet`'s footer row stacks
+at accessibility text sizes.
+
+**The decision this chunk had to make first: where the articles come from**
+
+**A seeded fixture behind a second launch argument, not the dev account.** Both options were real —
+seed a hermetic cache, or make `PondscrollUITests` non-parallelizable and point it at `rss.fizi.ca`
+the way `PondscrollTests` is pointed. The fixture won on one argument: these tests are *permanent*.
+A permanent suite pointed at a shared FreshRSS user marks articles read on every run, so every run
+has to un-mark them to stay repeatable; it needs the network; it inherits the Chunk 3 race that made
+the unit target serial; and it fails on a fresh clone with no credentials. Chunks 4–9 deleted their
+live walkthroughs for exactly those reasons, and a committed test has the problem permanently rather
+than for an afternoon.
+
+What it cost: a seam that didn't exist. `-PondscrollUITestFixture`, passed alongside
+`-PondscrollUITesting`, makes `RootView`'s task call `AppEnvironment.seedUITestFixtureIfRequested()`
+before the cache is read. The payloads are generated JSON decoded through the *same*
+`JSONDecoder` → `TagListDTO`/`SubscriptionListDTO`/`ItemsDTO` →
+`replaceCategories`/`replaceFeeds`/`upsert` path a real sync uses, so the fixture can't drift away
+from the mapping the app runs, and `UITestFixtureTests` pins its shape from the unit target — the UI
+target can't import the app, so `UITest.Fixture` restates the numbers and that suite is what stops
+the two disagreeing. What it also cost: the fixture is not real sync. Real sync is still only
+exercised by `SyncEngineTests`, `SyncLiveTests` and the temporary live walkthrough below.
+
+Dates are relative to launch and strictly in the past, so `TODAY` and `YESTERDAY` are real group
+headers. No feed carries an `iconUrl`, which means `FaviconLoader` never fetches — the run cannot
+reach the network at all — and Pane 1's fallback icon is on screen for every row, which is the one
+path live data has never covered.
+
+**The macOS already-selected row — fixed, and the fix is per-platform**
+
+Reproduced by `testReopeningTheSameRowPushesTheReaderAgain` before anything was changed: the reader
+opened on the first click and the second click did nothing. Without an explicit `selection:` binding
+a `List` still tracks a selection, it just doesn't tell anyone, and re-selecting the row the reader
+was last opened from isn't a change.
+
+Adding `List(selection: $selectedRow)` and clearing it when `path` empties fixed macOS **and broke
+every row tap on iOS** — the binding takes the tap there and the `NavigationLink` never fires. So
+the binding is `#if os(macOS)` around the `List` itself, with identical content inside. Both halves
+were verified by running the same test on all three platforms in both configurations. It predates
+Chunk 7 and was macOS `List` semantics, exactly as the plan guessed.
+
+**The Dynamic Type test that tested nothing**
+
+`-UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityExtraExtraExtraLarge` is
+not a category name. UIKit ignored it silently, the run passed, and the fonts were at their default
+size throughout. The tell was the summary sheet: 262 points tall at "AX5". With
+`UICTContentSizeCategoryAccessibilityXXXL` the same summary measured 3 163 points. A Dynamic Type
+test that only asserts existence cannot detect this — it has to assert something that must change.
+
+At the real AX5 the sheet's `ScrollView` held everything and nothing was clipped, but the footer and
+the regenerate button shared an `HStack` and each got about 150 points of a 370-point sheet — two
+ten-line columns of two words a line. They stack vertically at accessibility sizes now.
+`testSummarySheetIsUsableAtTheLargestTextSize` covers it, skipping where Apple Intelligence is
+absent.
+
+**Both shapes of the reader's bar, without assuming either**
+
+Apple Intelligence is on for this Mac, so all three platforms report five controls today and a fresh
+checkout may report four. Every test that touches the bar asserts the four that are always there and
+treats `reader.bar.summarize` as conditional — and where it is absent, checks that
+`reader.summarize.unavailable` is absent too, since a message belonging to a control that isn't
+drawn would be worse than the control. The suite prints which shape it saw.
+
+**Verified**
+
+- Builds clean, zero Swift warnings: macOS, iPhone 17 Pro, iPad Pro 11-inch (M5).
+- 375 unit tests pass on all three (4 new). 24 UI tests, with per-platform skips: 4 skipped on
+  macOS (Dynamic Type ×2, rotation, iOS row labels), 1 on iPhone (rotation), none on iPad.
+- **Parallel-safe, and left parallelizable.** The full iPhone suite ran across five simulator
+  clones at once and passed; nothing in it touches the network or a shared account.
+- **The iPad regression, pinned at last.** `testIPadKeepsItsLayoutAcrossBackgroundAndRotation`
+  opens an article, presses Home, reactivates, rotates to landscape and back, and asserts at each
+  stage that the reader's body is more than half the window wide. Frames, never screenshots — a
+  landscape screenshot is captured unrotated with black margins and reads exactly like the bug.
+  A healthy detail column measures about 73% of the window; the squished layout measured about 30%.
+- **Light and dark, measured.** The theme picker is driven through Settings and the app's window is
+  screenshotted into a 1×1 context: 0.14 dark against 0.97 light on macOS, 0.09/0.96 on iPhone,
+  0.05/0.97 on iPad. `testThemeSurvivesRelaunch` relaunches with `-PondscrollUITestKeepSettings` and
+  confirms it comes back dark.
+- **Performance, against 120 articles.** Per operation, Mac / iPhone / iPad: a swipe through the
+  list 0.70 / 2.67 / 2.71 s, a scope switch 3.15 / 5.27 / 3.43 s, a reader round trip
+  6.21 / 6.67 / 6.56 s. These are harness-dominated and the ceilings sit at roughly double the
+  slowest — they are regression tripwires, not frame-rate measurements. Nothing felt slow.
+- **Live against `rss.fizi.ca` on all three**, as a temporary walkthrough since deleted: sync, real
+  feeds and articles, the reader with real HTML, sticky read holding, the same row reopening, and
+  Settings in dark and light. The iCloud toggle reported `enabled: false, value: 0` on a real launch
+  — honest, as it should be.
+- **The dev account was restored.** One article read per platform, three in total, each marked
+  unread again. Final check: 69 items in the reading list, 69 unread, 0 read — Ars 36, Krebs 10,
+  BleepingComputer 23. Identical to the state Chunk 9 left.
+
+**The rename Chunk 7 deferred**
+
+`ReaderSettings` → `AppSettings`, with the file and the test suite. It stopped being the reader's the
+moment Chunk 7 put the theme, the retention slider and the AI prompt on it. `ReaderFontFamily` and
+`ReaderTypography` keep their names, because those really are the reader's.
+
+**Still owed, and still can't run: the iCloud cross-device check**
+
+`CloudBackedSettingsStore` is written and unit-tested, `Pondscroll.entitlements` sits in the repo
+unreferenced, and `com.apple.developer.ubiquity-kvstore-identifier` still fails signing on a personal
+development team. Nothing was attempted. What *is* asserted, on a UI-test launch and confirmed on a
+real one, is that the toggle is disabled and off rather than offering a sync it cannot do. Setting
+`CODE_SIGN_ENTITLEMENTS` in both app configurations remains the whole change once the account can
+carry it.
+
+**Polish considered and deliberately not done**
+
+- **The reader's header doesn't scroll away with the body.** It is native SwiftUI above the web
+  view, which is what makes its text a real accessibility element on all three platforms; making it
+  scroll means injecting it into the document and giving that up. Chunk 6 made that trade knowingly
+  and it still holds.
+- **`Palette.sidebarBackground` stays unused.** The system sidebar material is Liquid Glass and
+  painting over it opts the chrome out.
+
+**Testing notes**
+
+- **`swipeUp()` on the application element fails outright on macOS** — "Unable to find hit point for
+  Application". Scroll a specific element with `scroll(byDeltaX:deltaY:)` there. And two windows can
+  be open at once, the main one and the `Settings` scene, so a search that doesn't know which is
+  frontmost scrolls both.
+- **`XCUIApplication.screenshot()` on macOS captures the whole desktop**, not the app. The first
+  theme measurement read 0.13 against 0.54 with Xcode and a terminal behind the window;
+  `app.windows.firstMatch.screenshot()` moved the light reading to 0.97.
+- **Seeding after launch races the panes.** `RootView`'s `.task` and `ArticleListView`'s
+  `.task(id: scope)` start together, and the first seeded run showed an empty list with a fully
+  populated store behind it. Neither model observes SwiftData by design, so the seed reloads both
+  itself.
+- **A UI-test launch is the real app bundle and writes the real `UserDefaults`** unless given a
+  scratch suite. It has one now, wiped at launch unless `-PondscrollUITestKeepSettings` is passed —
+  which is also the only way a persistence test gets a second launch worth checking.
+- **AppKit does report a `Button`'s accessibility label.** The empty-label finding covers a `Text`
+  in a `List` row, a `Text` in a sheet and the rendered web document, not the bar buttons — so all
+  three bars' labels are asserted on every platform, and only the article *row* labels are iOS-only.
+- **Rows are addressed by predicate**, `identifier BEGINSWITH 'articles.row.'`, rather than by
+  transcribing long-form ids into the test target. `element(boundBy:).identifier` gives the first
+  row's id, which is what the sticky-read and reopen tests then hold on to.
+- **"Application failed preflight checks … Busy"** wanted a simulator reboot twice this chunk, and
+  a plain re-run never once.

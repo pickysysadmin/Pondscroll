@@ -1,5 +1,5 @@
 //
-//  ReaderSettings.swift
+//  AppSettings.swift
 //  Pondscroll
 //
 
@@ -162,14 +162,20 @@ nonisolated struct FullTextServiceSetting: Equatable, Sendable {
 /// same type rather than starting a second one — the appearance section, the
 /// retention slider, the service URLs, the AI prompt and the iCloud mirror all
 /// need one owner, and view-local `@AppStorage` is neither injectable nor
-/// mirrorable. The name is Chunk 6's; the scope is now app-wide.
+/// mirrorable.
+///
+/// It was called `ReaderSettings` through Chunks 6–9, which stopped being true
+/// the moment Chunk 7 put the theme, the retention slider and the AI prompt on
+/// it. Chunk 10 renamed it, which is the whole of that change — the type, the
+/// file and the test suite. `ReaderFontFamily` and `ReaderTypography` keep
+/// their names, because those really are the reader's.
 ///
 /// **Credentials are not here and must never be.** They go to the Keychain via
 /// `CredentialStore`, which has no reference to `SettingsStoring` in either
 /// direction — the iCloud mirror below writes exactly the keys listed in `Key`.
 @MainActor
 @Observable
-final class ReaderSettings {
+final class AppSettings {
 
     nonisolated static let defaultFontSize: Double = 17
     /// Small enough to be dense, large enough to be an accessibility setting in
@@ -223,7 +229,7 @@ final class ReaderSettings {
     /// range — or a slider bound directly to it — can't produce unreadable body
     /// text. The re-entrant assignment runs `didSet` again and persists the
     /// clamped value, which is the one worth keeping.
-    var fontSize: Double = ReaderSettings.defaultFontSize {
+    var fontSize: Double = AppSettings.defaultFontSize {
         didSet {
             let clamped = Self.clamp(fontSize)
             guard clamped == fontSize else {
@@ -330,7 +336,7 @@ final class ReaderSettings {
 
     // MARK: AI
 
-    var aiSystemPrompt: String = ReaderSettings.defaultAISystemPrompt {
+    var aiSystemPrompt: String = AppSettings.defaultAISystemPrompt {
         didSet { storage.setString(aiSystemPrompt, forKey: Key.aiSystemPrompt) }
     }
 

@@ -98,7 +98,7 @@ nonisolated struct KeyValueSettingsStore: SettingsStoring, @unchecked Sendable {
 }
 
 /// What the iCloud toggle drives, separate from `SettingsStoring` so
-/// `ReaderSettings` can hold one reference and still not know how the mirror
+/// `AppSettings` can hold one reference and still not know how the mirror
 /// works.
 nonisolated protocol CloudSettingsSyncing: AnyObject, Sendable {
     var isCloudEnabled: Bool { get }
@@ -117,7 +117,7 @@ nonisolated protocol CloudSettingsSyncing: AnyObject, Sendable {
 /// local copy is still written on every read-back so a launch with iCloud
 /// unreachable has the last known value.
 ///
-/// **Only `ReaderSettings.Key` values pass through here.** Credentials go to the
+/// **Only `AppSettings.Key` values pass through here.** Credentials go to the
 /// Keychain through `CredentialStore` and have no path to this type — nothing in
 /// `Networking/` references `SettingsStoring` at all.
 nonisolated final class CloudBackedSettingsStore: SettingsStoring, CloudSettingsSyncing, @unchecked Sendable {

@@ -93,6 +93,9 @@ struct RootView: View {
             .preferredColorScheme(environment.settings.theme.colorScheme)
         }
         .task {
+            // Before the cache is read, not after: the fixture *is* the cache
+            // for a seeded UI-test run, and a no-op for every other launch.
+            await environment.seedUITestFixtureIfRequested()
             // Cache first, so the sidebar is populated before the network is
             // asked for anything.
             await environment.loadFromCache()

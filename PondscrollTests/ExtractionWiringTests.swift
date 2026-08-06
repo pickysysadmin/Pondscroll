@@ -75,7 +75,7 @@ struct ExtractedHTMLStoreTests {
 @MainActor
 struct ExtractionSourceTests {
 
-    private func extractor(_ settings: ReaderSettings) -> FullTextExtractor {
+    private func extractor(_ settings: AppSettings) -> FullTextExtractor {
         FullTextExtractor(
             library: ReadabilityLibrary(
                 catalogue: FakeReadabilityCatalogue(
@@ -190,7 +190,7 @@ struct ServiceKeyStoreTests {
     @MainActor
     func keysAreNotSettings() throws {
         let recorded = FakeKeyValueStore()
-        let settings = ReaderSettings(
+        let settings = AppSettings(
             storage: KeyValueSettingsStore(store: recorded),
             cloud: nil
         )
@@ -205,7 +205,7 @@ struct ServiceKeyStoreTests {
             let leaf = written.split(separator: ".").last.map(String.init) ?? written
             #expect(!secrets.contains(leaf.lowercased()))
         }
-        #expect(ReaderSettings.Key.synced.allSatisfy { key in
+        #expect(AppSettings.Key.synced.allSatisfy { key in
             !secrets.contains(key.split(separator: ".").last.map(String.init)?.lowercased() ?? "")
         })
     }

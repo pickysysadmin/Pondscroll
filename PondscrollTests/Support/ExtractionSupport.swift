@@ -93,8 +93,8 @@ nonisolated final class InMemoryServiceKeyStore: ServiceKeyStoring, @unchecked S
 func makeSettings(
     services: [FullTextService: String] = [:],
     storage: InMemorySettingsStore = InMemorySettingsStore()
-) -> ReaderSettings {
-    let settings = ReaderSettings(storage: storage)
+) -> AppSettings {
+    let settings = AppSettings(storage: storage)
     for (service, url) in services {
         settings.setServiceURL(url, for: service)
         settings.setService(service, enabled: true)

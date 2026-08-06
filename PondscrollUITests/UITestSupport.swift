@@ -1,0 +1,314 @@
+//
+//  UITestSupport.swift
+//  PondscrollUITests
+//
+
+import XCTest
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Shared launch and query helpers for the whole UI-test target.
+///
+/// **Where the articles come from.** Every test here launches with
+/// `-PondscrollUITesting` — in-memory container, no account, no launch sync —
+/// and the ones that need something to open add `-PondscrollUITestFixture`,
+/// which seeds a deterministic corpus through the app's own DTO-mapping path.
+/// No test in this target touches the network or the shared dev account, so the
+/// target stays parallelizable and a fresh clone runs it offline.
+///
+/// The rejected alternative was making this target serial and pointing it at
+/// `rss.fizi.ca` the way `PondscrollTests` does. See `UITestFixture` in the app
+/// target for why.
+enum UITest {
+
+    static let base = ["-PondscrollUITesting"]
+    static let seeded = base + ["-PondscrollUITestFixture"]
+    /// Second launch of a persistence test: keeps what the first one wrote.
+    static let keepSettings = "-PondscrollUITestKeepSettings"
+
+    /// The corpus's shape, mirrored from `UITestFixture`. The two are pinned
+    /// against each other by `FixtureTests.testFixtureSeedsWhatItClaims`, so a
+    /// change on one side fails loudly rather than skewing every assertion.
+    enum Fixture {
+        static let daysCovered = 10
+        static let articlesPerDay = 12
+        static let articleCount = daysCovered * articlesPerDay
+        static let readArticleCount = 12
+        static let unreadArticleCount = articleCount - readArticleCount
+        static let feedCount = 5
+        /// `Empty Shelf` has no feeds; the other two do.
+        static let categoryCount = 3
+    }
+
+    // MARK: - Launch
+
+    @MainActor
+    static func launch(_ arguments: [String] = base, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += arguments + extra
+        app.launch()
+        return app
+    }
+
+    /// iPhone collapses the split into a stack, so only one column is on screen
+    /// at a time. iPad and Mac show both.
+    @MainActor
+    static var isCompact: Bool {
+        #if canImport(UIKit)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
+
+    @MainActor
+    static var isPad: Bool {
+        #if canImport(UIKit)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        false
+        #endif
+    }
+
+    // MARK: - Queries
+
+    /// `descendants(matching: .any)`, always.
+    ///
+    /// A plain `app.buttons[…]` misses a control whose element type changes with
+    /// state — Chunk 8's full-text control is a `Button` with no service
+    /// configured and something else with one, and AppKit exposes those as
+    /// different types.
+    @MainActor
+    static func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)[identifier]
+    }
+
+    /// Everything whose identifier starts with a prefix, in tree order.
+    ///
+    /// Article rows carry the article's long-form id, so a test that wants "the
+    /// first row" asks for it this way rather than transcribing hex.
+    @MainActor
+    static func elements(
+        startingWith prefix: String,
+        in app: XCUIApplication
+    ) -> XCUIElementQuery {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+    }
+
+    @MainActor
+    static func articleRows(in app: XCUIApplication) -> XCUIElementQuery {
+        elements(startingWith: "articles.row.", in: app)
+    }
+
+    // MARK: - Navigation
+
+    /// Gets Pane 2 on screen from a launch, whichever platform this is.
+    ///
+    /// The phone starts on Pane 1 with nothing pushed — `RootView` launches with
+    /// a nil selection on purpose — so it needs one tap; the iPad and the Mac
+    /// already show the detail column.
+    @discardableResult
+    @MainActor
+    static func openArticleList(in app: XCUIApplication) -> Bool {
+        let sidebar = element("sidebar.root", in: app)
+        guard sidebar.waitForExistence(timeout: 20) else { return false }
+
+        if isCompact {
+            let unread = element("sidebar.row.all", in: app)
+            guard unread.waitForExistence(timeout: 10) else { return false }
+            unread.tap()
+        }
+        return element("articles.root", in: app).waitForExistence(timeout: 10)
+    }
+
+    /// Waits until the seeded rows are actually in the list.
+    ///
+    /// A `List` is lazy, so this is "the first screenful exists", not "all 120
+    /// do" — which is the only thing any platform will report.
+    @MainActor
+    static func waitForSeededRows(in app: XCUIApplication, timeout: TimeInterval = 20) -> Bool {
+        let firstRow = articleRows(in: app).firstMatch
+        return firstRow.waitForExistence(timeout: timeout)
+    }
+
+    /// One scroll gesture, in whatever form this platform has one.
+    ///
+    /// `swipeUp()` on the application element is fine on iOS and fails outright
+    /// on macOS — "Unable to find hit point for Application" — because an
+    /// AppKit application isn't a thing you can put a finger on. AppKit gets
+    /// `scroll(byDeltaX:deltaY:)` on a scroll view instead.
+    ///
+    /// `towardsEnd` moves *through* the content, which is a swipe up on iOS and
+    /// a negative wheel delta on macOS.
+    @MainActor
+    static func scroll(_ element: XCUIElement, towardsEnd: Bool) {
+        #if os(macOS)
+        element.scroll(byDeltaX: 0, deltaY: towardsEnd ? -180 : 180)
+        #else
+        if towardsEnd { element.swipeUp() } else { element.swipeDown() }
+        #endif
+    }
+
+    /// The scrollable things on screen, most likely first.
+    ///
+    /// macOS may have two windows open at once — the main one and the `Settings`
+    /// scene — and which of their scroll views comes back first isn't
+    /// something a test can assume, so a search scrolls all of them. Scrolling
+    /// a background window's list costs nothing.
+    @MainActor
+    private static func scrollables(in app: XCUIApplication) -> [XCUIElement] {
+        #if os(macOS)
+        let views = app.scrollViews.allElementsBoundByIndex
+        return views.isEmpty ? app.tables.allElementsBoundByIndex : views
+        #else
+        return [app]
+        #endif
+    }
+
+    /// Scrolls until an identifier resolves, or gives up.
+    ///
+    /// A `Form` and a `List` are both lazy in *both* directions: a row outside
+    /// the fold doesn't exist rather than being merely offscreen. Searches down
+    /// first, then back up past the start, because Settings' sections sit on
+    /// both sides of the initial viewport — Chunk 8's Full Text section is
+    /// above the services section, and a search that only went one way found
+    /// one and lost the other.
+    @MainActor
+    static func scrollTo(
+        _ identifier: String,
+        in app: XCUIApplication,
+        attempts: Int = 8
+    ) -> Bool {
+        let target = element(identifier, in: app)
+        if target.exists { return true }
+
+        for towardsEnd in [true, false] {
+            for _ in 0..<(towardsEnd ? attempts : attempts * 2) {
+                for scrollable in scrollables(in: app) {
+                    scroll(scrollable, towardsEnd: towardsEnd)
+                }
+                if target.exists { return true }
+            }
+        }
+        return target.exists
+    }
+
+    // MARK: - Settings
+
+    /// Opens Settings, whichever way this platform presents it.
+    ///
+    /// iOS puts a gear in Pane 1's toolbar and presents a sheet; macOS draws no
+    /// gear at all — `ToolbarItem(placement: .navigation)` resolves into the
+    /// unified window toolbar beside Pane 2's title — and gets a `Settings`
+    /// scene on ⌘, instead.
+    @discardableResult
+    @MainActor
+    static func openSettings(in app: XCUIApplication) -> Bool {
+        #if os(macOS)
+        app.typeKey(",", modifierFlags: .command)
+        #else
+        // Pane 1 has to be on screen for its toolbar to be, and on the phone
+        // that may mean coming back from Pane 2.
+        if isCompact, !element("sidebar.root", in: app).exists {
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+        // `.firstMatch`: a toolbar button's identifier matches both the button
+        // and its image.
+        let gear = app.buttons["sidebar.settings"].firstMatch
+        guard gear.waitForExistence(timeout: 10) else { return false }
+        gear.tap()
+        #endif
+        return element("settings.root", in: app).waitForExistence(timeout: 10)
+    }
+
+    /// Closes Settings and waits for the app proper to be back.
+    ///
+    /// macOS closes the Settings *window* by its own close button rather than
+    /// with ⌘W: ⌘W closes whichever window is key, and a mistimed one closed the
+    /// main window instead — after which the app relaunches with no windows and
+    /// every query comes back empty.
+    @discardableResult
+    @MainActor
+    static func closeSettings(in app: XCUIApplication) -> Bool {
+        #if os(macOS)
+        let window = app.windows["Settings"]
+        if window.exists {
+            window.buttons[XCUIIdentifierCloseWindow].click()
+        }
+        #else
+        let done = app.buttons["settings.done"].firstMatch
+        if done.exists { done.tap() }
+        #endif
+        return element("sidebar.root", in: app).waitForExistence(timeout: 10)
+            || element("articles.root", in: app).waitForExistence(timeout: 10)
+    }
+
+    // MARK: - Diagnosis
+
+    /// Writes a screenshot to `NSTemporaryDirectory()` and returns its path.
+    ///
+    /// Four chunks running, this has been the fastest way to settle "is the
+    /// layout really broken?" — reach for it early. Needs no permission the
+    /// runner hasn't already got, which is what makes it work where a shell
+    /// screen capture doesn't.
+    @MainActor
+    @discardableResult
+    static func dumpScreenshot(_ name: String) -> String? {
+        let data = XCUIScreen.main.screenshot().pngRepresentation
+        let url = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("pondscroll-\(name).png")
+        do {
+            try data.write(to: url)
+            print("[UITest] screenshot: \(url.path)")
+            return url.path
+        } catch {
+            print("[UITest] screenshot failed: \(error)")
+            return nil
+        }
+    }
+
+    /// The app's mean brightness, 0–1.
+    ///
+    /// Nothing else about a theme change is assertable: colours aren't exposed
+    /// through the accessibility tree at all, so light-versus-dark has to become
+    /// a number. Drawing the screenshot into a 1×1 context is what averages it.
+    ///
+    /// The app's *window* rather than the screen, because on macOS
+    /// `XCUIScreen.main.screenshot()` — and `XCUIApplication.screenshot()` with
+    /// it — captures the whole desktop, so the reading would say as much about
+    /// the wallpaper and whatever else is open as about the theme.
+    @MainActor
+    static func meanBrightness(of app: XCUIApplication) -> Double? {
+        #if os(macOS)
+        let window = app.windows.firstMatch
+        let screenshot = window.exists ? window.screenshot() : app.screenshot()
+        #else
+        let screenshot = app.screenshot()
+        #endif
+        #if canImport(UIKit)
+        guard let cgImage = screenshot.image.cgImage else { return nil }
+        #else
+        guard let cgImage = screenshot.image
+            .cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        #endif
+
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        guard let context = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        // Rec. 601 luma, which is close enough to perceived brightness for a
+        // comparison between two runs of the same screen.
+        let luma = 0.299 * Double(pixel[0]) + 0.587 * Double(pixel[1]) + 0.114 * Double(pixel[2])
+        return luma / 255
+    }
+}

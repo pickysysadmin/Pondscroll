@@ -29,6 +29,15 @@ struct ArticleListView: View {
     @State private var isSearching = false
     @State private var isConfirmingMarkAll = false
     @FocusState private var isSearchFocused: Bool
+    /// The `List`'s own selection, held explicitly so it can be cleared.
+    ///
+    /// Without a binding here the `List` still tracks a selection — it just
+    /// doesn't tell anyone — and on macOS that made the reader unopenable a
+    /// second time: close it, click the same row, and nothing happened, because
+    /// the row was still selected and selecting it again is not a change. A
+    /// different row opened normally, which is what made it look like a data
+    /// bug rather than a `List` one. Cleared below whenever the stack empties.
+    @State private var selectedRow: String?
 
     private var model: ArticleListModel { environment.articleList }
 
@@ -45,23 +54,7 @@ struct ArticleListView: View {
     var body: some View {
         @Bindable var model = environment.articleList
 
-        List {
-            headerSection(searchText: $model.searchText)
-
-            ForEach(model.groups) { group in
-                Section {
-                    ForEach(group.articles) { article in
-                        row(article)
-                    }
-                } header: {
-                    Text(group.title)
-                        .font(Typography.dateHeader)
-                        .foregroundStyle(Palette.tertiaryText)
-                        .textCase(nil)
-                        .accessibilityIdentifier("articles.group")
-                }
-            }
-        }
+        list(searchText: $model.searchText, groups: model.groups)
         .listStyle(.plain)
         // Chunk 4's launch test asserts on this identifier. It stays on the
         // `List` itself so it exists with an empty cache too.
@@ -111,6 +104,12 @@ struct ArticleListView: View {
             // open, so the list is re-read either way.
             if let opened = newPath.last {
                 model.open(opened)
+            } else {
+                // The reader popped. Dropping the selection is what lets the
+                // same row be clicked again — see `selectedRow`. The row stays
+                // highlighted regardless, because sticky read paints it through
+                // `listRowBackground` rather than through selection.
+                selectedRow = nil
             }
             Task { await reload() }
         }
@@ -119,6 +118,57 @@ struct ArticleListView: View {
             // longer today. Re-grouping re-reads the clock.
             guard phase == .active else { return }
             Task { await model.load() }
+        }
+    }
+
+    // MARK: - The list
+
+    /// The one place the two platforms genuinely differ.
+    ///
+    /// macOS needs an explicit selection binding, because without one the
+    /// `List` keeps a selection nobody can clear and re-clicking the row the
+    /// reader was last opened from does nothing at all. iOS must *not* have
+    /// one: a selection binding there takes the tap for selection and the
+    /// `NavigationLink` never fires, which trades a Mac-only defect for an
+    /// everywhere-else one. Verified both ways on all three platforms.
+    ///
+    /// Everything inside is identical, so the rows themselves stay one code
+    /// path.
+    @ViewBuilder
+    private func list(
+        searchText: Binding<String>,
+        groups: [ArticleGroup]
+    ) -> some View {
+        #if os(macOS)
+        List(selection: $selectedRow) {
+            listContent(searchText: searchText, groups: groups)
+        }
+        #else
+        List {
+            listContent(searchText: searchText, groups: groups)
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func listContent(
+        searchText: Binding<String>,
+        groups: [ArticleGroup]
+    ) -> some View {
+        headerSection(searchText: searchText)
+
+        ForEach(groups) { group in
+            Section {
+                ForEach(group.articles) { article in
+                    row(article)
+                }
+            } header: {
+                Text(group.title)
+                    .font(Typography.dateHeader)
+                    .foregroundStyle(Palette.tertiaryText)
+                    .textCase(nil)
+                    .accessibilityIdentifier("articles.group")
+            }
         }
     }
 

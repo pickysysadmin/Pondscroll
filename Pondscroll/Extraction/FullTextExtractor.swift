@@ -34,14 +34,14 @@ final class FullTextExtractor: FullTextExtracting {
     /// extractor.
     let library: ReadabilityLibrary
 
-    private let settings: ReaderSettings
+    private let settings: AppSettings
     private let keys: any ServiceKeyStoring
     private let session: URLSession
     private let local: LocalReadabilityExtractor
 
     init(
         library: ReadabilityLibrary,
-        settings: ReaderSettings,
+        settings: AppSettings,
         keys: any ServiceKeyStoring = KeychainServiceKeyStore(),
         session: URLSession = .shared
     ) {

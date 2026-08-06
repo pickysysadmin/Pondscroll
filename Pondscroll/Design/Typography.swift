@@ -45,7 +45,7 @@ nonisolated enum Typography {
     // MARK: Reader (Pane 3)
     //
     // Header chrome only. The article *body* is rendered by WebKit from
-    // `ReaderDocument`'s CSS and sized by `ReaderSettings` — it doesn't see
+    // `ReaderDocument`'s CSS and sized by `AppSettings` — it doesn't see
     // these, and it doesn't see Dynamic Type either, which is why its size is a
     // user setting in the first place.
 

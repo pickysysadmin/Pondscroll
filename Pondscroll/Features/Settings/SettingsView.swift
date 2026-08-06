@@ -39,7 +39,7 @@ struct SettingsView: View {
     @State private var readabilityMessage: String?
     @State private var isCheckingReadability = false
 
-    private var settings: ReaderSettings { environment.settings }
+    private var settings: AppSettings { environment.settings }
 
     /// The pruner owns the range; the slider only renders it.
     private static let retentionBounds =
@@ -99,7 +99,7 @@ struct SettingsView: View {
 
     // MARK: - Appearance
 
-    private func appearanceSection(_ settings: Bindable<ReaderSettings>) -> some View {
+    private func appearanceSection(_ settings: Bindable<AppSettings>) -> some View {
         Section {
             Picker("Theme", selection: settings.theme) {
                 ForEach(AppTheme.allCases) { theme in
@@ -164,7 +164,7 @@ struct SettingsView: View {
 
     // MARK: - Cache
 
-    private func cacheSection(_ settings: Bindable<ReaderSettings>) -> some View {
+    private func cacheSection(_ settings: Bindable<AppSettings>) -> some View {
         Section {
             VStack(alignment: .leading, spacing: Spacing.small) {
                 Text(retentionLabel)
@@ -442,7 +442,7 @@ struct SettingsView: View {
 
     // MARK: - AI
 
-    private func aiSection(_ settings: Bindable<ReaderSettings>) -> some View {
+    private func aiSection(_ settings: Bindable<AppSettings>) -> some View {
         Section {
             TextEditor(text: settings.aiSystemPrompt)
                 .frame(minHeight: 110)
@@ -463,7 +463,7 @@ struct SettingsView: View {
 
     // MARK: - iCloud
 
-    private func cloudSection(_ settings: Bindable<ReaderSettings>) -> some View {
+    private func cloudSection(_ settings: Bindable<AppSettings>) -> some View {
         Section {
             Toggle("Sync Settings with iCloud", isOn: settings.isCloudSyncEnabled)
                 .disabled(!settings.wrappedValue.isCloudSyncAvailable)
