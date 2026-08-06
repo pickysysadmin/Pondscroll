@@ -1384,3 +1384,24 @@ cache behind**, because it launches without `-PondscrollUITesting` precisely so 
 drive a real sync. This Mac and both simulators are signed into the dev account with its
 articles cached, and a rebuild launches straight into it. Committed tests never do this —
 they are hermetic on the fixture.
+
+### Addendum — `ServiceKeyStoreTests` leaked a Keychain item per run
+
+Found in the same pass, running `security dump-keychain` to confirm nothing
+credential-shaped was left on the machine. Eleven items had accumulated under
+`ca.fizi.Pondscroll.tests.<UUID>`, one per test run that reached `perService` —
+which wrote a key and never took it back out.
+
+The per-run service name is what hid it. It exists so a failed run can't leave state
+a later run reads, and it does that job — but a name that is never reused means
+anything left under it is unreachable litter rather than a test that starts failing.
+Isolation and cleanup are separate obligations; the suite had the first and not the
+second.
+
+Every test in that suite now `defer`s a `clear(_:)` that removes *every*
+`FullTextService`'s key rather than only the one it wrote, so adding a line to a test
+can't quietly reintroduce this. Confirmed by count: eleven before a run, eleven after,
+where it used to be twelve.
+
+The eleven already on this machine hold the literal string `one` and are removed by
+hand; nothing in the repo creates them any more.

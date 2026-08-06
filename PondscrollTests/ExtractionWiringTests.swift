@@ -145,13 +145,30 @@ struct ServiceKeyStoreTests {
 
     /// A per-run service string, so a failed run can't leave an item behind that
     /// the next one reads.
+    ///
+    /// **The isolation that buys is also a leak**, and every test here has to
+    /// pair it with `clear(_:)`. The service name is never reused, so anything
+    /// left under it is unreachable litter in the login keychain rather than
+    /// state a later run would trip over — which is why it went unnoticed until
+    /// a `dump-keychain` after Chunk 10 found eleven of them, one per run that
+    /// had reached `perService`.
     private func store() -> KeychainServiceKeyStore {
         KeychainServiceKeyStore(service: "ca.fizi.Pondscroll.tests.\(UUID().uuidString)")
+    }
+
+    /// Removes every service's key, not just the one a test wrote. A test that
+    /// clears only what it set stops being self-cleaning the moment someone
+    /// adds a line to it.
+    private func clear(_ store: KeychainServiceKeyStore) {
+        for service in FullTextService.allCases {
+            try? store.setKey(nil, for: service)
+        }
     }
 
     @Test("A key round-trips through the Keychain")
     func roundTrips() throws {
         let store = store()
+        defer { clear(store) }
         #expect(!store.hasKey(for: .fiveFilters))
 
         try store.setKey("s3cret", for: .fiveFilters)
@@ -169,6 +186,7 @@ struct ServiceKeyStoreTests {
     @Test("An empty string removes the key rather than storing one")
     func emptyClears() throws {
         let store = store()
+        defer { clear(store) }
         try store.setKey("s3cret", for: .fiveFilters)
         try store.setKey("   ", for: .fiveFilters)
         #expect(!store.hasKey(for: .fiveFilters))
@@ -177,6 +195,9 @@ struct ServiceKeyStoreTests {
     @Test("Keys are per service and don't bleed across")
     func perService() throws {
         let store = store()
+        // This is the one that leaked: it writes a key and, before Chunk 10,
+        // never took it back out.
+        defer { clear(store) }
         try store.setKey("one", for: .fiveFilters)
         #expect(store.key(for: .mercury) == nil)
         #expect(!store.hasKey(for: .readabilityJS))
