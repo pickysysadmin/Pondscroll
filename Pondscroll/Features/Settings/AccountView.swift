@@ -47,7 +47,7 @@ struct AccountView: View {
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("account.address")
 
-                    TextField("Username", text: $username)
+                    TextField("Username (Case-sensitive)", text: $username)
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         #endif
@@ -59,7 +59,7 @@ struct AccountView: View {
                 } header: {
                     Text("FreshRSS")
                 } footer: {
-                    Text("Pondscroll only talks to servers over https. The password is the API password from FreshRSS's profile page, not your web login.")
+                    Text("The password is the API password from FreshRSS's profile page, not your web login. SSL/TLS is required.")
                 }
 
                 if let errorMessage {
