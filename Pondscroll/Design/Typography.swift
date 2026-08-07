@@ -144,16 +144,38 @@ nonisolated struct ListTypography: Equatable, Sendable {
         .system(size: (fontSize + offset) * dynamicTypeScale, weight: weight, design: family.design)
     }
 
+    /// What the grey metadata roles measure at the default size, and how much
+    /// of the user's adjustment they take from there.
+    ///
+    /// The offsets above hold every role a fixed distance from the base, which
+    /// is right for the headline and wrong for the labels beside it: the source,
+    /// time and date header reach 7pt at the bottom of the range, which is
+    /// unreadable and buys nothing, because shrinking *them* is not what fits a
+    /// long title on one line. They follow at a quarter of the rate instead, so
+    /// a user reaching for smaller text gets shorter headlines with the chrome
+    /// around them intact — 10.75pt at size 12, 14.75pt at size 28.
+    ///
+    /// A quarter and not a third because 0.25 is exact in binary: the sizes come
+    /// out as round numbers a test can compare a `Font` against.
+    private static let metadataSize: Double = AppSettings.defaultListFontSize - 5
+    private static let metadataRate: Double = 0.25
+
+    private func metadataFont(_ weight: Font.Weight = .regular) -> Font {
+        let size = Self.metadataSize
+            + (fontSize - AppSettings.defaultListFontSize) * Self.metadataRate
+        return .system(size: size * dynamicTypeScale, weight: weight, design: family.design)
+    }
+
     /// The selected category or feed name at the top of the list.
     var listTitle: Font { font(17, .bold) }
     /// "6 Unread Items" beneath the list title.
     var listSubtitle: Font { font(-2) }
     /// "TODAY", "MONDAY, JULY 13, 2026" — date group headers.
-    var dateHeader: Font { font(-5, .semibold) }
+    var dateHeader: Font { metadataFont(.semibold) }
     /// Source name above an article title, rendered uppercase.
-    var articleSource: Font { font(-5) }
+    var articleSource: Font { metadataFont() }
     /// Publish time, right-aligned on the article row.
-    var articleTime: Font { font(-5) }
+    var articleTime: Font { metadataFont() }
     /// The article headline in the list.
     var articleTitle: Font { font(3) }
 }

@@ -80,6 +80,12 @@ struct ArticleListView: View {
         .navigationTitle(title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        // The row insets below only reach as far as the rows. The gap between
+        // the title block and the first date header is the `List`'s own section
+        // spacing — around 30pt of it on a phone, which is what made the top of
+        // this pane read as empty. iOS-only: there is no such modifier on macOS,
+        // where the default is already tight.
+        .listSectionSpacing(Spacing.tight)
         #endif
         .navigationDestination(for: String.self) { id in
             ArticleReaderView(articleID: id, path: $path)
@@ -185,6 +191,7 @@ struct ArticleListView: View {
                     .font(typography.dateHeader)
                     .foregroundStyle(Palette.tertiaryText)
                     .textCase(nil)
+                    .listRowInsets(Self.groupHeaderInsets)
                     .accessibilityIdentifier("articles.group")
             }
         }
@@ -217,11 +224,40 @@ struct ArticleListView: View {
                         .padding(.top, Spacing.small)
                 }
             }
-            .padding(.vertical, Spacing.small)
+            .listRowInsets(Self.headerInsets)
             .listRowSeparator(.hidden)
             .selectionDisabled()
         }
     }
+
+    // MARK: - Row metrics
+
+    /// Every row in this pane sets its own insets, because the default ones are
+    /// built for a settings list rather than a dense feed: a plain `List` gives
+    /// each row roughly 11pt above and below, so two headlines sit 30pt apart
+    /// and the title block ends a full gap short of the first date header. The
+    /// three constants below are one vertical rhythm, and they share a leading
+    /// edge so the title, the date headers and the rows stay aligned — which is
+    /// the reason they're set together rather than only where a gap was
+    /// complained about.
+    private static let headerInsets = EdgeInsets(
+        top: Spacing.small,
+        leading: Spacing.large,
+        bottom: Spacing.tight,
+        trailing: Spacing.large
+    )
+    private static let groupHeaderInsets = EdgeInsets(
+        top: Spacing.small,
+        leading: Spacing.large,
+        bottom: Spacing.tight,
+        trailing: Spacing.large
+    )
+    private static let rowInsets = EdgeInsets(
+        top: Spacing.small,
+        leading: Spacing.large,
+        bottom: Spacing.small,
+        trailing: Spacing.large
+    )
 
     private var title: String {
         switch scope {
@@ -317,11 +353,11 @@ struct ArticleListView: View {
                     Spacer(minLength: 0)
                 }
             }
-            .padding(.vertical, Spacing.tight)
             .contentShape(.rect)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityLabel(for: article))
         }
+        .listRowInsets(Self.rowInsets)
         .listRowSeparator(.hidden)
         // The sticky article stays highlighted on return from the reader, which
         // is the visible half of "stays visible and selected".

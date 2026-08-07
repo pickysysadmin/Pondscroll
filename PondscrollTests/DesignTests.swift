@@ -87,14 +87,37 @@ struct DesignTests {
         #expect(typography.articleTitle == .system(size: 34.5, weight: .regular, design: .default))
     }
 
-    /// Offsets, not ratios: the gap between the headline and its source is the
-    /// same at both ends of the range.
+    /// Offsets, not ratios: the headline keeps its distance from the base at
+    /// both ends of the range.
     @Test("Roles keep their distance from the base at any size")
     func listOffsetsAreConstant() {
         for size in [AppSettings.fontSizeRange.lowerBound, AppSettings.fontSizeRange.upperBound] {
             let typography = ListTypography(fontSize: size, family: .system)
             #expect(typography.articleTitle == .system(size: size + 3, weight: .regular, design: .default))
-            #expect(typography.articleSource == .system(size: size - 5, weight: .regular, design: .default))
         }
+    }
+
+    /// The grey roles are the exception: they follow the user's size at a
+    /// quarter of the rate, so the bottom of the range shrinks headlines without
+    /// taking the source, time and date headers down to 7pt with them.
+    @Test("Metadata roles scale slower than the headline")
+    func listMetadataScalesSlowly() {
+        let smallest = ListTypography(fontSize: AppSettings.fontSizeRange.lowerBound, family: .system)
+        let largest = ListTypography(fontSize: AppSettings.fontSizeRange.upperBound, family: .system)
+
+        #expect(smallest.articleSource == .system(size: 10.75, weight: .regular, design: .default))
+        #expect(smallest.articleTime == .system(size: 10.75, weight: .regular, design: .default))
+        #expect(smallest.dateHeader == .system(size: 10.75, weight: .semibold, design: .default))
+        #expect(largest.articleSource == .system(size: 14.75, weight: .regular, design: .default))
+        #expect(largest.dateHeader == .system(size: 14.75, weight: .semibold, design: .default))
+    }
+
+    /// Dynamic Type still multiplies what the slower rate produced — the two
+    /// compose on the grey roles exactly as they do on the headline.
+    @Test("Dynamic Type still reaches the metadata roles")
+    func listMetadataFoldsInDynamicType() {
+        let typography = ListTypography(fontSize: 17, family: .system, dynamicTypeScale: 1.5)
+
+        #expect(typography.articleSource == .system(size: 18, weight: .regular, design: .default))
     }
 }
