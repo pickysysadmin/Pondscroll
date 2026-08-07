@@ -276,6 +276,19 @@ struct AppSettingsTests {
         #expect(AppIcon(alternateIconName: "AppIconRetired") == .dark)
     }
 
+    @Test("The icon picker reads in the same order as the theme picker")
+    func appIconCasesRunLightToDark() {
+        // The two segmented pickers sit one above the other and share the words
+        // "Light" and "Dark". `allCases` is what orders the segments, so this is
+        // the only thing holding them in the same order — and reordering an enum
+        // is the kind of edit that looks free.
+        #expect(AppIcon.allCases == [.light, .dark])
+        #expect(Array(AppTheme.allCases.map(\.displayName).suffix(2)) == ["Light", "Dark"])
+        // Second, not first: the default is dark, and the order is about the
+        // picker above it rather than about which case ships.
+        #expect(AppSettings(storage: InMemorySettingsStore()).appIcon == .dark)
+    }
+
     @Test("The app icon choice is mirrored to iCloud")
     func appIconKeyIsSynced() {
         #expect(AppSettings.Key.synced.contains(AppSettings.Key.appIcon))

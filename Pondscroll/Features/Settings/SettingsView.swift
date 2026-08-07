@@ -102,26 +102,47 @@ struct SettingsView: View {
 
     private func appearanceSection(_ settings: Bindable<AppSettings>) -> some View {
         Section {
-            Picker("Theme", selection: settings.theme) {
-                ForEach(AppTheme.allCases) { theme in
-                    Text(theme.displayName).tag(theme)
+            // Two segmented pickers of near-identical words — "Light" and
+            // "Dark" appear in both — so each needs its own name on screen. A
+            // `Picker` label is the obvious place for it and the wrong one: a
+            // segmented picker in a `Form` hides its label on iOS, which is
+            // where both of these are read. `Spacing.small` above the control is
+            // the retention slider's arrangement, not a new one.
+            VStack(alignment: .leading, spacing: Spacing.small) {
+                Text("App Theme")
+                    .foregroundStyle(Palette.primaryText)
+
+                Picker("App Theme", selection: settings.theme) {
+                    ForEach(AppTheme.allCases) { theme in
+                        Text(theme.displayName).tag(theme)
+                    }
                 }
+                // Kept as the picker's label rather than deleted, so VoiceOver
+                // still announces which of the two this is; `labelsHidden` drops
+                // it from the screen only, and stops macOS drawing it twice.
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("settings.appearance.theme")
             }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("settings.appearance.theme")
 
             // Only where there is something to apply it to. macOS has no
             // alternate-icon API — see `AppIconChanger` — so the row is absent
             // there rather than present and inert. The value is still stored and
             // still mirrored, so a Mac never drops an iPhone's choice.
             if AppIconChanger.isSupported {
-                Picker("App Icon", selection: settings.appIcon) {
-                    ForEach(AppIcon.allCases) { icon in
-                        Text(icon.displayName).tag(icon)
+                VStack(alignment: .leading, spacing: Spacing.small) {
+                    Text("Icon Theme")
+                        .foregroundStyle(Palette.primaryText)
+
+                    Picker("Icon Theme", selection: settings.appIcon) {
+                        ForEach(AppIcon.allCases) { icon in
+                            Text(icon.displayName).tag(icon)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("settings.appearance.appIcon")
                 }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("settings.appearance.appIcon")
             }
         } header: {
             Text("Appearance")

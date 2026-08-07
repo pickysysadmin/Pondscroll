@@ -120,9 +120,13 @@ nonisolated enum AppTheme: String, CaseIterable, Identifiable, Sendable {
 /// the system's answer is per-device and this setting mirrors through iCloud.
 /// `AppIconChanger` is what reconciles the two, and it is the only thing that
 /// touches UIKit — this enum stays as testable as `AppTheme`.
+/// **Case order is the on-screen order**, and it is Light before Dark to match
+/// the theme picker sat directly above it — the two read as one control if their
+/// shared words don't line up. It is deliberately not default-first: `dark` is
+/// the default and comes second.
 nonisolated enum AppIcon: String, CaseIterable, Identifiable, Sendable {
-    case dark
     case light
+    case dark
 
     var id: String { rawValue }
 

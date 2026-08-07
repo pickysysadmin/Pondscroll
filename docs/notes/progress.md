@@ -1743,3 +1743,23 @@ there so a new synced key has to be added deliberately.
 
 Both platforms build clean. 407 unit tests, 30 macOS UI tests, iOS UI tests green on
 iPhone 17 Pro.
+
+#### Addendum — the two pickers needed naming
+
+Shipped with the theme picker and the icon picker stacked under one "Appearance" header
+and no labels between them, which read as `Automatic|Light|Dark` above `Dark|Light` with
+nothing saying what either was. A segmented `Picker` in a `Form` hides its label on iOS,
+so the labels were there in the code and invisible on the only platform that draws both.
+
+Each picker now sits in a `VStack` under a `Text` — "App Theme" and "Icon Theme" — which
+is the retention slider's arrangement rather than a new one. **The `Picker` keeps its
+label and gains `.labelsHidden()`** instead of losing it: hiding is visual only, so
+VoiceOver still announces which of the two it is, and macOS stops drawing the name twice.
+
+`AppIcon`'s cases were reordered to Light before Dark so the shared words line up with
+the theme picker above. The default is still `.dark`, which now means the default is the
+*second* case — `appIconCasesRunLightToDark` pins both facts, because reordering an enum
+looks free and this one is load-bearing twice over.
+
+408 unit tests. Both platforms screenshotted: iOS shows both rows, macOS shows App Theme
+alone with the short footer.
