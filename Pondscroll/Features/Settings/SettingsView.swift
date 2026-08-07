@@ -24,8 +24,8 @@ struct SettingsView: View {
     @State private var serviceDrafts: [FullTextService: String] = [:]
     @State private var serviceErrors: [FullTextService: String] = [:]
     @State private var isShowingAccount = false
-    /// Deleting the cache is not undoable and a mistap is one row away from
-    /// "Change Account", so it goes through an alert that names what goes.
+    /// Deleting the cache is not undoable, so it goes through an alert that
+    /// names what goes.
     @State private var isConfirmingRemoval = false
 
     /// Typed key, never a loaded one. **Nothing here ever reads a stored key
@@ -99,14 +99,17 @@ struct SettingsView: View {
                     .lineLimit(1)
                     .accessibilityIdentifier("settings.account.username")
             }
-            Button(environment.needsAccount ? "Sign In" : "Change Account") {
-                isShowingAccount = true
-            }
-            .accessibilityIdentifier("settings.account.change")
-
-            // Absent rather than disabled when there is no account: there would
-            // be nothing to remove, and the sign-in sheet is already up.
-            if !environment.needsAccount {
+            // Signing in is offered only when there is no account. Switching
+            // servers goes through Remove Account first, on purpose: a
+            // straight swap would leave one server's cached articles under
+            // another's credentials, and removal is the one path that clears
+            // them.
+            if environment.needsAccount {
+                Button("Sign In") {
+                    isShowingAccount = true
+                }
+                .accessibilityIdentifier("settings.account.signIn")
+            } else {
                 Button("Remove Account", role: .destructive) {
                     isConfirmingRemoval = true
                 }
@@ -115,7 +118,7 @@ struct SettingsView: View {
         } header: {
             Text("Account")
         } footer: {
-            Text("Removing the account deletes everything cached on this device. Your settings and any service API keys are kept.")
+            Text("Removing the account deletes everything cached on this device. Your settings and any service API keys are kept. SSL/TLS is required.")
         }
     }
 
@@ -168,9 +171,12 @@ struct SettingsView: View {
         } header: {
             Text("Appearance")
         } footer: {
-            Text(AppIconChanger.isSupported
-                 ? "Theme applies to the whole app, including the reader. Changing the app icon shows a system alert — that comes from iOS and can't be turned off."
-                 : "Theme applies to the whole app, including the reader.")
+            // What a theme picker does needs no explaining. The icon alert
+            // does: it's a system prompt the app can't suppress, and without a
+            // word here it reads as a bug.
+            if AppIconChanger.isSupported {
+                Text("Changing the app icon shows a system alert — that comes from iOS and can't be turned off.")
+            }
         }
     }
 
@@ -191,28 +197,8 @@ struct SettingsView: View {
         } header: {
             Text("Cache")
         } footer: {
-            Text(retentionFooter)
+            Text("This setting controls how long read articles are cached on device after being read.")
         }
-    }
-
-    /// Says what the setting *deletes*, which the slider's footer never did.
-    ///
-    /// The old text listed two things that don't happen and left the reader to
-    /// infer the one that does — a large part of why the control read as inert.
-    private var retentionFooter: String {
-        let base = switch settings.retentionPolicy {
-        case .always:
-            "Read articles are kept on this device indefinitely."
-        case .never:
-            "Read articles are deleted at the next sync."
-        case let policy:
-            "Read articles are deleted once \(policy.displayName.lowercased()) has passed since you read them."
-        }
-
-        return base + " Unread articles are never deleted, whatever this is set to, "
-            + "and a change takes effect at the next sync rather than immediately. "
-            + "Pondscroll can only fill this window back as far as your server still "
-            + "has the articles — anything you read before installing it may not reappear."
     }
 
     // MARK: - Full text
@@ -252,7 +238,7 @@ struct SettingsView: View {
         } header: {
             Text("Full Text")
         } footer: {
-            Text("Article extraction runs on this device. Updates are checked only when you ask, and a download is verified against its published SHA-256 before it replaces anything.")
+            Text("Library used for on-device full text extraction. Can be rolled back to bundled version if needed.")
         }
         .task { await loadReadabilityStatus() }
     }
@@ -336,7 +322,7 @@ struct SettingsView: View {
         } header: {
             Text("Supplemental Services")
         } footer: {
-            Text("Optional self-hosted extractors, used when on-device extraction isn't enough. https:// only.")
+            Text("Optional self-hosted full text extractors. SSL/TLS is required.")
         }
     }
 
@@ -511,9 +497,7 @@ struct SettingsView: View {
         } header: {
             Text("iCloud")
         } footer: {
-            Text(settings.wrappedValue.isCloudSyncAvailable
-                 ? "Appearance, cache, service and summary settings sync to your other devices. Your server password stays in the Keychain and is never written to iCloud key-value storage."
-                 : "Unavailable: this build carries no iCloud entitlement, or no iCloud account is signed in on this device.")
+            Text("Coming soon...")
         }
     }
 
