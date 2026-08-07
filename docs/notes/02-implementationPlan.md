@@ -780,6 +780,159 @@ still there; set Never, sync, confirm it is gone and the unread set is untouched
 
 ---
 
+### Issue 25 — Reading progress meter
+
+How far through the article the reader is, drawn along the bottom bar. The issue's screenshot
+marks three candidates — a hairline under the top toolbar, and the top and bottom rims of the
+bottom glass capsule — and asks for the bar first, because it costs no vertical space.
+
+The measurement and the placement are separable, and the plan treats them that way: the model
+gets a fraction, the view decides where to draw it. If the capsule reads badly on a real device,
+moving the meter to the toolbar is a change to `ArticleReaderView` alone.
+
+#### The body is a `WKWebView`, so there is no scroll offset to read
+
+Chunk 6 put the article in a `WKWebView`, and `ArticleReaderView`'s own header says nothing
+tracks scroll offset. That is still true, and this issue is the first thing that needs it.
+
+**`webView.scrollView` is not the answer.** It exists on iOS only; on macOS the scroll view is
+private AppKit and `WKWebView` exposes nothing equivalent. KVO on `contentOffset` would mean one
+code path that works and one that cannot be written — the same trap `ArticleReaderView` describes
+for `ToolbarItemPlacement.bottomBar`, which is why the bar is a `safeAreaInset` instead.
+
+**A JS scroll listener talking to a `WKScriptMessageHandler` is identical on both platforms.**
+One script, one handler, no `#if`. That is the deciding argument; it is also the only approach
+that survives on the Mac at all.
+
+#### The script belongs in `ReaderDocument`, and is injected as a `WKUserScript`
+
+`ReaderDocument` already owns every line of CSS and JS the reader runs — `html` and
+`styleScript`. A third entry point, `progressScript`, keeps that true and keeps the string
+`nonisolated` and testable.
+
+It is **not** baked into `html`. Injected as a `WKUserScript` at `.atDocumentEnd` on the
+configuration in `ArticleWebView.makeWebView`, it re-runs on every navigation for free — which
+means the full-text toggle's reload gets it without `html` changing shape and without
+`ReaderDocumentTests` learning anything new.
+
+```js
+(function () {
+  var pending = false;
+  function report() {
+    pending = false;
+    var span = document.documentElement.scrollHeight - window.innerHeight;
+    var value = span > 0 ? window.scrollY / span : -1;
+    window.webkit.messageHandlers.<name>.postMessage(Math.max(-1, Math.min(1, value)));
+  }
+  function schedule() {
+    if (pending) { return; }
+    pending = true;
+    requestAnimationFrame(report);
+  }
+  window.addEventListener('scroll', schedule, { passive: true });
+  window.addEventListener('resize', schedule);
+  new ResizeObserver(schedule).observe(document.body);
+  report();
+})();
+```
+
+Four things in there are load-bearing:
+
+- **`-1` is the sentinel for "nothing to scroll"**, mapped to `nil` in Swift and drawn as no
+  meter at all. It cannot be `0` or `1`; both are legitimate positions.
+- **`requestAnimationFrame` throttling.** A raw `scroll` listener posts a message per event, and
+  every one of those crosses into Swift and touches an `@Observable` the view reads. One per
+  frame is the ceiling that matters.
+- **`ResizeObserver` on `body`, not just `scroll`.** `scrollHeight` moves after the document is
+  parsed — images finish loading, and a font-size tap reflows the whole article without
+  producing a single scroll event. Without this the fraction is stale until the next drag, which
+  is exactly when it is being looked at.
+- **The clamp.** Rubber-banding puts `scrollY` below zero and past `span` at both ends on iOS.
+
+**The handler name must be one Swift constant read by both sides.** If the name in the script and
+the name in `add(_:name:)` drift apart, `messageHandlers.<name>` is `undefined`, the JS throws
+into a console nobody is watching, and Swift sees silence — a meter that never moves and no error
+anywhere. Interpolating a single `static let` into the script removes the failure mode rather
+than testing for it.
+
+#### Wiring
+
+**`ArticleWebView`** gains an `onProgress: (Double?) -> Void` property, re-assigned onto the
+coordinator in `sync` — the struct is rebuilt on every SwiftUI update, so a closure captured once
+in `makeCoordinator` goes stale.
+
+The `Coordinator` conforms to `WKScriptMessageHandler`. **It must not capture the web view.**
+`WKUserContentController` retains its handlers strongly and the configuration is retained by the
+web view; a handler that holds the web view back closes the cycle and leaks one `WKWebView` per
+article opened. Holding the model is fine — `ArticleReaderModel` is app-scoped, built once in
+`AppEnvironment`.
+
+**The reset happens in `sync`, at the `loadHTMLString` call.** That is the one place that already
+knows a reload is starting, and it is the only place that needs to know: clearing the fraction
+there means the meter is blank from the first frame of the new document instead of showing the
+last article's position until `.atDocumentEnd` fires. Resetting in `ArticleReaderModel.open`
+instead would need the same line in `toggleFullText` and `extract` as well, and would still leave
+the gap.
+
+**`ArticleReaderModel`** gains `private(set) var scrollProgress: Double?` and a setter that
+clamps and maps the sentinel. `nil` means "not scrollable, or not yet measured", which is the
+state the view hides on.
+
+#### Drawing it
+
+An `.overlay(alignment: .bottom)` on `bottomBar`, added **after** `.glassEffect` and before the
+outer padding:
+
+```swift
+private var progressMeter: some View {
+    GeometryReader { proxy in
+        Palette.accent
+            .frame(width: proxy.size.width * fraction)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .frame(height: 3)
+    .clipShape(.capsule)
+    .padding(.horizontal, Spacing.small)
+    .padding(.bottom, Spacing.tight)
+}
+```
+
+**The horizontal inset is what avoids clipping the parent.** The obvious spelling — overlay the
+full width and `.clipShape(.capsule)` the bar so the meter's ends follow the corners — puts a
+clip on a glass-effect view, and glass renders from what is behind it. Insetting by
+`Spacing.small` keeps the meter clear of the capsule's curve, so nothing but the meter is
+clipped, and the meter's own capsule shape rounds its ends.
+
+**No animation on the fraction.** Scroll already arrives at frame rate; an implicit animation on
+top of it only adds lag between the thumb and the line.
+
+#### Accessibility
+
+The meter is a real element, not decoration: `"Reading progress"` as the label, the percentage as
+the value, `reader.progress` as the identifier.
+
+Two things to check rather than assume. Adding an element inside the bar changes VoiceOver's swipe
+order, and `AccessibilityTests` walks it. And the bar deliberately carries no container
+identifier — one there would overwrite every button's, the defect Chunk 5 found in Pane 2 — so
+confirm the overlay's identifier lands on the overlay and not on the bar.
+
+#### Tests
+
+- `ArticleReaderModelTests`: the clamp at both ends, `-1` mapping to `nil`, and `nil` after a
+  fresh `open`.
+- `ReaderDocumentTests`: the script interpolates the same handler name the web view registers.
+  Thin, but it is the assertion that survives a rename.
+- UI: open an article and assert `reader.progress` exists. **Assert existence, not movement** —
+  driving a `WKWebView`'s scroll from XCUITest and reading a value back is the flakiest thing in
+  the suite, and the movement is better verified by hand.
+
+**Verify on the Mac specifically.** Every platform difference this project has hit showed up
+there and nowhere else — `Menu` opening on both simulators and never on macOS is the standing
+example. The script is the same script, but "scrolling posts events on macOS WebKit" is an
+assumption until it is watched.
+
+---
+
 ## Test account
 
 A dedicated FreshRSS user exists for development. Credentials and layout are in **`docs/DEV_INSTANCE.md`**, which is gitignored and untracked — verified via `git check-ignore`. Eric will disable the account and rotate the credentials once the project is done.
