@@ -93,8 +93,6 @@ struct SettingsView: View {
             .accessibilityIdentifier("settings.account.change")
         } header: {
             Text("Account")
-        } footer: {
-            Text("The password is stored in the Keychain and never in iCloud key-value storage.")
         }
     }
 
@@ -273,7 +271,7 @@ struct SettingsView: View {
         } header: {
             Text("Supplemental Services")
         } footer: {
-            Text("Optional self-hosted extractors, used when on-device extraction isn't enough. https only, the same rule as the server address. The default is what the reader's full-text button uses when tapped; press and hold it to pick another.")
+            Text("Optional self-hosted extractors, used when on-device extraction isn't enough. https:// only.")
         }
     }
 
