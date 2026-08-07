@@ -170,13 +170,6 @@ struct SettingsView: View {
             }
         } header: {
             Text("Appearance")
-        } footer: {
-            // What a theme picker does needs no explaining. The icon alert
-            // does: it's a system prompt the app can't suppress, and without a
-            // word here it reads as a bug.
-            if AppIconChanger.isSupported {
-                Text("Changing the app icon shows a system alert — that comes from iOS and can't be turned off.")
-            }
         }
     }
 
@@ -197,7 +190,7 @@ struct SettingsView: View {
         } header: {
             Text("Cache")
         } footer: {
-            Text("This setting controls how long read articles are cached on device after being read.")
+            Text("Controls how long read articles are cached on device after being read.")
         }
     }
 
