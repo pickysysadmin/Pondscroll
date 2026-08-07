@@ -100,6 +100,113 @@ struct AppSettingsTests {
         #expect(relaunched.fontFamily == .system)
     }
 
+    // MARK: - Article list typography
+
+    @Test("Pane 2 starts at its own defaults")
+    func listDefaultsWithNothingStored() {
+        let settings = AppSettings(storage: InMemorySettingsStore())
+
+        #expect(settings.listFontSize == AppSettings.defaultListFontSize)
+        #expect(settings.listFontFamily == .system)
+        #expect(settings.isListTypographyDefault)
+        #expect(settings.listTypography == ListTypography.default)
+    }
+
+    @Test("Pane 2's typography survives a relaunch")
+    func listTypographyPersists() {
+        let storage = InMemorySettingsStore()
+        let settings = AppSettings(storage: storage)
+
+        settings.listFontSize = 22
+        settings.listFontFamily = .rounded
+
+        let relaunched = AppSettings(storage: storage)
+        #expect(relaunched.listFontSize == 22)
+        #expect(relaunched.listFontFamily == .rounded)
+        #expect(!relaunched.isListTypographyDefault)
+    }
+
+    /// The whole point of the second pair of settings: the panes don't move
+    /// together.
+    @Test("Pane 2's typography and the reader's are independent")
+    func listTypographyIsIndependentOfTheReader() {
+        let storage = InMemorySettingsStore()
+        let settings = AppSettings(storage: storage)
+
+        settings.listFontSize = 13
+        settings.listFontFamily = .monospaced
+
+        #expect(settings.fontSize == AppSettings.defaultFontSize)
+        #expect(settings.fontFamily == .system)
+        #expect(settings.isDefault)
+
+        settings.fontSize = 26
+        settings.fontFamily = .serif
+
+        #expect(settings.listFontSize == 13)
+        #expect(settings.listFontFamily == .monospaced)
+
+        // And each reset leaves the other pane where it was.
+        settings.reset()
+        #expect(settings.listFontSize == 13)
+        settings.listFontSize = 13
+        settings.resetListTypography()
+        #expect(settings.isListTypographyDefault)
+        #expect(settings.isDefault)
+    }
+
+    @Test("Pane 2's size steps stop at the ends of the range")
+    func listSizeStepsClamp() {
+        let settings = AppSettings(storage: InMemorySettingsStore())
+
+        settings.listFontSize = AppSettings.fontSizeRange.upperBound
+        #expect(!settings.canIncreaseListFontSize)
+        settings.increaseListFontSize()
+        #expect(settings.listFontSize == AppSettings.fontSizeRange.upperBound)
+
+        settings.listFontSize = AppSettings.fontSizeRange.lowerBound
+        #expect(!settings.canDecreaseListFontSize)
+        settings.decreaseListFontSize()
+        #expect(settings.listFontSize == AppSettings.fontSizeRange.lowerBound)
+    }
+
+    @Test("A stored Pane 2 size from outside the range is clamped on read")
+    func storedOutOfRangeListSizeIsClampedOnRead() {
+        let storage = InMemorySettingsStore(
+            doubles: ["ca.fizi.Pondscroll.list.fontSize": 900]
+        )
+        #expect(AppSettings(storage: storage).listFontSize == AppSettings.fontSizeRange.upperBound)
+    }
+
+    @Test("An unrecognized Pane 2 font family falls back to the system font")
+    func unknownListFamilyFallsBack() {
+        let storage = InMemorySettingsStore(
+            strings: ["ca.fizi.Pondscroll.list.fontFamily": "papyrus"]
+        )
+        #expect(AppSettings(storage: storage).listFontFamily == .system)
+    }
+
+    @Test("Resetting Pane 2 restores the defaults and persists them")
+    func listResetPersists() {
+        let storage = InMemorySettingsStore()
+        let settings = AppSettings(storage: storage)
+        settings.listFontSize = 24
+        settings.listFontFamily = .serif
+
+        settings.resetListTypography()
+
+        let relaunched = AppSettings(storage: storage)
+        #expect(relaunched.listFontSize == AppSettings.defaultListFontSize)
+        #expect(relaunched.listFontFamily == .system)
+        #expect(relaunched.isListTypographyDefault)
+    }
+
+    @Test("Pane 2's keys are mirrored to iCloud")
+    func listKeysAreSynced() {
+        #expect(AppSettings.Key.synced.contains(AppSettings.Key.listFontSize))
+        #expect(AppSettings.Key.synced.contains(AppSettings.Key.listFontFamily))
+    }
+
     // MARK: - Appearance
 
     @Test("Theme defaults to automatic and survives a relaunch")
@@ -115,9 +222,8 @@ struct AppSettingsTests {
 
     @Test("Resetting typography leaves the theme alone")
     func resetDoesNotTouchTheme() {
-        // The reader's popover and the appearance section share `reset()`, and
-        // it is a typography reset — the theme picker is a separate control
-        // with no reset row of its own.
+        // `reset()` is the reader popover's, and it is a typography reset — the
+        // theme picker is a separate control with no reset row of its own.
         let settings = AppSettings(storage: InMemorySettingsStore())
         settings.theme = .light
         settings.fontSize = 24

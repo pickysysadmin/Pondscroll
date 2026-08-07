@@ -170,8 +170,13 @@ nonisolated struct FullTextServiceSetting: Equatable, Sendable {
 /// It was called `ReaderSettings` through Chunks 6–9, which stopped being true
 /// the moment Chunk 7 put the theme, the retention slider and the AI prompt on
 /// it. Chunk 10 renamed it, which is the whole of that change — the type, the
-/// file and the test suite. `ReaderFontFamily` and `ReaderTypography` keep
-/// their names, because those really are the reader's.
+/// file and the test suite. `ReaderTypography` keeps its name, because that
+/// really is the reader's; `ReaderFontFamily` lost its prefix in Chunk 11, when
+/// Pane 2 gained a font setting of its own over the same four cases.
+///
+/// **`fontSize`/`fontFamily` are Pane 3's, `listFontSize`/`listFontFamily` are
+/// Pane 2's.** They are stored under separate keys and neither reads the other;
+/// the reader's popover writes the first pair and the article list's the second.
 ///
 /// **Credentials are not here and must never be.** They go to the Keychain via
 /// `CredentialStore`, which has no reference to `SettingsStoring` in either
@@ -187,6 +192,11 @@ final class AppSettings {
     nonisolated static let fontSizeRange: ClosedRange<Double> = 12...28
     nonisolated static let fontSizeStep: Double = 1
 
+    /// Pane 2's base size, which the text styles it used to be built from put
+    /// at body — 17, the same number the reader starts at and a different
+    /// setting entirely.
+    nonisolated static let defaultListFontSize: Double = 17
+
     /// What Chunk 9 seeds `LanguageModelSession(instructions:)` with until the
     /// user edits it.
     nonisolated static let defaultAISystemPrompt = """
@@ -201,6 +211,8 @@ final class AppSettings {
     nonisolated enum Key {
         static let fontSize = "ca.fizi.Pondscroll.reader.fontSize"
         static let fontFamily = "ca.fizi.Pondscroll.reader.fontFamily"
+        static let listFontSize = "ca.fizi.Pondscroll.list.fontSize"
+        static let listFontFamily = "ca.fizi.Pondscroll.list.fontFamily"
         static let theme = "ca.fizi.Pondscroll.appearance.theme"
         static let retentionDays = "ca.fizi.Pondscroll.cache.retentionDays"
         static let aiSystemPrompt = "ca.fizi.Pondscroll.ai.systemPrompt"
@@ -217,7 +229,8 @@ final class AppSettings {
         /// Everything the iCloud mirror carries. The account is absent by
         /// construction: it isn't a settings key at all.
         static var synced: [String] {
-            [fontSize, fontFamily, theme, retentionDays, aiSystemPrompt, defaultSource]
+            [fontSize, fontFamily, listFontSize, listFontFamily,
+             theme, retentionDays, aiSystemPrompt, defaultSource]
                 + FullTextService.allCases.flatMap { [serviceURL($0), serviceEnabled($0)] }
         }
 
@@ -253,7 +266,7 @@ final class AppSettings {
         }
     }
 
-    var fontFamily: ReaderFontFamily = .system {
+    var fontFamily: AppFontFamily = .system {
         didSet { storage.setString(fontFamily.rawValue, forKey: Key.fontFamily) }
     }
 
@@ -264,10 +277,56 @@ final class AppSettings {
 
     var canIncreaseFontSize: Bool { fontSize < Self.fontSizeRange.upperBound }
     var canDecreaseFontSize: Bool { fontSize > Self.fontSizeRange.lowerBound }
-    /// Typography only — it gates the reader's and the appearance section's
-    /// shared reset row, and theme is not part of what `reset()` puts back.
+    /// Reader typography only — it gates the reader popover's reset row, and
+    /// theme is not part of what `reset()` puts back.
     var isDefault: Bool {
         fontSize == Self.defaultFontSize && fontFamily == .system
+    }
+
+    // MARK: Article list typography
+
+    /// Pane 2's own size and family, stored apart from the reader's on purpose:
+    /// a dense list of headlines and a long article are read at different
+    /// sizes, and changing one must not move the other. Same range, same step,
+    /// same clamping — two settings, one scale.
+    var listFontSize: Double = AppSettings.defaultListFontSize {
+        didSet {
+            let clamped = Self.clamp(listFontSize)
+            guard clamped == listFontSize else {
+                listFontSize = clamped
+                return
+            }
+            storage.setDouble(listFontSize, forKey: Key.listFontSize)
+        }
+    }
+
+    var listFontFamily: AppFontFamily = .system {
+        didSet { storage.setString(listFontFamily.rawValue, forKey: Key.listFontFamily) }
+    }
+
+    /// What Pane 2 builds its fonts from. The Dynamic Type scale is the view's
+    /// to fill in — this object has no environment to read it from.
+    var listTypography: ListTypography {
+        ListTypography(fontSize: listFontSize, family: listFontFamily)
+    }
+
+    var canIncreaseListFontSize: Bool { listFontSize < Self.fontSizeRange.upperBound }
+    var canDecreaseListFontSize: Bool { listFontSize > Self.fontSizeRange.lowerBound }
+    var isListTypographyDefault: Bool {
+        listFontSize == Self.defaultListFontSize && listFontFamily == .system
+    }
+
+    func increaseListFontSize() {
+        listFontSize += Self.fontSizeStep
+    }
+
+    func decreaseListFontSize() {
+        listFontSize -= Self.fontSizeStep
+    }
+
+    func resetListTypography() {
+        listFontSize = Self.defaultListFontSize
+        listFontFamily = .system
     }
 
     // MARK: Appearance
@@ -404,6 +463,12 @@ final class AppSettings {
         if !cloud.cloudHasValue(forKey: Key.fontFamily) {
             storage.setString(fontFamily.rawValue, forKey: Key.fontFamily)
         }
+        if !cloud.cloudHasValue(forKey: Key.listFontSize) {
+            storage.setDouble(listFontSize, forKey: Key.listFontSize)
+        }
+        if !cloud.cloudHasValue(forKey: Key.listFontFamily) {
+            storage.setString(listFontFamily.rawValue, forKey: Key.listFontFamily)
+        }
         if !cloud.cloudHasValue(forKey: Key.theme) {
             storage.setString(theme.rawValue, forKey: Key.theme)
         }
@@ -472,8 +537,15 @@ final class AppSettings {
             fontSize = Self.clamp(stored)
         }
         if let raw = storage.string(forKey: Key.fontFamily),
-           let family = ReaderFontFamily(rawValue: raw) {
+           let family = AppFontFamily(rawValue: raw) {
             fontFamily = family
+        }
+        if let stored = storage.double(forKey: Key.listFontSize) {
+            listFontSize = Self.clamp(stored)
+        }
+        if let raw = storage.string(forKey: Key.listFontFamily),
+           let family = AppFontFamily(rawValue: raw) {
+            listFontFamily = family
         }
         if let raw = storage.string(forKey: Key.theme),
            let stored = AppTheme(rawValue: raw) {
@@ -512,9 +584,9 @@ final class AppSettings {
         fontSize -= Self.fontSizeStep
     }
 
-    /// Back to the shipped typography defaults. The reader's popover and the
-    /// appearance section call this same method; theme, retention, services and
-    /// the AI prompt are not part of it.
+    /// Back to the shipped reader typography. The reader's popover is the only
+    /// caller — Pane 2 has `resetListTypography()`, and theme, retention,
+    /// services and the AI prompt are not part of either.
     func reset() {
         fontSize = Self.defaultFontSize
         fontFamily = .system

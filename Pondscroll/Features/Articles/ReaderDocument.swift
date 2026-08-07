@@ -5,53 +5,13 @@
 
 import Foundation
 
-/// A body font the reader offers.
-///
-/// System families only, per the plan — no bundled fonts to license, ship or
-/// keep in step with Dynamic Type. Each maps to a CSS stack the web view can
-/// resolve without a network fetch.
-nonisolated enum ReaderFontFamily: String, CaseIterable, Identifiable, Sendable {
-    case system
-    case serif
-    case rounded
-    case monospaced
-
-    var id: String { rawValue }
-
-    /// Short enough for a segmented picker on an iPhone.
-    var displayName: String {
-        switch self {
-        case .system: "System"
-        case .serif: "Serif"
-        case .rounded: "Rounded"
-        case .monospaced: "Mono"
-        }
-    }
-
-    /// The CSS stack, `ui-*` generic first so the platform picks the real system
-    /// face and the named fallbacks only matter if it doesn't.
-    ///
-    /// **No stack may contain a quote or a backslash.** These are interpolated
-    /// into a JavaScript string literal by `ReaderDocument.styleScript`, and
-    /// every family here is quote-free so that interpolation stays safe.
-    /// `ReaderDocumentTests` pins it.
-    var cssStack: String {
-        switch self {
-        case .system: "-apple-system, system-ui, sans-serif"
-        case .serif: "ui-serif, Georgia, Times New Roman, serif"
-        case .rounded: "ui-rounded, -apple-system, system-ui, sans-serif"
-        case .monospaced: "ui-monospace, SFMono-Regular, Menlo, monospace"
-        }
-    }
-}
-
 /// The two body-type values the user controls, as one value.
 ///
 /// Passed around together because the web view treats them as a unit: a change
 /// to either one re-applies the same script.
 nonisolated struct ReaderTypography: Sendable, Equatable {
     var fontSize: Double
-    var family: ReaderFontFamily
+    var family: AppFontFamily
 
     static let `default` = ReaderTypography(fontSize: 17, family: .system)
 }

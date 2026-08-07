@@ -53,4 +53,48 @@ struct DesignTests {
         // Primary text must invert between appearances, not stay fixed.
         #expect(light != dark)
     }
+
+    // MARK: - Article list typography
+
+    /// The shipped scale is the one the text styles used to give, so a change
+    /// to an offset shows up here rather than on screen.
+    @Test("Pane 2's default scale matches the text styles it replaced")
+    func listScaleMatchesTheShippedSizes() {
+        let typography = ListTypography.default
+
+        #expect(typography.articleTitle == .system(size: 20, weight: .regular, design: .default))
+        #expect(typography.listTitle == .system(size: 34, weight: .bold, design: .default))
+        #expect(typography.listSubtitle == .system(size: 15, weight: .regular, design: .default))
+        #expect(typography.dateHeader == .system(size: 12, weight: .semibold, design: .default))
+        #expect(typography.articleSource == .system(size: 12, weight: .regular, design: .default))
+        #expect(typography.articleTime == .system(size: 12, weight: .regular, design: .default))
+    }
+
+    @Test("A family choice reaches every role")
+    func listFamilyAppliesThroughout() {
+        let typography = ListTypography(fontSize: 17, family: .serif)
+
+        #expect(typography.articleTitle == .system(size: 20, weight: .regular, design: .serif))
+        #expect(typography.dateHeader == .system(size: 12, weight: .semibold, design: .serif))
+    }
+
+    /// The user's size and Dynamic Type compose — neither one replaces the
+    /// other, which is the whole reason `ListTypography` carries a scale.
+    @Test("Dynamic Type multiplies the chosen size")
+    func listScaleFoldsInDynamicType() {
+        let typography = ListTypography(fontSize: 20, family: .system, dynamicTypeScale: 1.5)
+
+        #expect(typography.articleTitle == .system(size: 34.5, weight: .regular, design: .default))
+    }
+
+    /// Offsets, not ratios: the gap between the headline and its source is the
+    /// same at both ends of the range.
+    @Test("Roles keep their distance from the base at any size")
+    func listOffsetsAreConstant() {
+        for size in [AppSettings.fontSizeRange.lowerBound, AppSettings.fontSizeRange.upperBound] {
+            let typography = ListTypography(fontSize: size, family: .system)
+            #expect(typography.articleTitle == .system(size: size + 3, weight: .regular, design: .default))
+            #expect(typography.articleSource == .system(size: size - 5, weight: .regular, design: .default))
+        }
+    }
 }

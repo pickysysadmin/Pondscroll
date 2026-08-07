@@ -1540,3 +1540,55 @@ The picker appears only once a service is configured — a one-row picker says n
 the same rule the reader's long-press menu already follows. No UI test: reaching it
 means configuring a service URL first, and the five unit tests cover the resolution.
 Full suite green on iPhone 17 Pro.
+
+### #8 — Text options off the Settings screen ✅ 2026-08-06
+
+Chunk 7's appearance section carried a second copy of the reader's typography controls —
+text size, font, reset — over the same stored values. Redundant once each pane owns its
+own type, and one more surface to keep in step, so it is gone along with the "Text size
+and font apply to the article body" footer. The theme picker stays; it really is
+app-wide and has no other home.
+
+`AppSettings` kept its whole API: `reset()`, `increaseFontSize()` and the rest still
+have exactly one caller each, the reader's popover.
+
+`SettingsRoundTripTests` drove the removed buttons, and it is the only test that proves
+a setting reaches storage and comes back, so it moved to the reader's popover rather
+than being deleted — `UITest.openFirstArticle` and `UITest.openTypography` came out of
+that. It asserts on `isEnabled` of "Reset to Defaults" as before: AppKit reports an
+empty label for the `Text` showing the size, so the disabled state is the only one-bit
+report of "was anything written" that every platform agrees on.
+
+### #6 — Pane 2 has its own font size and family ✅ 2026-08-06
+
+The article list was fixed `Font.system(.textStyle)` constants; it now has the same two
+controls the reader has, over its own storage. Changing one pane never moves the other —
+a dense list of headlines and a long article are read at different sizes.
+
+**Two settings, one enum.** `ReaderFontFamily` became `AppFontFamily` and moved to
+`Design/Typography.swift`, where its new `design: Font.Design` sits beside the `cssStack`
+the reader's web view uses. `AppSettings` grew `listFontSize`/`listFontFamily` under
+`…list.fontSize`/`…list.fontFamily`, both in `Key.synced` and both clamped to the same
+`fontSizeRange` — the reader's pair is untouched and neither reads the other.
+`CloudSettingsStoreTests`' key count moved 6 → 8 deliberately, which is what that
+assertion is for.
+
+**Offsets from a base, not ratios.** `ListTypography` derives every Pane 2 role from the
+base size at the distance the text styles gave it (body 17, title3 20, subheadline 15,
+caption 12), so the shipped scale is unchanged and the gaps hold at every size. Scaling
+by ratio would take the list title from 34 to 56 at the top of the range and swamp the
+rows it heads. `DesignTests` pins the defaults role by role.
+
+**Dynamic Type still works.** `Font.system(size:)` is a fixed size and ignores it, so
+`ArticleListView` reads the multiplier with `@ScaledMetric(relativeTo: .body)` and hands
+it to `ListTypography.dynamicTypeScale`; the user's size and the system's compose rather
+than one cancelling the other. The controls themselves are pinned to `.font(.body)` —
+they're chrome, not list content, and the bottom bar's `.title3` propagates into a
+popover otherwise.
+
+The popover hangs off a new `textformat.size` button at the right of Pane 2's bar, laid
+out as the reader's twin. `UITest.dismissPopover` taps well inside the content area and
+waits for the popover to actually go: a corner tap misses the dimming view, and a
+popover still up swallows the next tap and fails as an unhittable row somewhere else.
+The independence test relaunches between the two panes rather than dismissing twice,
+which checks persistence in the same pass. Full suite green on iPhone 17 Pro and macOS.

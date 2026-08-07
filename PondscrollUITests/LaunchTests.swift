@@ -113,6 +113,7 @@ nonisolated final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["articles.bar.unread"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["articles.bar.all"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["articles.bar.search"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["articles.bar.typography"].exists)
     }
 
     /// The search field is a control inside a list row, and Chunk 4 learned that

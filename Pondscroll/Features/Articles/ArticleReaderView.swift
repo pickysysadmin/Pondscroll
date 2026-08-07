@@ -467,7 +467,7 @@ struct ArticleReaderView: View {
             }
 
             Picker("Font", selection: $settings.fontFamily) {
-                ForEach(ReaderFontFamily.allCases) { family in
+                ForEach(AppFontFamily.allCases) { family in
                     Text(family.displayName).tag(family)
                 }
             }

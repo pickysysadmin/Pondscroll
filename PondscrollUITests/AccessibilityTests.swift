@@ -23,7 +23,8 @@ nonisolated final class AccessibilityTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// Pane 2's bar: mark-all-as-read, the two filter buttons, search.
+    /// Pane 2's bar: mark-all-as-read, the two filter buttons, search, and the
+    /// pane's own text options.
     @MainActor
     func testArticleListBarIsLabelled() {
         let app = UITest.launch(UITest.seeded)
@@ -34,6 +35,7 @@ nonisolated final class AccessibilityTests: XCTestCase {
         assertLabel("articles.bar.unread", is: "Show unread only", in: app)
         assertLabel("articles.bar.all", is: "Show all articles", in: app)
         assertLabel("articles.bar.search", is: "Search", in: app)
+        assertLabel("articles.bar.typography", is: "Text options", in: app)
     }
 
     /// Pane 3's bar, in whichever of its two shapes this machine has.

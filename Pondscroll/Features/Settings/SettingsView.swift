@@ -109,57 +109,10 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("settings.appearance.theme")
-
-            // The same three controls as the reader's popover, over the same
-            // stored values — a second surface, not second storage.
-            LabeledContent("Text Size") {
-                HStack(spacing: Spacing.medium) {
-                    Button {
-                        settings.wrappedValue.decreaseFontSize()
-                    } label: {
-                        Image(systemName: "textformat.size.smaller")
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(!settings.wrappedValue.canDecreaseFontSize)
-                    .accessibilityLabel("Smaller text")
-                    .accessibilityIdentifier("settings.appearance.smaller")
-
-                    Text("\(Int(settings.wrappedValue.fontSize.rounded()))")
-                        .monospacedDigit()
-                        .frame(minWidth: 28)
-                        .foregroundStyle(Palette.secondaryText)
-                        .accessibilityLabel("Text size \(Int(settings.wrappedValue.fontSize.rounded()))")
-                        .accessibilityIdentifier("settings.appearance.size")
-
-                    Button {
-                        settings.wrappedValue.increaseFontSize()
-                    } label: {
-                        Image(systemName: "textformat.size.larger")
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(!settings.wrappedValue.canIncreaseFontSize)
-                    .accessibilityLabel("Larger text")
-                    .accessibilityIdentifier("settings.appearance.larger")
-                }
-            }
-
-            Picker("Font", selection: settings.fontFamily) {
-                ForEach(ReaderFontFamily.allCases) { family in
-                    Text(family.displayName).tag(family)
-                }
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("settings.appearance.font")
-
-            Button("Reset to Defaults") {
-                settings.wrappedValue.reset()
-            }
-            .disabled(settings.wrappedValue.isDefault)
-            .accessibilityIdentifier("settings.appearance.reset")
         } header: {
             Text("Appearance")
         } footer: {
-            Text("Text size and font apply to the article body. Theme applies to the whole app, including the reader.")
+            Text("Theme applies to the whole app, including the reader.")
         }
     }
 

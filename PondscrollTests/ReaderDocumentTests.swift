@@ -15,7 +15,7 @@ struct ReaderDocumentTests {
     private func html(
         body: String = "<p>Hello</p>",
         size: Double = 17,
-        family: ReaderFontFamily = .system,
+        family: AppFontFamily = .system,
         isDark: Bool = false
     ) -> String {
         ReaderDocument.html(
@@ -49,7 +49,7 @@ struct ReaderDocumentTests {
 
     @Test("Each family writes its own stack")
     func familyWritesItsStack() {
-        for family in ReaderFontFamily.allCases {
+        for family in AppFontFamily.allCases {
             #expect(html(family: family).contains("--reader-font-family: \(family.cssStack);"))
         }
     }
@@ -90,7 +90,7 @@ struct ReaderDocumentTests {
     func familyStacksAreQuoteFree() {
         // The stacks are interpolated into a JavaScript single-quoted string.
         // A quote or a backslash in one would end the literal early.
-        for family in ReaderFontFamily.allCases {
+        for family in AppFontFamily.allCases {
             #expect(!family.cssStack.contains("'"))
             #expect(!family.cssStack.contains("\""))
             #expect(!family.cssStack.contains("\\"))

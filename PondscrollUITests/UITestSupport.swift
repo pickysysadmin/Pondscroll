@@ -195,6 +195,58 @@ enum UITest {
         return target.exists
     }
 
+    /// Opens the reader on the first seeded row.
+    @discardableResult
+    @MainActor
+    static func openFirstArticle(in app: XCUIApplication) -> Bool {
+        guard waitForSeededRows(in: app) else { return false }
+        articleRows(in: app).element(boundBy: 0).tap()
+        return element("reader.title", in: app).waitForExistence(timeout: 10)
+    }
+
+    /// Opens a typography popover by its toolbar or bar button.
+    ///
+    /// `.firstMatch` for the same reason `openSettings` uses it: a toolbar
+    /// button's identifier matches both the button and its image.
+    @discardableResult
+    @MainActor
+    static func openTypography(
+        _ identifier: String,
+        in app: XCUIApplication,
+        expecting control: String
+    ) -> Bool {
+        let button = app.buttons[identifier].firstMatch
+        guard button.waitForExistence(timeout: 10) else { return false }
+        button.tap()
+        return element(control, in: app).waitForExistence(timeout: 10)
+    }
+
+    /// Closes an open popover and waits until it is really gone.
+    ///
+    /// `control` is any identifier inside it; the wait is on that disappearing,
+    /// because a popover that is still up swallows the next tap and the failure
+    /// surfaces as an unhittable row somewhere else entirely.
+    ///
+    /// The iOS gesture lands well inside the content area rather than in a
+    /// corner: the tap is absorbed by the popover's dimming view — which is
+    /// what dismisses it — and a status-bar corner is outside that view's
+    /// hit region.
+    @discardableResult
+    @MainActor
+    static func dismissPopover(_ control: String, in app: XCUIApplication) -> Bool {
+        let target = element(control, in: app)
+        for _ in 0..<3 {
+            guard target.exists else { return true }
+            #if os(macOS)
+            app.typeKey(.escape, modifierFlags: [])
+            #else
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            #endif
+            if target.waitForNonExistence(timeout: 2) { return true }
+        }
+        return !target.exists
+    }
+
     // MARK: - Settings
 
     /// Opens Settings, whichever way this platform presents it.

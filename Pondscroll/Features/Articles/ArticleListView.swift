@@ -9,8 +9,10 @@ import SwiftUI
 ///
 /// Top to bottom: the selected feed or category, a count beneath it, an
 /// optional search field, then date-grouped rows. A floating bar sits at the
-/// bottom with mark-all-as-read on the left, the unread/all filter centred and
-/// search on the right.
+/// bottom with mark-all-as-read on the left, the unread/all filter centred, and
+/// search and text options on the right.
+///
+/// The pane's type scale is the user's, not the reader's — see `typography`.
 ///
 /// Nothing here reads a `ModelContext`. Everything comes from
 /// `ArticleListModel` over the store protocols, and every read-state change
@@ -28,7 +30,15 @@ struct ArticleListView: View {
 
     @State private var isSearching = false
     @State private var isConfirmingMarkAll = false
+    @State private var isShowingTypography = false
     @FocusState private var isSearchFocused: Bool
+
+    /// Dynamic Type's multiplier, as a number this view can do arithmetic with.
+    ///
+    /// `@ScaledMetric` is the only way to read it: the pane's fonts are built
+    /// from an explicit point size now, and `Font.system(size:)` doesn't scale
+    /// itself. Seeded at 1 so it *is* the ratio. See `ListTypography`.
+    @ScaledMetric(relativeTo: .body) private var dynamicTypeScale: Double = 1
     /// The `List`'s own selection, held explicitly so it can be cleared.
     ///
     /// Without a binding here the `List` still tracks a selection — it just
@@ -40,6 +50,14 @@ struct ArticleListView: View {
     @State private var selectedRow: String?
 
     private var model: ArticleListModel { environment.articleList }
+
+    /// Pane 2's type scale: the user's size and family, times whatever Dynamic
+    /// Type is set to. Nothing in this pane reads the reader's setting.
+    private var typography: ListTypography {
+        var typography = environment.settings.listTypography
+        typography.dynamicTypeScale = dynamicTypeScale
+        return typography
+    }
 
     /// Feed titles and favicons for the rows. Taken from the sidebar's snapshots
     /// rather than fetched again — Pane 1 has already loaded them, and there are
@@ -164,7 +182,7 @@ struct ArticleListView: View {
                 }
             } header: {
                 Text(group.title)
-                    .font(Typography.dateHeader)
+                    .font(typography.dateHeader)
                     .foregroundStyle(Palette.tertiaryText)
                     .textCase(nil)
                     .accessibilityIdentifier("articles.group")
@@ -178,7 +196,7 @@ struct ArticleListView: View {
         Section {
             VStack(alignment: .leading, spacing: Spacing.tight) {
                 Text(title)
-                    .font(Typography.listTitle)
+                    .font(typography.listTitle)
                     .foregroundStyle(Palette.primaryText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -189,7 +207,7 @@ struct ArticleListView: View {
                     .accessibilityIdentifier("articles.title")
 
                 Text(subtitle)
-                    .font(Typography.listSubtitle)
+                    .font(typography.listSubtitle)
                     .foregroundStyle(Palette.secondaryText)
                     .accessibilityLabel(subtitle)
                     .accessibilityIdentifier("articles.subtitle")
@@ -275,12 +293,12 @@ struct ArticleListView: View {
             VStack(alignment: .leading, spacing: Spacing.tight) {
                 HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
                     Text(feedTitle(for: article).localizedUppercase)
-                        .font(Typography.articleSource)
+                        .font(typography.articleSource)
                         .foregroundStyle(Palette.secondaryText)
                         .lineLimit(1)
                     Spacer(minLength: Spacing.small)
                     Text(article.publishedAt, format: .dateTime.hour().minute())
-                        .font(Typography.articleTime)
+                        .font(typography.articleTime)
                         .foregroundStyle(Palette.secondaryText)
                         .monospacedDigit()
                         // Never truncates, for the same reason Pane 1's unread
@@ -293,7 +311,7 @@ struct ArticleListView: View {
                 HStack(alignment: .top, spacing: Spacing.small) {
                     FeedIconView(iconData: feedsByID[article.feedID]?.iconData)
                     Text(displayTitle(for: article))
-                        .font(Typography.articleTitle)
+                        .font(typography.articleTitle)
                         .foregroundStyle(article.isRead ? Palette.secondaryText : Palette.primaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -400,6 +418,25 @@ struct ArticleListView: View {
             .foregroundStyle(isSearching ? Palette.accent : Palette.secondaryText)
             .accessibilityLabel(isSearching ? "Hide search" : "Search")
             .accessibilityIdentifier("articles.bar.search")
+
+            Button {
+                isShowingTypography = true
+            } label: {
+                Image(systemName: "textformat.size")
+                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Palette.secondaryText)
+            .accessibilityLabel("Text options")
+            .accessibilityIdentifier("articles.bar.typography")
+            .popover(isPresented: $isShowingTypography) {
+                typographyControls
+                    // Same reason as the reader's: an iPhone otherwise adapts
+                    // the popover into a sheet, which covers the list it is
+                    // restyling.
+                    .presentationCompactAdaptation(.popover)
+            }
         }
         .font(.title3)
         .padding(.horizontal, Spacing.large)
@@ -411,6 +448,66 @@ struct ArticleListView: View {
         // descendant — all three bar buttons came back as `articles.bar` and
         // none of them could be addressed. That's the opposite direction from
         // Chunk 4's finding, where a `List` row absorbed a child's identifier.
+    }
+
+    // MARK: - Typography controls
+
+    /// Pane 2's size and family, laid out like the reader's popover and wired
+    /// to the *other* pair of settings. The two surfaces are deliberately
+    /// twins: same controls, same order, different storage.
+    private var typographyControls: some View {
+        @Bindable var settings = environment.settings
+
+        return VStack(alignment: .leading, spacing: Spacing.medium) {
+            HStack {
+                Text("Text Size")
+                    .foregroundStyle(Palette.primaryText)
+                Spacer(minLength: Spacing.large)
+                Button {
+                    settings.decreaseListFontSize()
+                } label: {
+                    Image(systemName: "textformat.size.smaller")
+                }
+                .disabled(!settings.canDecreaseListFontSize)
+                .accessibilityLabel("Smaller text")
+                .accessibilityIdentifier("articles.type.smaller")
+
+                Text("\(Int(settings.listFontSize.rounded()))")
+                    .monospacedDigit()
+                    .frame(minWidth: 28)
+                    .foregroundStyle(Palette.secondaryText)
+                    .accessibilityLabel("Text size \(Int(settings.listFontSize.rounded()))")
+                    .accessibilityIdentifier("articles.type.size")
+
+                Button {
+                    settings.increaseListFontSize()
+                } label: {
+                    Image(systemName: "textformat.size.larger")
+                }
+                .disabled(!settings.canIncreaseListFontSize)
+                .accessibilityLabel("Larger text")
+                .accessibilityIdentifier("articles.type.larger")
+            }
+
+            Picker("Font", selection: $settings.listFontFamily) {
+                ForEach(AppFontFamily.allCases) { family in
+                    Text(family.displayName).tag(family)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("articles.type.family")
+
+            Button("Reset to Defaults") {
+                settings.resetListTypography()
+            }
+            .disabled(settings.isListTypographyDefault)
+            .accessibilityIdentifier("articles.type.reset")
+        }
+        .padding(Spacing.large)
+        .frame(minWidth: 280)
+        // The controls are chrome, not list content: they keep the system's
+        // type scale whatever the list is set to.
+        .font(.body)
     }
 
     private func filterButton(
