@@ -127,14 +127,14 @@ nonisolated enum FullTextService: String, CaseIterable, Identifiable, Sendable {
 
     var displayName: String {
         switch self {
-        case .fiveFilters: "Full-Text RSS"
+        case .fiveFilters: "FiveFilters Full-Text RSS"
         case .mercury: "Mercury Parser"
         }
     }
 
     var placeholder: String {
         switch self {
-        case .fiveFilters: "rss-ft.example.com"
+        case .fiveFilters: "fivefilters.example.com"
         case .mercury: "mercury.example.com"
         }
     }
