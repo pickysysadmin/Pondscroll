@@ -191,7 +191,15 @@ actor SyncEngine {
 
         do {
             let pull = try await api.allItemIDs(
-                in: .readingList,
+                // The read stream itself, not `reading-list` unfiltered. There is
+                // no `xt` for "exclude unread", so the unfiltered form lists every
+                // unread id too — and with `r=n` those are the newest, so they
+                // fill the budget first. An account with more unread articles than
+                // `maxReadBackfillIDs` would back-fill *nothing*, and the bigger
+                // the backlog the more completely it would fail. Verified against
+                // the dev instance: `s=…/state/com.google/read` returns exactly
+                // the read items and honours `ot`.
+                in: .read,
                 excluding: nil,
                 pageSize: pageSize,
                 maximum: maxReadBackfillIDs,

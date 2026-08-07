@@ -392,7 +392,7 @@ struct SyncEngineTests {
         _ = try await rig.engine.sync(now: TestDate.reference)
 
         #expect(rig.api.calls.contains(.allItemIDs(
-            stream: StreamID.readingList.rawValue,
+            stream: StreamID.read.rawValue,
             maximum: GReaderClient.maxReadBackfillIDs,
             excluding: nil,
             newerThan: TestDate.daysAgo(7)
@@ -412,11 +412,43 @@ struct SyncEngineTests {
         _ = try await rig.engine.sync(now: TestDate.reference)
 
         #expect(rig.api.calls.contains(.allItemIDs(
-            stream: StreamID.readingList.rawValue,
+            stream: StreamID.read.rawValue,
             maximum: GReaderClient.maxReadBackfillIDs,
             excluding: nil,
             newerThan: nil
         )))
+    }
+
+    @Test("A large unread backlog does not crowd the backfill out of its budget")
+    func backfillBudgetIsNotSharedWithUnreadIDs() async throws {
+        // Why the backfill asks for the *read* stream rather than `reading-list`
+        // unfiltered. There is no `xt` for "exclude unread", so the unfiltered
+        // form lists every unread id too — and `r=n` puts the newest first, so
+        // they fill the budget before a single read id is reached. The bigger the
+        // backlog, the more completely the backfill fails, which is precisely
+        // backwards. Three unread against a budget of two, and the read article
+        // still has to come back.
+        let rig = try Rig(maxReadBackfillIDs: 2, policy: .oneMonth)
+        for number in Int64(1)...3 {
+            let id = Sample.itemID(number)
+            rig.api.unreadIDsResult.append(id)
+            rig.api.contentsResult[id] = Sample.item(id: id)
+        }
+        let backfilled = serveRead(rig, 99, crawled: TestDate.daysAgo(3))
+
+        let report = try await rig.engine.sync(now: TestDate.reference)
+
+        #expect(report.backfilledArticles == 1)
+        #expect(try await rig.store.article(id: backfilled)?.isRead == true)
+        // And the unfiltered form is never requested, which is the thing that
+        // would silently reintroduce the shared budget.
+        #expect(!rig.api.calls.contains { call in
+            if case .allItemIDs(let stream, _, let excluding, _) = call {
+                stream == StreamID.readingList.rawValue && excluding == nil
+            } else {
+                false
+            }
+        })
     }
 
     @Test("Never skips the backfill entirely")
@@ -430,7 +462,7 @@ struct SyncEngineTests {
 
         #expect(report.backfilledArticles == 0)
         #expect(!rig.api.calls.contains { call in
-            if case .allItemIDs(_, _, let excluding, _) = call { excluding == nil } else { false }
+            if case .allItemIDs(let stream, _, _, _) = call { stream == StreamID.read.rawValue } else { false }
         })
     }
 

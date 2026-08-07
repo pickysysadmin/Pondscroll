@@ -1916,3 +1916,36 @@ it in a `defer` as a detached `Task`, which races the test process's own exit. I
 to win — which is exactly the kind of pass that means nothing, and the cost of losing is an
 article left read on the shared account. Restoring explicitly on both the success and
 failure paths is the fix.
+
+**Re-reading `01-SyncBestPractices.md` afterwards found a real bug, and it was the doc's
+silences rather than its advice that pointed at it.**
+
+Two things that document never actually establishes: every logged `ot` in it is on
+`stream/contents`, the single logged `stream/items/ids` call carries none, and Alkarex's
+suggestion to use `ot` there is explicitly hedged — "*I think* it should be". Chunk 3 had
+already caught that document describing a server other than FreshRSS (the expiring edit
+token), so the backfill's whole date bound rested on an untested assumption. Measured
+directly: the same pull returns **98 / 98 / 25 / 0** ids at no bound / −30d / −1d / −1h.
+FreshRSS honours it, and there is now a note in the plan saying so.
+
+The bug was next to it. **The backfill pulled `s=reading-list` with no `xt`**, because
+there is no `xt` for "exclude unread" — so it listed every unread id too, and `r=n` puts
+those first. `maxReadBackfillIDs` is a shared budget in that form, so an account with more
+unread articles than the budget backfills *nothing*, and the bigger the backlog the more
+completely it fails. Exactly backwards. `s=user/-/state/com.google/read` turns out to work
+on FreshRSS, return only read items, and honour `ot` — verified on the dev instance by
+marking one article read and watching that stream go 0 → 1. `backfillBudgetIsNotSharedWithUnreadIDs`
+pins it with three unread against a budget of two.
+
+**One divergence from the guidance is deliberate.** Alkarex says read items should be
+fetched "only when refreshing from the *all articles* view". Pondscroll's sync is global
+and doesn't know Pane 2's filter; wiring that in would make a sync's request shape depend
+on UI state. The cost is one `stream/items/ids` per sync — the endpoint the same document
+calls cheap, as against `stream/contents`, which the backfill only reaches for genuinely
+missing bodies. Steady state is one ids request and zero content requests, which the live
+convergence test pins at `0 backfilled, 0 fetched` on a second pass.
+
+The `ot` value also diverges: Alkarex suggests the oldest local entry's time, or the last
+read-including sync's. Both are incremental and depend on remembered state. `now − policy`
+is stateless, so every sync converges on the same set and a gap left by a failed sync heals
+on the next one rather than persisting.

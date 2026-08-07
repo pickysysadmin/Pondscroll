@@ -751,6 +751,30 @@ still there; set Never, sync, confirm it is gone and the unread set is untouched
 - **A live test that mutates the account must `await` its restore.** `defer` cannot await, and a
   detached `Task` from one races the test process's exit; the run that happens to win says
   nothing about the next. Restore on both paths explicitly instead.
+- **FreshRSS honours `ot` on `stream/items/ids`.** Measured on the dev instance: the same
+  reading-list pull returns 98 / 98 / 25 / 0 ids at no bound / −30d / −1d / −1h. Worth pinning
+  because the reference doc never actually shows it — every logged `ot` there is on
+  `stream/contents`, the one logged `stream/items/ids` call carries none, and Alkarex's
+  suggestion for it is explicitly hedged ("*I think* it should be…"). Chunk 3 already found one
+  place where that document describes a server other than FreshRSS.
+- **The backfill asks for `s=…/state/com.google/read`, not `reading-list` unfiltered.** There is
+  no `xt` for "exclude unread", so the unfiltered form lists every unread id as well — and with
+  `r=n` those are the newest, so they consume `maxReadBackfillIDs` before a single read id is
+  reached. An account with a backlog bigger than the budget would backfill *nothing*, and the
+  larger the backlog the worse it would get. Confirmed on the dev instance that the read stream
+  returns exactly the read items and honours `ot`.
+- **The backfill runs on every sync, which diverges from Alkarex deliberately.** The guidance is
+  to fetch read items "only when refreshing from the *all articles* view". Pondscroll's sync is
+  global and does not know Pane 2's filter, and making it depend on UI state would make a sync's
+  request shape non-deterministic. The cost of the divergence is one `stream/items/ids` call per
+  sync — the endpoint that guidance calls cheap, as against `stream/contents`, which it calls
+  expensive and which the backfill only hits for genuinely missing bodies. In steady state that
+  is one ids request and zero content requests, which the live convergence test pins.
+- **The `ot` bound is `now − policy`, not Alkarex's "time of the oldest local entry" or "time of
+  the last read-including sync".** Both of those are incremental and depend on remembered state;
+  this one is stateless, so every sync converges on the same set — "server read items crawled
+  inside the policy" — and a gap left by a failed or skipped sync heals on the next one instead
+  of persisting.
 
 ---
 

@@ -131,12 +131,13 @@ nonisolated final class MockGReaderAPI: GReaderAPI, @unchecked Sendable {
             newerThan: newerThan
         ))
         if let itemIDsError { throw itemIDsError }
-        if excluding == nil, let itemIDsErrorAfterUnreadPull { throw itemIDsErrorAfterUnreadPull }
+        let isBackfill = stream == .read
+        if isBackfill, let itemIDsErrorAfterUnreadPull { throw itemIDsErrorAfterUnreadPull }
 
-        // Excluding nothing is the read backfill; excluding `read` is the unread
-        // pull. Answering both from one list would let a backfill test pass on
-        // ids the unread pull had already delivered.
-        let source = excluding == nil ? readIDsResult : unreadIDsResult
+        // The read stream is the backfill; `reading-list` excluding `read` is the
+        // unread pull. Answering both from one list would let a backfill test pass
+        // on ids the unread pull had already delivered.
+        let source = isBackfill ? readIDsResult : unreadIDsResult
         let canonical = source.compactMap(ItemIdentifier.canonical)
         // Honour the ceiling the way the client does, so a test can drive
         // truncation either by setting the flag or by overrunning `maximum`.
