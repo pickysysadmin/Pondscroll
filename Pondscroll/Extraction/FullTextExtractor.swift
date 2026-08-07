@@ -16,6 +16,9 @@ protocol FullTextExtracting: AnyObject {
     /// Order is stable, so the bottom-bar menu doesn't reshuffle itself.
     var availableSources: [ExtractionSource] { get }
 
+    /// What the reader runs on a plain tap. Always one of `availableSources`.
+    var defaultSource: ExtractionSource { get }
+
     func extract(from url: URL, using source: ExtractionSource) async throws -> ExtractedArticle
 }
 
@@ -58,6 +61,17 @@ final class FullTextExtractor: FullTextExtracting {
         [.local] + FullTextService.allCases
             .filter { settings.setting(for: $0).isUsable }
             .map(ExtractionSource.remote)
+    }
+
+    /// The setting, resolved against what's configured right now.
+    ///
+    /// A stored default whose service has since been switched off or had its
+    /// URL cleared falls back to on-device rather than throwing
+    /// `serviceUnavailable` on every tap — the setting itself is left alone, so
+    /// the choice comes back the moment the service does.
+    var defaultSource: ExtractionSource {
+        let stored = settings.defaultExtractionSource
+        return availableSources.contains(stored) ? stored : .local
     }
 
     func extract(from url: URL, using source: ExtractionSource) async throws -> ExtractedArticle {

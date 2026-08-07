@@ -214,6 +214,26 @@ struct AppSettingsTests {
         #expect(!AppSettings(storage: storage).setting(for: .mercury).isEnabled)
     }
 
+    @Test("The default extractor is on-device until one is chosen, and then persists")
+    func defaultSourcePersists() {
+        let storage = InMemorySettingsStore()
+        let settings = AppSettings(storage: storage)
+        #expect(settings.defaultExtractionSource == .local)
+
+        settings.defaultExtractionSource = .remote(.mercury)
+        #expect(AppSettings(storage: storage).defaultExtractionSource == .remote(.mercury))
+    }
+
+    /// The mirror can hand down a default written by a build that still had the
+    /// service — the same reason `Key.legacy` exists.
+    @Test("A default naming a service this build doesn't have falls back to on-device")
+    func unknownDefaultSourceIsIgnored() {
+        let storage = InMemorySettingsStore(
+            strings: [AppSettings.Key.defaultSource: "readabilityJS"]
+        )
+        #expect(AppSettings(storage: storage).defaultExtractionSource == .local)
+    }
+
     /// readability-js was dropped after Chunk 10 — the containerized server
     /// strips the formatting out of what it returns. Its keys have to go with
     /// it: one left in the iCloud mirror outlives every device that wrote it.

@@ -124,8 +124,8 @@ final class ArticleReaderModel {
     /// The bottom-bar button's primary tap.
     ///
     /// Toggles when there's something to toggle between, and otherwise runs the
-    /// on-device extractor — which is what "local extraction runs first" means
-    /// in practice. The remote services are a long-press away.
+    /// default extractor — on-device unless Settings names another one. Every
+    /// source is still a long-press away.
     func toggleFullText() async {
         if isShowingExtracted {
             isShowingExtracted = false
@@ -134,7 +134,7 @@ final class ArticleReaderModel {
             isShowingExtracted = true
             extractionFailure = nil
         } else {
-            await extract(using: .local)
+            await extract(using: extractor.defaultSource)
         }
     }
 

@@ -17,6 +17,10 @@ import Foundation
 final class FakeFullTextExtractor: FullTextExtracting {
 
     var availableSources: [ExtractionSource] = [.local]
+    /// What `toggleFullText()` runs. The real extractor resolves this against
+    /// `availableSources`; here it's set outright, so a test can prove the
+    /// reader honours whatever it's given.
+    var defaultSource: ExtractionSource = .local
     var result: Result<ExtractedArticle, any Error> = .success(
         ExtractedArticle(html: "<p>extracted</p>", title: "Extracted", byline: "Someone")
     )

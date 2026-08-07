@@ -314,8 +314,9 @@ struct ArticleReaderView: View {
 
     // MARK: Full text
 
-    /// Tap runs the on-device extractor, or toggles once there's an extraction
-    /// to toggle to. Long-press picks a different extractor.
+    /// Tap runs the extractor Settings has as the default — on-device unless
+    /// another one is chosen — or toggles once there's an extraction to toggle
+    /// to. Long-press picks a different extractor for this article.
     ///
     /// A plain `Button` with a `.contextMenu`, **not a `Menu` with a
     /// `primaryAction`.** The `Menu` form was tried first and is unusable on the

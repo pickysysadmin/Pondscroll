@@ -89,6 +89,20 @@ nonisolated enum ExtractionSource: Hashable, Sendable, Identifiable {
         }
     }
 
+    /// Rebuilds a source from its `id`, which is how Settings persists the
+    /// default one. Fails rather than guessing for an id this build has no
+    /// service for — a mirror can hand down a value written by a version that
+    /// still had it.
+    init?(id: String) {
+        if id == "local" {
+            self = .local
+        } else if let service = FullTextService(rawValue: id) {
+            self = .remote(service)
+        } else {
+            return nil
+        }
+    }
+
     var displayName: String {
         switch self {
         case .local: "On This Device"

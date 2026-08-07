@@ -125,6 +125,31 @@ struct ExtractionSourceTests {
             == [.local, .remote(.fiveFilters), .remote(.mercury)])
     }
 
+    @Test("With nothing chosen, the default source is on-device")
+    func defaultSourceIsLocal() {
+        #expect(extractor(makeSettings()).defaultSource == .local)
+    }
+
+    @Test("A chosen service that's usable is the default source")
+    func chosenServiceIsTheDefault() {
+        let settings = makeSettings(services: [.fiveFilters: "rss-ft.example.com"])
+        settings.defaultExtractionSource = .remote(.fiveFilters)
+        #expect(extractor(settings).defaultSource == .remote(.fiveFilters))
+    }
+
+    /// Switching a service off must not make the bottom bar's plain tap throw
+    /// `serviceUnavailable` every time. The setting itself is left alone, so the
+    /// choice comes back with the service.
+    @Test("A default whose service is switched off falls back to on-device")
+    func unusableDefaultFallsBackToLocal() {
+        let settings = makeSettings(services: [.mercury: "mercury.example.com"])
+        settings.defaultExtractionSource = .remote(.mercury)
+        settings.setService(.mercury, enabled: false)
+
+        #expect(extractor(settings).defaultSource == .local)
+        #expect(settings.defaultExtractionSource == .remote(.mercury))
+    }
+
     /// Settings can be open beside the reader on iPad and Mac, so a service can
     /// vanish between the menu appearing and the tap landing.
     @Test("Choosing a service that's since been cleared fails readably")

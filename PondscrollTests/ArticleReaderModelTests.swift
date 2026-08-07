@@ -205,6 +205,23 @@ struct ArticleReaderModelTests {
         #expect(harness.model.bodyHTML == "<p>extracted</p>")
     }
 
+    /// Which extractor a plain tap runs is Settings' choice, resolved by
+    /// `FullTextExtractor.defaultSource`. The reader asks for it rather than
+    /// assuming on-device.
+    @Test("A tap runs the default extractor, not always the on-device one")
+    func firstTapRunsTheDefaultSource() async throws {
+        let harness = try harness()
+        harness.extractor.availableSources = [.local, .remote(.mercury)]
+        harness.extractor.defaultSource = .remote(.mercury)
+        let id = try await seedWithURL(harness.store, 1)
+        await harness.model.open(id)
+
+        await harness.model.toggleFullText()
+
+        #expect(harness.extractor.calls.map(\.source) == [.remote(.mercury)])
+        #expect(harness.model.isShowingExtracted)
+    }
+
     /// The result has to reach the cache, not just the view model — that is what
     /// survives closing the reader.
     @Test("An extraction is written through the store")

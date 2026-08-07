@@ -1507,3 +1507,36 @@ does nothing and one that syncs a stale value down later still gets cleaned next
 
 Fixtures `extract-readabilityjs{,-notfound}.json` deleted with their tests. Full suite
 green on iPhone 17 Pro.
+
+### #4 — Configurable default for the full-text button ✅ 2026-08-06
+
+The reader's full-text button ran `.local` on a plain tap, hardcoded, and every remote
+service was a long-press away. Settings now names the default and the tap honours it;
+the long-press menu is unchanged and still offers all of them for one article.
+
+**The reader asks the extractor, not the settings.** `FullTextExtracting` grew
+`defaultSource`, so `ArticleReaderModel` gained a default without gaining a reference to
+`AppSettings` — and `FakeFullTextExtractor` gained one property rather than a whole
+settings object. `FullTextExtractor.defaultSource` resolves the stored choice against
+`availableSources` and falls back to `.local` when it isn't usable: Settings sits beside
+the reader on iPad and Mac, so a service can be switched off under a default that names
+it, and throwing `serviceUnavailable` on every tap would be the wrong answer.
+
+**The setting itself is never clamped.** A URL can be cleared and typed straight back
+in, and losing the choice in between is worse than holding one that's dormant — so
+`AppSettings.defaultExtractionSource` keeps what was chosen and only the *resolution*
+falls back. The Settings picker binds through `extraction.defaultSource` for the same
+reason: it shows the source a tap would actually run, and can't be left pointing at a
+row that isn't in its own list.
+
+Stored as `ExtractionSource.id` under `…service.defaultSource`, added to `Key.synced`.
+`ExtractionSource(id:)` fails rather than guessing for an id this build has no service
+for — the mirror can hand down a default written by a version that still had one, which
+is the same problem `Key.legacy` exists for. `publishUnsyncedValues` seeds it only when
+it isn't `.local`: every device already assumes on-device, so publishing that could beat
+a real choice made elsewhere to the mirror.
+
+The picker appears only once a service is configured — a one-row picker says nothing,
+the same rule the reader's long-press menu already follows. No UI test: reaching it
+means configuring a service URL first, and the five unit tests cover the resolution.
+Full suite green on iPhone 17 Pro.

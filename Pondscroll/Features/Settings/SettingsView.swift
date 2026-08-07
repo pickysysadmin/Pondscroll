@@ -305,11 +305,35 @@ struct SettingsView: View {
             ForEach(FullTextService.allCases) { service in
                 serviceRow(service)
             }
+
+            // Offered only once there's more than one extractor to pick from:
+            // with no service configured the picker would have a single row and
+            // nothing to say, the same rule the reader's long-press menu follows.
+            if environment.extraction.availableSources.count > 1 {
+                Picker("Default", selection: defaultSourceBinding) {
+                    ForEach(environment.extraction.availableSources) { source in
+                        Text(source.displayName).tag(source)
+                    }
+                }
+                .accessibilityIdentifier("settings.service.default")
+            }
         } header: {
             Text("Supplemental Services")
         } footer: {
-            Text("Optional self-hosted extractors, used when on-device extraction isn't enough. https only, the same rule as the server address.")
+            Text("Optional self-hosted extractors, used when on-device extraction isn't enough. https only, the same rule as the server address. The default is what the reader's full-text button uses when tapped; press and hold it to pick another.")
         }
+    }
+
+    /// Reads through the extractor rather than straight off the setting, so the
+    /// row shows the source a tap would actually run: a stored default whose
+    /// service has been switched off resolves to on-device, and the picker isn't
+    /// left pointing at a row that isn't in its own list. Writes go to the
+    /// setting, which keeps the choice if the service comes back.
+    private var defaultSourceBinding: Binding<ExtractionSource> {
+        Binding(
+            get: { environment.extraction.defaultSource },
+            set: { settings.defaultExtractionSource = $0 }
+        )
     }
 
     /// One row per control rather than a `VStack` in a single row.

@@ -204,6 +204,7 @@ final class AppSettings {
         static let theme = "ca.fizi.Pondscroll.appearance.theme"
         static let retentionDays = "ca.fizi.Pondscroll.cache.retentionDays"
         static let aiSystemPrompt = "ca.fizi.Pondscroll.ai.systemPrompt"
+        static let defaultSource = "ca.fizi.Pondscroll.service.defaultSource"
 
         static func serviceURL(_ service: FullTextService) -> String {
             "ca.fizi.Pondscroll.service.\(service.rawValue).url"
@@ -216,7 +217,7 @@ final class AppSettings {
         /// Everything the iCloud mirror carries. The account is absent by
         /// construction: it isn't a settings key at all.
         static var synced: [String] {
-            [fontSize, fontFamily, theme, retentionDays, aiSystemPrompt]
+            [fontSize, fontFamily, theme, retentionDays, aiSystemPrompt, defaultSource]
                 + FullTextService.allCases.flatMap { [serviceURL($0), serviceEnabled($0)] }
         }
 
@@ -306,6 +307,18 @@ final class AppSettings {
 
     func setting(for service: FullTextService) -> FullTextServiceSetting {
         services[service] ?? FullTextServiceSetting()
+    }
+
+    /// Which extractor a plain tap on the reader's full-text button runs. The
+    /// long-press menu still offers every available source.
+    ///
+    /// Stored by `ExtractionSource.id`. Whether the chosen service is *usable*
+    /// is deliberately not enforced here — a URL can be cleared and typed back
+    /// in, and losing the choice in between would be worse than holding it.
+    /// `FullTextExtractor.defaultSource` resolves it against what's actually
+    /// configured at the moment of the tap.
+    var defaultExtractionSource: ExtractionSource = .local {
+        didSet { storage.setString(defaultExtractionSource.id, forKey: Key.defaultSource) }
     }
 
     /// Turning a service on with no valid URL is meaningless, so the toggle is
@@ -400,6 +413,12 @@ final class AppSettings {
         if !cloud.cloudHasValue(forKey: Key.aiSystemPrompt) {
             storage.setString(aiSystemPrompt, forKey: Key.aiSystemPrompt)
         }
+        // Only a chosen default is worth publishing: `.local` is what every
+        // device already assumes, so seeding it would overwrite nothing useful
+        // and could beat a real choice made elsewhere to the mirror.
+        if !cloud.cloudHasValue(forKey: Key.defaultSource), defaultExtractionSource != .local {
+            storage.setString(defaultExtractionSource.id, forKey: Key.defaultSource)
+        }
         for service in FullTextService.allCases {
             let setting = self.setting(for: service)
             if !cloud.cloudHasValue(forKey: Key.serviceURL(service)), !setting.urlString.isEmpty {
@@ -465,6 +484,12 @@ final class AppSettings {
         }
         if let stored = storage.string(forKey: Key.aiSystemPrompt) {
             aiSystemPrompt = stored
+        }
+        // An unrecognized id — a service this build dropped — leaves the
+        // default where it is rather than clearing it.
+        if let raw = storage.string(forKey: Key.defaultSource),
+           let source = ExtractionSource(id: raw) {
+            defaultExtractionSource = source
         }
         for service in FullTextService.allCases {
             var setting = FullTextServiceSetting()
