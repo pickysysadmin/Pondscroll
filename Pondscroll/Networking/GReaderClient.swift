@@ -271,6 +271,9 @@ actor GReaderClient: GReaderAPI {
 
     /// `newerThan` is `ot`, and it is used by exactly one caller.
     ///
+    /// FreshRSS *does* honour it here — measured, because the guidance never
+    /// establishes it. See `docs/references/02-PondscrollSyncBehaviour.md`.
+    ///
     /// **Never pass it on an unread pull.** BazQux's guidance in
     /// `docs/references/01-SyncBestPractices.md` is emphatic and correct: an
     /// `ot`-bounded unread pull misses a newly subscribed feed's back catalogue,

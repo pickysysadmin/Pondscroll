@@ -8,6 +8,8 @@ Pondscroll replaces it: a personal, single-account FreshRSS client that keeps Re
 
 Requirements come from `docs/notes/01-startingPlace.md` and the annotated screenshots in `docs/screenshots/`. Sync behaviour is additionally constrained by `docs/references/01-SyncBestPractices.md`, which collects the FreshRSS maintainer's and BazQux's guidance on how a GReader client should synchronise.
 
+**For sync, `docs/references/02-PondscrollSyncBehaviour.md` is now the authoritative reference** and the one to read first — every request the app makes and why, the rules that cause silent data loss if broken, the FreshRSS behaviour measured where that guidance is wrong or silent, and the two places Pondscroll deliberately diverges from it. This plan still records *when and why* each decision was taken; that file records what the sync does today.
+
 ### Decisions settled during planning
 
 | Area | Decision |

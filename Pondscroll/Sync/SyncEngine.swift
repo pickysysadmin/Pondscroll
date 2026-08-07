@@ -38,6 +38,11 @@ nonisolated struct SyncReport: Sendable, Equatable {
 
 /// Pushes local changes, then makes the local cache match the server.
 ///
+/// **`docs/references/02-PondscrollSyncBehaviour.md` is the reference for this
+/// file** — the full request sequence, the rules that cause silent data loss if
+/// broken, the FreshRSS behaviour measured where the third-party guidance is
+/// wrong or silent, and where Pondscroll diverges from it on purpose.
+///
 /// **Id-diff, never `ot`.** Every sync pulls the full list of unread item ids
 /// and treats it as the authoritative unread set; bodies are fetched only for
 /// ids the store doesn't already have. An `ot`-bounded pull looks cheaper and is
