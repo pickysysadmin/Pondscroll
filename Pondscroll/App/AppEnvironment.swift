@@ -169,9 +169,11 @@ final class AppEnvironment {
         // iCloud container. A test host or a UI-test run that wrote it would
         // write the developer's actual iCloud account, so neither gets one and
         // the toggle reports itself unavailable there.
-        // `isAvailable` is false without the iCloud entitlement and false with
-        // no iCloud account signed in; either way there is nothing to mirror
-        // to, and the toggle says so rather than pretending.
+        // `isAvailable` is false on a build without the iCloud entitlement and
+        // false with no iCloud account signed in; either way there is nothing
+        // to mirror to, and the toggle says so rather than pretending. On an
+        // unentitled build it answers without touching the ubiquitous store at
+        // all, which is what keeps the KVS daemon quiet at launch.
         self.cloudSettings = cloudSettings
             ?? ((uiTesting || Self.isHostingTests || !UbiquitousKeyValueStore.isAvailable)
                 ? nil : UbiquitousKeyValueStore())

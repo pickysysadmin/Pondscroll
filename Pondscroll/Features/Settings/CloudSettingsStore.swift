@@ -56,18 +56,27 @@ nonisolated struct UbiquitousKeyValueStore: KeyValueStoring, @unchecked Sendable
 
     /// Whether this build can mirror anything at all.
     ///
-    /// `synchronize()` answers false when the app carries no
-    /// `com.apple.developer.ubiquity-kvstore-identifier` entitlement and when no
-    /// iCloud account is signed in on the device. Both mean the same thing to
-    /// Pondscroll — there is nowhere to mirror to — so one probe covers both,
-    /// and the toggle reports itself unavailable instead of silently doing
-    /// nothing.
+    /// Two questions, answered in order.
     ///
-    /// Pondscroll currently ships without that entitlement: automatic signing
-    /// refuses it on a personal development team, which is what team 8WB2PKB5YF
-    /// is. See `Pondscroll.entitlements`.
+    /// *Was this build signed with the iCloud entitlement?* Nothing readable at
+    /// runtime says so, so the build says it: `PONDSCROLL_ICLOUD` is set in the
+    /// same build configurations that set `CODE_SIGN_ENTITLEMENTS`, and both are
+    /// unset today. Guarding on it rather than probing matters because merely
+    /// touching `NSUbiquitousKeyValueStore.default` without the entitlement makes
+    /// the KVS daemon log an error and a fault on every launch — a debugger full
+    /// of complaints about a feature deliberately left off. See
+    /// `docs/notes/03-iCloudImplementation.md`.
+    ///
+    /// *Is an iCloud account signed in on this device?* That one is only worth
+    /// asking on an entitled build, and `synchronize()` answers it: false means
+    /// there is nowhere to mirror to, and the toggle reports itself unavailable
+    /// instead of silently doing nothing.
     static var isAvailable: Bool {
+        #if PONDSCROLL_ICLOUD
         UbiquitousKeyValueStore().synchronize()
+        #else
+        false
+        #endif
     }
 }
 
