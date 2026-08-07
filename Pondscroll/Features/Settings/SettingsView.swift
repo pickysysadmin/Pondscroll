@@ -44,10 +44,6 @@ struct SettingsView: View {
 
     private var settings: AppSettings { environment.settings }
 
-    /// The pruner owns the range; the slider only renders it.
-    private static let retentionBounds =
-        Double(CachePruner.retentionRange.lowerBound)...Double(CachePruner.retentionRange.upperBound)
-
     var body: some View {
         @Bindable var settings = environment.settings
 
@@ -78,9 +74,9 @@ struct SettingsView: View {
         } message: {
             Text("Every cached article, feed and folder is deleted from this device, along with downloaded full text, saved summaries and any read or unread change still waiting to be sent to the server. Nothing on the server changes.")
         }
-        // Nothing is pruned by moving the slider; this only tells the pruner
-        // which value the next prune should use. See `AppEnvironment.applyRetention`.
-        .onChange(of: settings.retentionDays) { environment.applyRetention() }
+        // Nothing is pruned by picking a value; this only tells the pruner which
+        // one the next prune should use. See `AppEnvironment.applyRetention`.
+        .onChange(of: settings.retentionPolicy) { environment.applyRetention() }
         // Unlike retention, this one is meant to take effect on the tap.
         .onChange(of: settings.appIcon) { environment.applyAppIcon() }
         .onAppear(perform: loadDrafts)
@@ -182,36 +178,41 @@ struct SettingsView: View {
 
     private func cacheSection(_ settings: Bindable<AppSettings>) -> some View {
         Section {
-            VStack(alignment: .leading, spacing: Spacing.small) {
-                Text(retentionLabel)
-                    .foregroundStyle(Palette.primaryText)
-                    .accessibilityIdentifier("settings.cache.value")
-
-                Slider(
-                    value: Binding(
-                        get: { Double(settings.wrappedValue.retentionDays) },
-                        set: { settings.wrappedValue.retentionDays = Int($0.rounded()) }
-                    ),
-                    in: Self.retentionBounds,
-                    step: 1
-                )
-                .accessibilityLabel("Keep read articles")
-                .accessibilityValue(retentionLabel)
-                .accessibilityIdentifier("settings.cache.retention")
+            // A menu, not a segmented control: eight options is well past what
+            // segments can hold legibly on an iPhone. Unlike the slider it
+            // replaces, every value here is reachable by a tap that names it —
+            // which is what makes `Always` and `Never` testable at all.
+            Picker("Keep Read Items", selection: settings.retentionPolicy) {
+                ForEach(RetentionPolicy.allCases) { policy in
+                    Text(policy.displayName).tag(policy)
+                }
             }
+            .accessibilityIdentifier("settings.cache.retention")
         } header: {
             Text("Cache")
         } footer: {
-            Text("Unread articles are never deleted, whatever this is set to. A change takes effect at the next sync — nothing is deleted while you drag.")
+            Text(retentionFooter)
         }
     }
 
-    private var retentionLabel: String {
-        switch settings.retentionDays {
-        case 0: "Delete read articles at the next sync"
-        case 1: "Keep read articles for 1 day"
-        case let days: "Keep read articles for \(days) days"
+    /// Says what the setting *deletes*, which the slider's footer never did.
+    ///
+    /// The old text listed two things that don't happen and left the reader to
+    /// infer the one that does — a large part of why the control read as inert.
+    private var retentionFooter: String {
+        let base = switch settings.retentionPolicy {
+        case .always:
+            "Read articles are kept on this device indefinitely."
+        case .never:
+            "Read articles are deleted at the next sync."
+        case let policy:
+            "Read articles are deleted once \(policy.displayName.lowercased()) has passed since you read them."
         }
+
+        return base + " Unread articles are never deleted, whatever this is set to, "
+            + "and a change takes effect at the next sync rather than immediately. "
+            + "Pondscroll can only fill this window back as far as your server still "
+            + "has the articles — anything you read before installing it may not reappear."
     }
 
     // MARK: - Full text

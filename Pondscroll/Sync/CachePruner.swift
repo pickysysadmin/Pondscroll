@@ -12,42 +12,42 @@ import Foundation
 /// exactly the thing they'd notice missing.
 actor CachePruner {
 
-    /// Matches the Chunk 7 slider. 0 means "keep nothing once it's read".
-    static let retentionRange = 0...30
-    static let defaultRetentionDays = 30
-
     private let articles: any ArticleStore
-    private var retentionDays: Int
+    private var policy: RetentionPolicy
 
-    init(articles: any ArticleStore, retentionDays: Int = CachePruner.defaultRetentionDays) {
+    init(articles: any ArticleStore, policy: RetentionPolicy = .default) {
         self.articles = articles
-        // Clamped rather than trusted: the setting round-trips through iCloud
-        // key-value storage, where another device's build could write anything.
-        self.retentionDays = Self.clamp(retentionDays)
+        self.policy = policy
     }
 
-    /// Chunk 7's slider lands here.
+    /// The Settings picker lands here.
     ///
-    /// It changes what the *next* prune does and deletes nothing itself. The
-    /// slider is a drag gesture and 0 means "delete every read article"; running
-    /// that on each intermediate value as the thumb passes over it would destroy
-    /// the cache on the way to 30. The next prune runs at the end of the next
-    /// sync, which is the launch sync or a pull-to-refresh.
-    func setRetentionDays(_ days: Int) {
-        retentionDays = Self.clamp(days)
+    /// It changes what the *next* prune does and deletes nothing itself. `never`
+    /// means "delete every read article", and the next prune runs at the end of
+    /// the next sync — the launch sync or a pull-to-refresh.
+    func setPolicy(_ policy: RetentionPolicy) {
+        self.policy = policy
     }
 
-    private static func clamp(_ days: Int) -> Int {
-        min(max(days, Self.retentionRange.lowerBound), Self.retentionRange.upperBound)
-    }
-
-    /// Deletes read articles crawled more than `retentionDays` before `now`.
+    /// The window the read backfill uses, read by `SyncEngine`.
     ///
-    /// The boundary is exclusive — an article crawled exactly on it survives —
-    /// and it's measured on `crawledAt`, so a feed that backfills old posts
-    /// doesn't lose them the moment they're read.
+    /// It comes from here rather than from a second copy in the engine because
+    /// the two windows have to be the same number. Keeping and backfilling are
+    /// one setting: were the backfill deeper, every prune would saw off what the
+    /// last sync fetched and the next sync would fetch it again; were it
+    /// shallower, the extra retention would describe a window nothing fills.
+    var currentPolicy: RetentionPolicy { policy }
+
+    /// Deletes read articles read more than the policy's window before `now`.
+    ///
+    /// The boundary is exclusive, so an article read exactly on it survives —
+    /// which is what makes `never` mean "at the next sync" rather than "the
+    /// instant you finish reading".
+    ///
+    /// `always` returns without touching the store. Deliberately not a cutoff in
+    /// the distant past: that would still walk every row to delete nothing.
     func prune(now: Date = .now) async throws {
-        let cutoff = now.addingTimeInterval(-Double(retentionDays) * 86_400)
+        guard let cutoff = policy.cutoff(from: now) else { return }
         try await articles.prune(readBefore: cutoff)
     }
 }

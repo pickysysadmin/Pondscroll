@@ -12,6 +12,23 @@ nonisolated func makeTestStore() throws -> SwiftDataStore {
     SwiftDataStore(modelContainer: try PondscrollSchema.container(inMemory: true))
 }
 
+extension SwiftDataStore {
+    /// Ages the store back to before retention consumed `readAt`.
+    ///
+    /// There is no production path that produces a read article with no read
+    /// timestamp any more, which is exactly why this exists: the rows are still
+    /// out there in stores written by earlier builds, and the prune has to keep
+    /// handling them. Reaching through `modelContext` is the only way to build
+    /// the state, and it stays in the test target rather than becoming a method
+    /// on the store that nothing ships to.
+    func clearReadTimestamps() throws {
+        for article in try modelContext.fetch(FetchDescriptor<Article>()) {
+            article.readAt = nil
+        }
+        try modelContext.save()
+    }
+}
+
 /// Builders for the DTOs the store ingests.
 ///
 /// These go through JSON rather than a memberwise initializer because

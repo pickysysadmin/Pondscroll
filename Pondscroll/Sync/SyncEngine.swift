@@ -21,8 +21,13 @@ nonisolated struct SyncReport: Sendable, Equatable {
     /// suppressed for the sync — see `reconcile`.
     var isTruncated = false
 
-    /// Article bodies fetched and written.
+    /// Article bodies fetched and written, the read backfill included.
     var fetchedArticles = 0
+    /// The share of `fetchedArticles` the read backfill accounted for.
+    var backfilledArticles = 0
+    /// Why the read backfill stopped, if it did. The sync succeeded regardless —
+    /// it fills a convenience view and nothing depends on it.
+    var backfillFailure: String?
     /// Articles the server said were read that this device still had unread.
     var markedRead = 0
     /// Articles the server said were unread that this device had read.
@@ -53,6 +58,7 @@ actor SyncEngine {
     private let queue: PendingOperationQueue
     private let pruner: CachePruner?
     private let maxUnreadIDs: Int
+    private let maxReadBackfillIDs: Int
     private let pageSize: Int
 
     init(
@@ -62,6 +68,7 @@ actor SyncEngine {
         queue: PendingOperationQueue,
         pruner: CachePruner? = nil,
         maxUnreadIDs: Int = GReaderClient.maxUnreadIDs,
+        maxReadBackfillIDs: Int = GReaderClient.maxReadBackfillIDs,
         pageSize: Int = GReaderClient.defaultPageSize
     ) {
         self.api = api
@@ -70,6 +77,7 @@ actor SyncEngine {
         self.queue = queue
         self.pruner = pruner
         self.maxUnreadIDs = maxUnreadIDs
+        self.maxReadBackfillIDs = maxReadBackfillIDs
         self.pageSize = pageSize
     }
 
@@ -94,6 +102,18 @@ actor SyncEngine {
         let pull = try await pullUnreadIDs(into: &report)
         try await fetchMissingBodies(for: pull.ids, into: &report)
         try await reconcile(serverUnread: pull, into: &report)
+
+        // Between reconcile and prune, and both halves of that matter.
+        //
+        // After reconcile, because reconcile is what marks read-by-absence, and
+        // it would stamp `readAt = .now` on ids it saw as newly read. Backfilled
+        // articles arrive already read and carrying their crawl date, so letting
+        // them land afterwards leaves that date intact — `setRead` skips a row
+        // whose state already matches.
+        //
+        // Before prune, so a backfill that has drifted outside the window is
+        // cleared in the same sync rather than sitting there until the next one.
+        try await backfillReadArticles(now: now, into: &report)
 
         try await pruner?.prune(now: now)
 
@@ -124,7 +144,9 @@ actor SyncEngine {
             in: .readingList,
             excluding: .read,
             pageSize: pageSize,
-            maximum: maxUnreadIDs
+            maximum: maxUnreadIDs,
+            // No `ot` here, ever. See the note on `GReaderClient.itemIDs`.
+            newerThan: nil
         )
         report.serverUnreadCount = pull.ids.count
         report.isTruncated = pull.isTruncated
@@ -141,6 +163,45 @@ actor SyncEngine {
             let items = try await api.contents(ids: batch)
             try await articles.upsert(items)
             report.fetchedArticles += items.count
+        }
+    }
+
+    /// Fills the `all` view with read articles the user never saw arrive.
+    ///
+    /// Pondscroll only ever pulls *unread* ids, so without this an article is
+    /// part of the local read history solely because it passed through this
+    /// device unread first. Nothing read before the install, and nothing read
+    /// then pruned, would ever appear.
+    ///
+    /// **The retention policy is the depth**, taken from the pruner rather than
+    /// held here — see `CachePruner.currentPolicy` for why it can't be a second
+    /// setting. With no pruner there is no policy and so no backfill.
+    ///
+    /// This is the one place in Pondscroll that passes `ot`, and it is the use
+    /// the sync guidance endorses: what a bounded read pull misses is a gap in a
+    /// convenience view, never an unread article. `always` sends no `ot` at all
+    /// and is bounded only by `maxReadBackfillIDs`.
+    ///
+    /// Failures are swallowed on purpose. A server that rejects `ot`, or is slow
+    /// enough to time out on a pull this size, must not take the sync down with
+    /// it — everything correctness depends on has already been committed by the
+    /// time this runs.
+    private func backfillReadArticles(now: Date, into report: inout SyncReport) async throws {
+        guard let pruner, case let policy = await pruner.currentPolicy, policy != .never else { return }
+
+        do {
+            let pull = try await api.allItemIDs(
+                in: .readingList,
+                excluding: nil,
+                pageSize: pageSize,
+                maximum: maxReadBackfillIDs,
+                newerThan: policy.cutoff(from: now)
+            )
+            let before = report.fetchedArticles
+            try await fetchMissingBodies(for: pull.ids, into: &report)
+            report.backfilledArticles = report.fetchedArticles - before
+        } catch {
+            report.backfillFailure = String(describing: error)
         }
     }
 

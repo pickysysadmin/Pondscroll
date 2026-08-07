@@ -227,10 +227,10 @@ final class AppEnvironment {
         }
         let settings = AppSettings(storage: settingsStorage, cloud: cloudControl)
         self.settings = settings
-        // The retention slider feeds exactly this one argument. Changing it
+        // The retention picker feeds exactly this one argument. Changing it
         // later goes through `applyRetention()`, which takes effect at the next
-        // prune rather than deleting anything on the drag.
-        self.pruner = CachePruner(articles: store, retentionDays: settings.retentionDays)
+        // prune rather than deleting anything on the tap.
+        self.pruner = CachePruner(articles: store, policy: settings.retentionPolicy)
         self.favicons = FaviconLoader(feeds: store, session: session)
         self.sidebar = SidebarModel(feeds: store, articles: store)
         // Pane 2 gets the same queue, not the store's `setRead`. It is the only
@@ -302,12 +302,14 @@ final class AppEnvironment {
     ///
     /// **Nothing is deleted here.** The new value applies at the next prune,
     /// which runs at the end of the next sync — the launch sync or a
-    /// pull-to-refresh. That is deliberate: the control is a slider, and 0 means
-    /// "delete every read article", so a value that took effect as the thumb
-    /// moved would empty the cache on its way from 30 to 5.
+    /// pull-to-refresh. Deferring it also means `never` can be picked, looked at,
+    /// and changed again before anything irreversible happens.
+    ///
+    /// The same value bounds the read backfill, which the sync engine reads off
+    /// the pruner rather than holding a second copy of.
     func applyRetention() {
-        let days = settings.retentionDays
-        Task { await pruner.setRetentionDays(days) }
+        let policy = settings.retentionPolicy
+        Task { await pruner.setPolicy(policy) }
     }
 
     /// Hands the icon setting to the system.

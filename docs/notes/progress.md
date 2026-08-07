@@ -1822,3 +1822,76 @@ Pro. The Remove row is hidden under UI test, which has no account.
 checks")` with no failing assertion, through a `simctl shutdown all`. `simctl erase` on
 the device cleared it. Same class of infrastructure flake as the #13 note; don't read it
 as a red suite.
+
+### #12 — Keep read items ✅ 2026-08-07
+
+Reeder Classic's "Keep read items" picker, and the fix for why Chunk 7's slider read as
+if it did nothing.
+
+**The slider pruned on the wrong clock.** `prune(readBefore:)` filtered
+`isRead && crawledAt < cutoff`, so "keep read articles for 3 days" meant *three days
+after the server crawled it*. Feeds routinely hand over posts that are already a week
+old, so reading one and watching it vanish at the next sync was the ordinary case, not a
+corner. `Article.readAt` had been on the model since Chunk 2 and written on every real
+read transition; nothing had ever consumed it. It does now.
+
+The [`publishedAt` vs `crawledAt` note](02-implementationPlan.md#data-model-swiftdata) was
+not wrong, only narrower than it read: its objection is that the *feed* controls
+`published`. `readAt` is generated locally and no feed can reach it.
+
+**`RetentionPolicy` is `Int`-backed and the raw value is the day count**, so the existing
+`cache.retentionDays` key, its `Double` storage and its iCloud mirror needed no migration
+at all. `always` is `-1` — chosen over `Int.max` because the key is a `Double` and always
+has been. A stored number no case names snaps to the *nearest* case rather than the
+default, and **ties go to the longer window**: 5 days sits exactly between 3 days and a
+week, and rounding down deletes articles at the next sync while rounding up only keeps
+them. The first version picked the shorter side by accident — `min(by:)` returns the
+first minimal element — and a test caught it.
+
+**The read backfill is back, and Chunk 5's decision is overturned.** That decision argued
+no backfill could survive a 30-day cap; **Always** removes the premise. `ot` returns for
+this one call. Every BazQux objection to `ot` is about the *unread* pull, where a missed
+item is data loss — that pull still sends no `ot` at all, and there is now a test
+asserting both halves in one place.
+
+**The retention policy is the backfill depth, and there is deliberately no second
+setting.** The GReader API carries no read timestamp, so an article that arrives already
+read has to be stamped with something, and `DTOMapping` stamped `.now`. Left that way the
+two halves would have fought forever: a backfilled article would get a full window from
+the moment it was fetched, age out, be re-fetched by the next backfill, and be re-stamped
+`.now` again. Stamping the crawl date puts both on one clock and the store settles.
+`SyncEngine` reads the window off `CachePruner.currentPolicy` rather than holding a second
+copy. The oscillation test — sync twice, assert the count is stable — is the one worth
+keeping.
+
+**Backfill runs between `reconcile` and `prune`.** After reconcile, because reconcile is
+what marks read-by-absence and would otherwise stamp `readAt = .now` on the ids it saw;
+`setRead`'s existing `isRead != isRead` guard is what preserves the crawl date, but only
+for a row already in the store. Before prune, so a backfill that has drifted outside the
+window is cleared in the same sync. Its failures are swallowed into
+`SyncReport.backfillFailure` — it fills a convenience view, and everything correctness
+depends on is committed before it runs.
+
+**One SwiftData trap, and it cost a test.** `delete(model:where:)` is a bulk delete run
+against the store, not a pass over the context's objects, so it cannot see an unsaved
+change. The pass that repairs pre-#12 rows with no `readAt` has to `save()` before the
+delete or every row it just stamped is still nil to the predicate. The `#Predicate` risk
+flagged in the plan turned out not to be one: `if let` inside `#Predicate` compiles and
+works, so no fallback to two deletes was needed.
+
+**Settings lost the slider.** Eight options is past what a segmented control holds, so it
+is a `Picker` labelled "Keep Read Items". The footer now names the deletion — the old one
+listed two things that *don't* happen and left the reader to infer the one that does,
+which was the other half of why the control read as inert. It also says plainly that the
+window can't reach behind the install.
+
+A bonus: [the Chunk 10 note about `adjust(toNormalizedSliderPosition:)` never reaching a
+slider's ends](02-implementationPlan.md#chunk-10--ui-tests-and-polish) no longer applies
+here. Picker taps hit the value they name, so `Always` and `Never` are directly testable.
+
+432 unit tests green on macOS, both platforms build clean, and the Settings UI test passes
+on iPhone 17 Pro — the picker resolves under the identifier the slider used, so that test
+needed only its message reworded. **The two live suites were skipped** and are still owed
+a run against the test account: the backfill is the first change to touch the sync's
+request shape since Chunk 3, and a real FreshRSS server's handling of `ot` is exactly what
+a mock can't tell us.

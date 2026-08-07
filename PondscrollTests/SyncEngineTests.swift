@@ -24,10 +24,16 @@ struct SyncEngineTests {
         let queue: PendingOperationQueue
         let engine: SyncEngine
 
-        init(maxUnreadIDs: Int = GReaderClient.maxUnreadIDs, retentionDays: Int? = nil) throws {
+        init(
+            maxUnreadIDs: Int = GReaderClient.maxUnreadIDs,
+            maxReadBackfillIDs: Int = GReaderClient.maxReadBackfillIDs,
+            policy: RetentionPolicy? = nil
+        ) throws {
             let store = try makeTestStore()
             let queue = PendingOperationQueue(articles: store, operations: store)
-            let pruner = retentionDays.map { CachePruner(articles: store, retentionDays: $0) }
+            // No policy means no pruner, and no pruner means no read backfill
+            // either — the two share the one window by construction.
+            let pruner = policy.map { CachePruner(articles: store, policy: $0) }
 
             self.store = store
             self.queue = queue
@@ -37,7 +43,8 @@ struct SyncEngineTests {
                 feeds: store,
                 queue: queue,
                 pruner: pruner,
-                maxUnreadIDs: maxUnreadIDs
+                maxUnreadIDs: maxUnreadIDs,
+                maxReadBackfillIDs: maxReadBackfillIDs
             )
         }
     }
@@ -246,7 +253,12 @@ struct SyncEngineTests {
 
         #expect(report.isTruncated)
         #expect(report.serverUnreadCount == 3)
-        #expect(rig.api.calls.contains(.allItemIDs(stream: StreamID.readingList.rawValue, maximum: 3)))
+        #expect(rig.api.calls.contains(.allItemIDs(
+            stream: StreamID.readingList.rawValue,
+            maximum: 3,
+            excluding: StreamID.read.rawValue,
+            newerThan: nil
+        )))
     }
 
     @Test("A truncated pull does not mark anything read by absence")
@@ -311,8 +323,8 @@ struct SyncEngineTests {
     // MARK: - Pruning
 
     @Test("Sync prunes read articles past retention and leaves unread ones alone")
-    func syncPrunesOnCrawledAt() async throws {
-        let rig = try Rig(retentionDays: 30)
+    func syncPrunesOnReadAt() async throws {
+        let rig = try Rig(policy: .oneMonth)
 
         // Read and long since crawled: goes.
         let oldRead = try await seed(
@@ -337,5 +349,170 @@ struct SyncEngineTests {
         #expect(try await rig.store.article(id: oldRead) == nil)
         #expect(try await rig.store.article(id: oldUnread) != nil)
         #expect(try await rig.store.article(id: recentlyCrawled) != nil)
+    }
+
+    // MARK: - Read backfill
+
+    /// Puts a read article on the server that this device has never held.
+    private func serveRead(
+        _ rig: Rig,
+        _ number: Int64,
+        crawled: Date
+    ) -> String {
+        let id = Sample.itemID(number)
+        rig.api.readIDsResult.append(id)
+        rig.api.contentsResult[id] = Sample.item(id: id, crawled: crawled, isRead: true)
+        return id
+    }
+
+    @Test("The backfill fetches read articles this device never saw arrive")
+    func backfillFetchesServerReadArticles() async throws {
+        // Without it, an article is part of the local read history solely
+        // because it passed through this device unread first — so the `all` view
+        // is empty of everything read before the install.
+        let rig = try Rig(policy: .oneMonth)
+        let backfilled = serveRead(rig, 1, crawled: TestDate.daysAgo(3))
+
+        let report = try await rig.engine.sync(now: TestDate.reference)
+
+        #expect(try await rig.store.article(id: backfilled)?.isRead == true)
+        #expect(report.backfilledArticles == 1)
+        #expect(report.backfillFailure == nil)
+    }
+
+    @Test("The backfill is bounded by the retention window; the unread pull is not")
+    func backfillCarriesOtAndTheUnreadPullDoesNot() async throws {
+        // The whole `ot` argument in one assertion. The unread pull owns
+        // correctness and must see everything — a bound there misses a newly
+        // subscribed feed's back catalogue and anything re-marked unread. The
+        // read backfill fills a convenience view, so a bound there costs nothing
+        // that matters.
+        let rig = try Rig(policy: .oneWeek)
+
+        _ = try await rig.engine.sync(now: TestDate.reference)
+
+        #expect(rig.api.calls.contains(.allItemIDs(
+            stream: StreamID.readingList.rawValue,
+            maximum: GReaderClient.maxReadBackfillIDs,
+            excluding: nil,
+            newerThan: TestDate.daysAgo(7)
+        )))
+        #expect(rig.api.calls.contains(.allItemIDs(
+            stream: StreamID.readingList.rawValue,
+            maximum: GReaderClient.maxUnreadIDs,
+            excluding: StreamID.read.rawValue,
+            newerThan: nil
+        )))
+    }
+
+    @Test("Always backfills with no date bound at all")
+    func alwaysSendsNoOt() async throws {
+        let rig = try Rig(policy: .always)
+
+        _ = try await rig.engine.sync(now: TestDate.reference)
+
+        #expect(rig.api.calls.contains(.allItemIDs(
+            stream: StreamID.readingList.rawValue,
+            maximum: GReaderClient.maxReadBackfillIDs,
+            excluding: nil,
+            newerThan: nil
+        )))
+    }
+
+    @Test("Never skips the backfill entirely")
+    func neverDoesNotBackfill() async throws {
+        // There is nowhere to put the result: the prune at the end of the same
+        // sync would delete every one of them.
+        let rig = try Rig(policy: .never)
+        _ = serveRead(rig, 1, crawled: TestDate.daysAgo(1))
+
+        let report = try await rig.engine.sync(now: TestDate.reference)
+
+        #expect(report.backfilledArticles == 0)
+        #expect(!rig.api.calls.contains { call in
+            if case .allItemIDs(_, _, let excluding, _) = call { excluding == nil } else { false }
+        })
+    }
+
+    @Test("A backfilled article is stamped with its crawl date, not the moment it arrived")
+    func backfillStampsTheCrawlDate() async throws {
+        // The stamp that keeps backfill and prune on one clock. `.now` here
+        // would give every backfilled article a full window from the moment it
+        // was fetched — see the oscillation test below for what that costs.
+        let rig = try Rig(policy: .oneMonth)
+        let crawled = TestDate.daysAgo(9)
+        let backfilled = serveRead(rig, 1, crawled: crawled)
+
+        _ = try await rig.engine.sync(now: TestDate.reference)
+
+        #expect(try await rig.store.article(id: backfilled)?.readAt == crawled)
+    }
+
+    @Test("A backfilled article outside the window is pruned in the same sync")
+    func backfillDoesNotOscillateAgainstPruning() async throws {
+        // The failure this guards against is not a wrong article count — it is
+        // an infinite loop of work. Stamped `.now`, this article would survive
+        // every prune for a month, then age out, then be re-fetched and
+        // re-stamped by the next backfill, forever. Stamped with its crawl date
+        // it is simply too old, and the prune at the end of this very sync says
+        // so. The count is stable across syncs because nothing accumulates.
+        let rig = try Rig(policy: .oneWeek)
+        let tooOld = serveRead(rig, 1, crawled: TestDate.daysAgo(40))
+        let inWindow = serveRead(rig, 2, crawled: TestDate.daysAgo(2))
+
+        _ = try await rig.engine.sync(now: TestDate.reference)
+        let afterFirst = try await rig.store.articles(matching: ArticleQuery(readFilter: .all)).count
+
+        _ = try await rig.engine.sync(now: TestDate.reference)
+        let afterSecond = try await rig.store.articles(matching: ArticleQuery(readFilter: .all)).count
+
+        #expect(try await rig.store.article(id: tooOld) == nil)
+        #expect(try await rig.store.article(id: inWindow) != nil)
+        #expect(afterFirst == afterSecond)
+    }
+
+    @Test("A second sync re-fetches nothing the backfill already stored")
+    func backfillDoesNotRefetch() async throws {
+        let rig = try Rig(policy: .oneMonth)
+        _ = serveRead(rig, 1, crawled: TestDate.daysAgo(3))
+
+        _ = try await rig.engine.sync(now: TestDate.reference)
+        let second = try await rig.engine.sync(now: TestDate.reference)
+
+        #expect(second.backfilledArticles == 0)
+        #expect(second.fetchedArticles == 0)
+    }
+
+    @Test("A failing backfill is reported but does not fail the sync")
+    func backfillFailureIsNotFatal() async throws {
+        // It fills a convenience view, and everything correctness depends on has
+        // already been committed by the time it runs. A server that rejects `ot`
+        // must not cost the user their sync.
+        let rig = try Rig(policy: .oneMonth)
+        let unread = try await seed(rig.store, 1)
+        rig.api.unreadIDsResult = [unread]
+
+        // Fails every ids call, the backfill's included — but the backfill runs
+        // after everything that throws, so only it is affected.
+        rig.api.itemIDsErrorAfterUnreadPull = GReaderError.httpFailure(status: 400)
+
+        let report = try await rig.engine.sync(now: TestDate.reference)
+
+        #expect(report.backfillFailure != nil)
+        #expect(report.backfilledArticles == 0)
+        #expect(try await rig.store.article(id: unread) != nil)
+    }
+
+    @Test("No pruner means no backfill")
+    func noPrunerNoBackfill() async throws {
+        // The policy is the window for both, and with no pruner there is no
+        // policy. Backfilling into a store nothing prunes would grow without
+        // bound and answer to no setting.
+        let rig = try Rig()
+        _ = serveRead(rig, 1, crawled: TestDate.daysAgo(1))
+
+        let report = try await rig.engine.sync(now: TestDate.reference)
+
+        #expect(report.backfilledArticles == 0)
     }
 }

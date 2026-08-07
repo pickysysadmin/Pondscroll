@@ -347,6 +347,29 @@ struct GReaderClientTests {
         #expect(request.query?.contains("r=n") == true)
     }
 
+    @Test("An ids request carries ot only when a caller asks for one")
+    func idsRequestSendsOtOnlyWhenBounded() async throws {
+        installRoutes(["stream/items/ids": .ok(Fixture.data("ids-empty"))])
+        let client = try makeClient()
+
+        // The unread pull, which must never be bounded — see the note on
+        // `itemIDs`. An `ot` here would silently drop unread articles.
+        _ = try await client.allItemIDs(in: .readingList, excluding: .read)
+        var request = try #require(
+            StubURLProtocol.requests.last { $0.path.hasSuffix("stream/items/ids") }
+        )
+        #expect(request.query?.contains("ot=") == false)
+
+        // The read backfill, which is the one call that passes it. Whole seconds:
+        // not every GReader server parses a fractional timestamp.
+        let bound = Date(timeIntervalSince1970: 1_700_000_000.75)
+        _ = try await client.allItemIDs(in: .readingList, excluding: nil, newerThan: bound)
+        request = try #require(
+            StubURLProtocol.requests.last { $0.path.hasSuffix("stream/items/ids") }
+        )
+        #expect(request.query?.contains("ot=1700000000") == true)
+    }
+
     @Test("Contents are requested as repeated i= parameters")
     func contentsUsesRepeatedIDParameters() async throws {
         installRoutes(["stream/items/contents": .ok(Fixture.data("contents"))])

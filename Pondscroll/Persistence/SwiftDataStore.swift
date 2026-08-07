@@ -191,13 +191,48 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
     }
 
     func prune(readBefore date: Date) throws {
-        // `crawledAt`, never `publishedAt` — a feed backfilling old posts would
-        // otherwise lose them on first sync, and a feed dating posts into the
-        // future would never age out at all.
+        // `readAt`, not `crawledAt`. "Keep read items for a week" means a week
+        // from the read, and a feed handing over week-old posts is the normal
+        // case — measuring the crawl deleted them the sync after they were read,
+        // whatever the setting said. `publishedAt` stays wrong for the reason it
+        // always was: the feed controls it, and feeds date posts into the future.
+        try stampUnreadableReadDates()
+
         try modelContext.delete(
             model: Article.self,
-            where: #Predicate { $0.isRead && $0.crawledAt < date }
+            where: #Predicate { article in
+                if let readAt = article.readAt {
+                    article.isRead && readAt < date
+                } else {
+                    false
+                }
+            }
         )
+        try modelContext.save()
+    }
+
+    /// Gives every read article a `readAt`, so the prune above is one comparison.
+    ///
+    /// `readAt` has been on the model since Chunk 2 and written on every read
+    /// transition, but nothing consumed it until retention did, so a store
+    /// written by an earlier build holds read rows with no stamp at all. The
+    /// crawl date is the same fallback a server-side read import uses — see
+    /// `Article.init(_:)` — which is what keeps one clock under both.
+    /// **The save is load-bearing.** `delete(model:where:)` is a bulk delete run
+    /// against the store, not a pass over the context's objects, so it cannot see
+    /// a `readAt` that exists only as an unsaved change. Without this the rows
+    /// this method just stamped are still nil to the predicate below, and every
+    /// one of them survives a prune it should not have.
+    private func stampUnreadableReadDates() throws {
+        let unstamped = FetchDescriptor<Article>(
+            predicate: #Predicate { $0.isRead && $0.readAt == nil }
+        )
+        let articles = try modelContext.fetch(unstamped)
+        guard !articles.isEmpty else { return }
+
+        for article in articles {
+            article.readAt = article.crawledAt
+        }
         try modelContext.save()
     }
 

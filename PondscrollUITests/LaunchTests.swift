@@ -164,7 +164,7 @@ nonisolated final class LaunchTests: XCTestCase {
         // account. Everything below the fold has to be scrolled to first — see
         // `scrollTo`.
         XCTAssertTrue(app.descendants(matching: .any)["settings.account.change"].exists)
-        XCTAssertTrue(scrollTo("settings.cache.retention", in: app), "The retention slider never appeared")
+        XCTAssertTrue(scrollTo("settings.cache.retention", in: app), "The retention picker never appeared")
         XCTAssertTrue(scrollTo("settings.icloud.toggle", in: app), "The iCloud toggle never appeared")
     }
 

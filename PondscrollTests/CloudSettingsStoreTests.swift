@@ -39,7 +39,7 @@ struct CloudSettingsStoreTests {
 
         rig.settings.fontSize = 22
         rig.settings.theme = .dark
-        rig.settings.retentionDays = 5
+        rig.settings.retentionPolicy = .oneWeek
 
         #expect(rig.cloud.writtenKeys.isEmpty)
         #expect(rig.local.double(forKey: AppSettings.Key.fontSize) == 22)
@@ -52,12 +52,12 @@ struct CloudSettingsStoreTests {
 
         rig.settings.fontSize = 22
         rig.settings.theme = .dark
-        rig.settings.retentionDays = 5
+        rig.settings.retentionPolicy = .oneWeek
         rig.settings.setServiceURL("rss-ft.fizi.ca", for: .fiveFilters)
 
         #expect(rig.cloud.object(forKey: AppSettings.Key.fontSize) as? Double == 22)
         #expect(rig.cloud.object(forKey: AppSettings.Key.theme) as? String == "dark")
-        #expect(rig.cloud.object(forKey: AppSettings.Key.retentionDays) as? Double == 5)
+        #expect(rig.cloud.object(forKey: AppSettings.Key.retentionDays) as? Double == 7)
         // The local copy is written too, so a launch with iCloud unreachable
         // still has the last known settings.
         #expect(rig.local.double(forKey: AppSettings.Key.fontSize) == 22)
@@ -131,7 +131,7 @@ struct CloudSettingsStoreTests {
         rig.settings.fontSize = 22
         rig.settings.fontFamily = .serif
         rig.settings.theme = .light
-        rig.settings.retentionDays = 12
+        rig.settings.retentionPolicy = .twoWeeks
         rig.settings.aiSystemPrompt = "Be terse."
         for service in FullTextService.allCases {
             rig.settings.setServiceURL("\(service.rawValue).fizi.ca", for: service)

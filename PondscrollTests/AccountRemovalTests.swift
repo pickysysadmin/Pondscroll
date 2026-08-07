@@ -213,12 +213,12 @@ struct AccountRemovalTests {
         // Wiping these would also push the defaults out over iCloud to every
         // other device the user has.
         let (environment, _) = makeEnvironment(credentials: Self.account)
-        environment.settings.retentionDays = 7
+        environment.settings.retentionPolicy = .oneWeek
         environment.settings.theme = .dark
 
         await environment.signOut()
 
-        #expect(environment.settings.retentionDays == 7)
+        #expect(environment.settings.retentionPolicy == .oneWeek)
         #expect(environment.settings.theme == .dark)
     }
 }

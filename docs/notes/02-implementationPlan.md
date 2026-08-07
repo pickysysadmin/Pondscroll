@@ -20,9 +20,9 @@ Requirements come from `docs/notes/01-startingPlace.md` and the annotated screen
 | Mark read | On open; toggle via Pane 3 bottom-bar dot **and** left-to-right swipe in Pane 2. A read article stays visible and selected in Pane 2 until a different article or category is chosen |
 | iCloud | Settings only, `NSUbiquitousKeyValueStore`. Credentials in Keychain. FreshRSS remains source of truth for read state. **Built in Chunk 7 and inert until the project is on a paid team** — automatic signing refuses the iCloud capability on a personal team, so the entitlement isn't set and the toggle reports itself unavailable. Decision unchanged; only its provisioning is blocked |
 | Search | Local cache only, scoped to current selection, live-filtering titles and bodies |
-| Read backfill | **None.** The `all` filter shows read articles only while they stay cached from when they were unread. Settled in Chunk 5 — see [that section](#chunk-5--pane-2-article-list) for why a backfill is self-defeating against retention |
+| Read backfill | **Bounded by the retention policy, and by nothing else.** Chunk 5 settled *no backfill, ever*, on the grounds that retention capped at 30 days so any backfill was deleted by the next prune. Issue 12 adds an **Always** option and removes that premise, so the decision is overturned — see [Issue 12](#issue-12--keep-read-items). The policy is the backfill depth; there is deliberately no second setting. `ot` returns for this one call and stays out of the unread pull |
 | Sync strategy | Id-diff, never `ot`. The server's unread id list is the authoritative unread set; bodies are fetched only for ids the local store is missing. See [Sync strategy](#sync-strategy) for why |
-| Sync timestamps | `crawlTimeMsec` for every sync and retention decision. `published` is display-only |
+| Sync timestamps | `crawlTimeMsec` for every sync bound. **Retention is the exception from Issue 12 on**: it measures `readAt`, because "keep read items for a week" is a week from the read, not from the crawl. `crawlTimeMsec` is the fallback `readAt` for an item that arrives already read — the API carries no read timestamp — which is what keeps backfill and prune on one clock. `published` stays display-only |
 
 ### Naming
 
@@ -75,7 +75,9 @@ Anything placed inside `Pondscroll/` is auto-added to the app target — the pro
 
 Unread counts are derived from `Article`, not stored on `Feed`. The server's `unread-count` response is never used to gate a pull — see Chunk 3.
 
-**`publishedAt` and `crawledAt` are not interchangeable.** `publishedAt` comes from the feed's own `published` field and is display-only: it drives Pane 2's date grouping and the Pane 3 header, nothing else. `crawledAt` comes from `crawlTimeMsec` — when the server discovered the article — and is the only monotonic timestamp in the API. Every sync bound, every `mark-all-as-read` cutoff and every retention decision uses `crawledAt`. Feeds routinely declare `published` dates months in the past or the future; using it for retention would prune a backfilling feed on first sync and never prune one that dates its posts ahead.
+**`publishedAt` and `crawledAt` are not interchangeable.** `publishedAt` comes from the feed's own `published` field and is display-only: it drives Pane 2's date grouping and the Pane 3 header, nothing else. `crawledAt` comes from `crawlTimeMsec` — when the server discovered the article — and is the only monotonic timestamp in the API. Every sync bound and every `mark-all-as-read` cutoff uses `crawledAt`. Feeds routinely declare `published` dates months in the past or the future; using it for retention would prune a backfilling feed on first sync and never prune one that dates its posts ahead.
+
+**Retention is not on that list from [Issue 12](#issue-12--keep-read-items) on.** It measures `readAt`, a third timestamp on `Article` written locally on every read transition. The objection above is that the *feed* controls `published`; `readAt` is generated here, is monotonic, and no feed can reach it. `crawledAt` remains the fallback `readAt` for an article that arrives from the server already read, since the API carries no read timestamp of its own.
 
 ### Repository seam
 
@@ -262,7 +264,7 @@ One exclusion: articles carrying a queued `PendingOperation` are left out of **b
 - **The `PendingOperation` model exists but has no store protocol.** Chunk 2 built the `@Model` and its snapshot; the enqueue / list / delete methods are Chunk 3's to add to the persistence seam. `kind` is stored as a raw string, so `PendingOperation.snapshot` is optional — an unrecognised value read back from disk yields `nil` and gets skipped rather than crashing the drain.
 - **`mark-all-as-read` takes a real cutoff, never `.now`.** `PendingOperation.beforeTimestamp` is the maximum `crawledAt` among the articles actually visible in the scope when the user tapped, from `ArticleStore.newestCrawledAt(inScope:)`. `GReaderClient.markAllAsRead` no longer has a default for `olderThan:` at all — `.now` marks read anything the server ingested between the tap and the request landing, and the surest way not to use a dangerous default is not to have one.
 - **The mutation is scope-wide, so the local write must be too.** `PendingOperationQueue.markAllRead(in:)` takes an `ArticleQuery.Scope`, not an `ArticleQuery`: the server call cannot honour a search filter or a row limit, so neither may the local half, or the two would disagree about which articles were marked.
-- `CachePruner`: calls `ArticleStore.prune(readBefore:)`, which deletes read articles whose `crawledAt` is older than the retention setting (0–30 days, default 30) and never touches unread ones at any age. The boundary is exclusive: an article crawled exactly on it survives.
+- `CachePruner`: calls `ArticleStore.prune(readBefore:)`, which deletes read articles whose `crawledAt` is older than the retention setting (0–30 days, default 30) and never touches unread ones at any age. The boundary is exclusive: an article crawled exactly on it survives. **`crawledAt` here is the bug [Issue 12](#issue-12--keep-read-items) fixes** — it measures `readAt` from there on. The exclusive boundary and the never-prune-unread rule are unchanged.
 - Offline: mutations queue silently, sync surfaces a non-blocking error state.
 
 #### Edit token expiry — settled
@@ -336,6 +338,8 @@ kind, which is why Chunk 4 never had to touch `PendingOperationQueue`.
 - **Sticky read behaviour:** when an article is opened and marked read, it stays visible and selected in Pane 2 on return even under the Unread filter, giving a last chance to mark it unread. It disappears once a different article or category is selected. Implement as a `stickyArticleID` on the list view model, layered over the query result — not as a mutation of the stored read state.
 - Search filters the local cache live over title and body within the current scope. `ArticleQuery` already expresses all of this — scope, read filter, search text, sort, limit — so the view model builds one value and re-runs the fetch. Matching is case- and diacritic-insensitive, and happens in memory after the scoped fetch rather than in the predicate; the `limit` is applied after search for the same reason.
 - **The read-backfill question Chunk 3 deferred is answered: no backfill.** The `all` filter shows read articles only while they remain cached from when they were unread. The deciding argument is retention, not effort: `CachePruner` deletes read articles older than the retention setting (0–30 days), so a backfill reaching deeper than retention is deleted by the very next prune, and a backfill shallower than retention fills a window that ordinary use fills anyway. After 30 days of running Pondscroll the `all` view is already complete; the only permanent gap is "articles read before install", which shrinks to nothing on its own. **Do not reintroduce this as an optimization**, and note that it leaves `ot` with no defensible use anywhere in the app.
+
+> **Superseded by [Issue 12](#issue-12--keep-read-items).** The argument above is sound *given a 30-day cap*, which is exactly what the **Always** option removes. Backfill is back, bounded by the retention policy, and `ot` with it — on the read pull only. The unread pull is unchanged and still uses no `ot`. The paragraph above stands as the record of why it was right at the time.
 - **`@Query` call sites introduced: none.** `ArticleListModel` goes entirely through `ArticleStore` and `PendingOperationQueue` and has no SwiftData import, same as `SidebarModel`. Reloads are explicit: scope change, filter change, keystroke, sync, read-state change, and foregrounding.
 
 **Verify:** run against real data. Check group boundaries around midnight, the sticky-read flow end to end, and that mark-all-as-read applies only to the current scope.
@@ -381,7 +385,7 @@ no read-state change. Replace it.
 - Account: FreshRSS URL, username, API password. `https://` required — non-`https` input is rejected inline with a clear message, not a warning-and-proceed. A bare host gains `https://`; an explicit `http://` is rejected rather than upgraded, so the transport rule never surprises anyone. Validate by attempting a real login before saving.
 - **The settings layer already exists in part.** Chunk 6 built `Features/Settings/ReaderSettings.swift` because the reader had to persist its font before this screen existed — the same call Chunk 4 made with `AccountView`. It holds font size and family, exposes `reset()`, and reads and writes through a `SettingsStoring` protocol with a `UserDefaultsSettingsStore` conformance. **Keep the type**: add this chunk's remaining keys to it (retention days, per-service URLs, the AI system prompt), and put the iCloud toggle behind a second `SettingsStoring` conformance over `NSUbiquitousKeyValueStore` rather than changing any call site. Note that the protocol's `double`/`string` accessors return nil for a key that was never written — the distinction `UserDefaults.double(forKey:)` loses, and one the key-value store needs too.
 - Appearance: theme (automatic / light / dark), font, size, reset. **Font size and family are done** — this section is a second surface onto `ReaderSettings`, not new storage. **Theme is not a `ReaderSettings` key**: the reader's CSS follows `\.colorScheme` from the SwiftUI environment, so the picker is one `.preferredColorScheme` on `RootView` and the web view follows with no reader-side change.
-- Cache: retention slider 0–30 days. It feeds one argument — `CachePruner(articles:retentionDays:)` in `AppEnvironment.init`, which currently passes the default 30.
+- Cache: retention slider 0–30 days. It feeds one argument — `CachePruner(articles:retentionDays:)` in `AppEnvironment.init`, which currently passes the default 30. **[Issue 12](#issue-12--keep-read-items) replaces the slider with a `RetentionPolicy` picker** and the raw `Int` with the enum.
 - Supplemental services: enable/disable and URL per service, same `https`-only validation.
 - Full text: Readability version row — current version, check-for-update button, rollback. Detail in Chunk 8.
 - AI: system prompt editor with reset-to-default.
@@ -604,6 +608,144 @@ Live UI tests need credentials, and `#filePath` doesn't help — the UI test bun
 - **The iCloud cross-device check is still owed and still can't run.** The
   toggle reports itself unavailable honestly, which is asserted; the entitlement
   is unchanged.
+
+---
+
+### Issue 12 — Keep read items
+
+Reeder Classic's "Keep read items" — Always, Never, 1 day, 2 days, 3 days, 1 week, 2 weeks,
+1 month — is the feature this replicates. Chunk 7's 0–30 day slider is not it, and the gap is
+not only cosmetic.
+
+**The slider prunes on the wrong clock.** `SwiftDataStore.prune(readBefore:)` filters
+`isRead && crawledAt < cutoff`. So "keep read articles for 3 days" means *three days after the
+server crawled it*, not three days after the user read it. Read a week-old post with the slider
+at 3 and the next sync deletes it immediately. That is why the control reads as if it does
+nothing, and it is a bug in shipped code — fix it here, per [When a finding reaches
+backwards](#when-a-finding-reaches-backwards).
+
+`Article.readAt` has existed since Chunk 2 and is written on every real read transition. Nothing
+has ever read it. The [`publishedAt` vs `crawledAt` note](#data-model-swiftdata) is still correct
+and does not cover this case: its objection is that the *feed* controls `published`. `readAt` is
+generated locally, is monotonic, and no feed can touch it.
+
+#### The retention policy is one value, not two
+
+The obvious shape for "backfill amount" is a second setting. It should not be, and the reason is
+the one thing the GReader API cannot tell us: **there is no server-side "when did you read this"
+timestamp.** Only `crawlTimeMsec` is available for an item that arrives already read.
+
+That forces the honest approximation, and it is what makes the pair converge:
+
+- Read **on this device** → `readAt` is the tap. Accurate.
+- Arrived **already read** from the server → `readAt` is the crawl date.
+
+`DTOMapping.swift:83` currently stamps `.now` on an already-read import. Left alone, a backfilled
+article would survive a full policy window from the moment it was fetched, never age out on
+schedule, and be resurrected by the next backfill after every prune — the two would oscillate
+forever. Stamping the crawl date instead puts backfill and prune on the *same clock*, so the
+window each one works over is the same window, and the local read set settles at "server read
+items crawled inside the policy, capped by `n`".
+
+So: **the retention policy is the backfill depth.** One control, no second slider.
+
+#### `ot` comes back, for read items only
+
+Chunk 5 settled *no backfill, ever*, arguing that retention caps at 30 days so any backfill is
+deleted by the very next prune. Adding **Always** removes that premise. This chunk overturns the
+decision; both affected rows in the [decision table](#decisions-settled-during-planning) are
+rewritten, per the rule for [a finding that overturns a settled
+decision](#when-a-finding-reaches-backwards).
+
+BazQux's objections to `ot` in `docs/references/01-SyncBestPractices.md` are all about the
+*unread* pull — a missed unread item is data loss. None of them apply here: the unread pull keeps
+its id-diff with no `ot` at all, and a missed *read* item is a cosmetic gap in the `all` view.
+This is the use Alkarex endorses and the one [Chunk 3 already called defensible](#open-decision-deferred-to-chunk-5--since-answered).
+
+#### Shape
+
+**`RetentionPolicy`** — `Int`-backed so the existing `cache.retentionDays` key, its `Double`
+storage and its iCloud round-trip all keep working untouched:
+
+```swift
+enum RetentionPolicy: Int, CaseIterable, Identifiable, Sendable {
+    case always = -1          // never prune a read article
+    case never = 0            // delete every read article at the next prune
+    case oneDay = 1, twoDays = 2, threeDays = 3
+    case oneWeek = 7, twoWeeks = 14, oneMonth = 30
+}
+```
+
+Declaration order is picker order, which is Reeder's order; the raw value is the day count and is
+independent of it. `-1` for `.always` survives the `Double` round-trip exactly where `Int.max`
+would not. A stored value that matches no case — an old 12, or another build's — maps to the
+nearest case rather than to the default, so an existing install lands on 2 weeks instead of
+silently widening to a month. This replaces `CachePruner.retentionRange` and its clamp; the
+clamp cannot stay, because it would eat `-1`.
+
+**`CachePruner`** takes a policy. `.always` returns before touching the store — not a cutoff in
+the distant past, which still runs a delete pass over every row. The exclusive boundary stays, so
+`.never` leaves an article read seconds ago until the following sync, which is what the label
+promises.
+
+**`prune(readBefore:)`** filters on `readAt`. Rows predating this chunk can have `readAt == nil`
+while `isRead` is true; repair them in one pass (`readAt = crawledAt` where `isRead && readAt ==
+nil`) so the predicate stays a single comparison. **Verify against the compiler early** —
+`#Predicate` support for optional comparison and nil-coalescing is the thing most likely to come
+out different from what is written here, and the fallback is two `delete(model:where:)` calls.
+
+**`SyncEngine.backfillReadIDs`** runs **after `reconcile` and before `prune`**. After reconcile,
+because reconcile's `setRead` would otherwise be the thing that stamps the ids — its
+`article.isRead != isRead` guard means an article inserted already-read is skipped and keeps its
+crawl-date `readAt`, but only if it is already in the store when reconcile runs. Before prune, so
+a backfill that has drifted outside the window is cleared in the same sync rather than lingering
+a cycle. `itemIDs` gains `ot`; `s=reading-list`, no `xt`, `ot = now - policy.days`, and for
+`.always` no `ot` at all — bounded then only by a new `maxReadBackfillIDs`, well under
+`maxUnreadIDs`'s 25 000 because this is a convenience fetch. Bodies go through the existing
+`fetchMissingBodies` path.
+
+**Settings** loses the slider. Eight options is past what a segmented control can hold, so it is
+a `Picker` in the `Form` row, labelled **Keep Read Items** under the existing Cache header. The
+footer has to name the deletion — the current one says only what does *not* happen and when
+nothing happens, which is the other half of why the control reads as inert. It also has to say
+that the window cannot reach behind the install.
+
+A bonus: [the Chunk 10 note about `adjust(toNormalizedSliderPosition:)` never reaching a
+slider's ends](#chunk-10--ui-tests-and-polish) stops applying to this control. Picker taps hit
+the value they name, so `.never` and `.always` become directly testable.
+
+#### Tests
+
+- `RetentionPolicy` round-trip: every case, a legacy in-range value, an unknown value, and `-1`
+  through the key-value store.
+- Prune: on `readAt`, not `crawledAt` — the regression test for this issue is an article crawled
+  a month ago and read today, which must survive a 1-week policy. Plus the nil repair, `.always`
+  deleting nothing at any age, `.never`, and the exclusive boundary.
+- Backfill: window matches the policy; `.always` unbounded by date but capped by `n`.
+- **Convergence** — sync twice against a fixture and assert the article count is stable. This is
+  the test that would have caught the `.now` stamp, and it is the one worth writing first.
+- `DTOMapping`: an already-read import carries the crawl date.
+- `setRead` leaves an existing `readAt` alone on a no-op transition.
+- UI: pick `.always` and `.never`, confirm both persist.
+
+**Verify** against the test account: read an old article, set 1 day, sync twice, confirm it is
+still there; set Never, sync, confirm it is gone and the unread set is untouched.
+
+**As built**, for anything that touches these files later:
+
+- **`#Predicate` was not the risk it looked like.** `if let` inside one compiles and works
+  against SwiftData, so the fallback to two `delete(model:where:)` calls was never needed.
+- **`delete(model:where:)` cannot see unsaved changes.** It is a bulk delete against the store
+  rather than a pass over the context's objects, so the repair pass that stamps pre-#12 rows
+  has to `save()` before it. Without that save every row it just stamped is still nil to the
+  predicate and survives a prune it should not have. This is a trap for any future bulk delete
+  that depends on a field written in the same call.
+- **`nearest(toDays:)` breaks ties toward the longer window.** 5 sits exactly between 3 days and
+  a week; rounding down deletes at the next sync, rounding up only keeps. Note that `min(by:)`
+  returns the *first* minimal element, so the natural spelling silently picks the shorter side.
+- **The two live suites are still owed a run.** The backfill is the first change to the sync's
+  request shape since Chunk 3, and whether a real FreshRSS server honours `ot` the way the mock
+  assumes is precisely what a mock cannot answer.
 
 ---
 

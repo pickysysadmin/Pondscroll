@@ -310,43 +310,56 @@ struct AppSettingsTests {
 
     // MARK: - Cache retention
 
-    @Test("Retention defaults to the pruner's default and survives a relaunch")
+    @Test("Retention defaults to a month and survives a relaunch")
     func retentionPersists() {
         let storage = InMemorySettingsStore()
-        #expect(AppSettings(storage: storage).retentionDays == CachePruner.defaultRetentionDays)
+        #expect(AppSettings(storage: storage).retentionPolicy == .default)
 
         let settings = AppSettings(storage: storage)
-        settings.retentionDays = 7
+        settings.retentionPolicy = .oneWeek
 
-        #expect(AppSettings(storage: storage).retentionDays == 7)
+        #expect(AppSettings(storage: storage).retentionPolicy == .oneWeek)
     }
 
-    @Test("Retention is clamped to the pruner's range on write and on read")
-    func retentionClamps() {
-        // The value round-trips through iCloud key-value storage, where another
-        // device's build could have written anything.
+    @Test("Always survives the round trip through a Double")
+    func alwaysRoundTrips() {
+        // `always` is stored as -1, which is the reason it is -1 and not
+        // `Int.max`: the key is a `Double` and always has been.
         let storage = InMemorySettingsStore()
         let settings = AppSettings(storage: storage)
+        settings.retentionPolicy = .always
 
-        settings.retentionDays = 400
-        #expect(settings.retentionDays == CachePruner.retentionRange.upperBound)
+        #expect(storage.double(forKey: AppSettings.Key.retentionDays) == -1)
+        #expect(AppSettings(storage: storage).retentionPolicy == .always)
+    }
 
-        settings.retentionDays = -5
-        #expect(settings.retentionDays == CachePruner.retentionRange.lowerBound)
+    @Test("A stored value no case names is read as the nearest one")
+    func storedRetentionSnapsToNearestCase() {
+        // Two ways to arrive here: an install that predates the picker, whose
+        // key holds a free 0–30 slider value, and another device's build writing
+        // anything at all through iCloud key-value storage.
+        let storage = InMemorySettingsStore()
+
+        storage.setDouble(12, forKey: AppSettings.Key.retentionDays)
+        #expect(AppSettings(storage: storage).retentionPolicy == .twoWeeks)
 
         storage.setDouble(9_000, forKey: AppSettings.Key.retentionDays)
-        #expect(AppSettings(storage: storage).retentionDays == CachePruner.retentionRange.upperBound)
+        #expect(AppSettings(storage: storage).retentionPolicy == .oneMonth)
+
+        storage.setDouble(-5, forKey: AppSettings.Key.retentionDays)
+        #expect(AppSettings(storage: storage).retentionPolicy == .never)
     }
 
-    @Test("Zero is a real retention value, not an unwritten key")
-    func zeroRetentionRoundTrips() {
+    @Test("Never is a real retention value, not an unwritten key")
+    func neverRetentionRoundTrips() {
         // The distinction `UserDefaults.double(forKey:)` loses, and the reason
-        // `SettingsStoring` returns an optional.
+        // `SettingsStoring` returns an optional. `never` stores as 0, so it is
+        // the case that would come back as the default if the optional were lost.
         let storage = InMemorySettingsStore()
         let settings = AppSettings(storage: storage)
-        settings.retentionDays = 0
+        settings.retentionPolicy = .never
 
-        #expect(AppSettings(storage: storage).retentionDays == 0)
+        #expect(AppSettings(storage: storage).retentionPolicy == .never)
     }
 
     // MARK: - Supplemental services
@@ -464,6 +477,6 @@ struct AppSettingsTests {
 
         #expect(settings.fontSize == 21)
         #expect(settings.theme == .dark)
-        #expect(settings.retentionDays == 3)
+        #expect(settings.retentionPolicy == .threeDays)
     }
 }

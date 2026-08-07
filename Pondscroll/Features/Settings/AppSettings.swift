@@ -392,22 +392,19 @@ final class AppSettings {
 
     // MARK: Cache
 
-    /// Days of read articles to keep. 0 means "delete every article once it's
-    /// read". Clamped to `CachePruner.retentionRange` on write, so a value from
-    /// another device's build can't widen it.
+    /// How long a read article is kept, and equally how far back the sync
+    /// backfills read articles — one window, not two. See `RetentionPolicy`.
+    ///
+    /// Stored as its day count under the same key it has always used, so an
+    /// install that predates the picker keeps its value and the iCloud mirror
+    /// needs no migration. `always` rides along as `-1`.
     ///
     /// **Changing this deletes nothing on its own.** `AppEnvironment` hands the
     /// new value to `CachePruner`, which applies it at the next prune — the one
     /// at the end of the next sync. See the note on `AppEnvironment.applyRetention`.
-    var retentionDays: Int = CachePruner.defaultRetentionDays {
+    var retentionPolicy: RetentionPolicy = .default {
         didSet {
-            let clamped = min(max(retentionDays, CachePruner.retentionRange.lowerBound),
-                              CachePruner.retentionRange.upperBound)
-            guard clamped == retentionDays else {
-                retentionDays = clamped
-                return
-            }
-            storage.setDouble(Double(retentionDays), forKey: Key.retentionDays)
+            storage.setDouble(Double(retentionPolicy.rawValue), forKey: Key.retentionDays)
         }
     }
 
@@ -531,7 +528,7 @@ final class AppSettings {
             storage.setString(appIcon.rawValue, forKey: Key.appIcon)
         }
         if !cloud.cloudHasValue(forKey: Key.retentionDays) {
-            storage.setDouble(Double(retentionDays), forKey: Key.retentionDays)
+            storage.setDouble(Double(retentionPolicy.rawValue), forKey: Key.retentionDays)
         }
         if !cloud.cloudHasValue(forKey: Key.aiSystemPrompt) {
             storage.setString(aiSystemPrompt, forKey: Key.aiSystemPrompt)
@@ -613,8 +610,12 @@ final class AppSettings {
            let stored = AppIcon(rawValue: raw) {
             appIcon = stored
         }
+        // `nearest`, not `init(rawValue:)`: this key held a free 0–30 slider
+        // before the picker existed, so an existing install can carry a number no
+        // case names. Snapping to the closest one keeps 12 at 2 weeks instead of
+        // silently widening it to the default month.
         if let stored = storage.double(forKey: Key.retentionDays) {
-            retentionDays = Int(stored.rounded())
+            retentionPolicy = .nearest(toDays: Int(stored.rounded()))
         }
         if let stored = storage.string(forKey: Key.aiSystemPrompt) {
             aiSystemPrompt = stored

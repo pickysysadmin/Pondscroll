@@ -38,11 +38,15 @@ nonisolated protocol GReaderAPI: Sendable {
     func unreadCounts() async throws -> UnreadCountsDTO
 
     /// One page of item ids. `nil` continuation means the first page.
+    ///
+    /// `newerThan` is the `ot` bound and is **nil for every unread pull**. See
+    /// the note on the implementation for the one call that passes it.
     func itemIDs(
         in stream: StreamID,
         excluding: StreamID?,
         limit: Int,
-        continuation: String?
+        continuation: String?,
+        newerThan: Date?
     ) async throws -> ItemIDsDTO
 
     /// Every id in a stream, following continuations until the stream ends or
@@ -51,7 +55,8 @@ nonisolated protocol GReaderAPI: Sendable {
         in stream: StreamID,
         excluding: StreamID?,
         pageSize: Int,
-        maximum: Int
+        maximum: Int,
+        newerThan: Date?
     ) async throws -> ItemIDList
 
     /// Article bodies. Ids may be in either form; batching is handled internally.
@@ -82,6 +87,14 @@ actor GReaderClient: GReaderAPI {
     /// spend the user's battery to no purpose. Combined with `r=n` this keeps
     /// the newest ids, which is what makes a truncated pull tolerable.
     static let maxUnreadIDs = 25_000
+
+    /// Ceiling on the read backfill, deliberately far below `maxUnreadIDs`.
+    ///
+    /// The unread pull is a correctness guarantee and earns its ceiling; this one
+    /// is a convenience that fills in the `all` view, so it gets a budget rather
+    /// than a best effort. It is also the *only* bound when the policy is
+    /// `always`, which has no `ot` to narrow it.
+    static let maxReadBackfillIDs = 2_000
 
     /// Response headers that mean "your token is stale", across the servers that
     /// bother to send one. FreshRSS sends the first (verified against
@@ -256,11 +269,24 @@ actor GReaderClient: GReaderAPI {
         return try decode(UnreadCountsDTO.self, from: data)
     }
 
+    /// `newerThan` is `ot`, and it is used by exactly one caller.
+    ///
+    /// **Never pass it on an unread pull.** BazQux's guidance in
+    /// `docs/references/01-SyncBestPractices.md` is emphatic and correct: an
+    /// `ot`-bounded unread pull misses a newly subscribed feed's back catalogue,
+    /// an article re-marked unread at any age, and anything a server-side filter
+    /// moved back into the unread set. Every one of those is silent data loss.
+    ///
+    /// The read backfill is the exception the same document endorses, because
+    /// what it loses is not data. A read article the bound misses is a gap in the
+    /// `all` view — a convenience — and the id-diff that owns correctness runs
+    /// separately and unbounded.
     func itemIDs(
         in stream: StreamID,
         excluding: StreamID? = nil,
         limit: Int = GReaderClient.defaultPageSize,
-        continuation: String? = nil
+        continuation: String? = nil,
+        newerThan: Date? = nil
     ) async throws -> ItemIDsDTO {
         let data = try await authenticatedData { _ in
             var query: [(String, String)] = [
@@ -274,6 +300,11 @@ actor GReaderClient: GReaderAPI {
             ]
             if let excluding { query.append(("xt", excluding.rawValue)) }
             if let continuation { query.append(("c", continuation)) }
+            // Whole seconds: `ot` is a Unix timestamp, and a fractional one is
+            // not something every GReader server parses.
+            if let newerThan {
+                query.append(("ot", String(Int(newerThan.timeIntervalSince1970))))
+            }
             return self.endpoint.get("stream/items/ids", query: query)
         }
         return try decode(ItemIDsDTO.self, from: data)
@@ -283,7 +314,8 @@ actor GReaderClient: GReaderAPI {
         in stream: StreamID,
         excluding: StreamID? = nil,
         pageSize: Int = GReaderClient.defaultPageSize,
-        maximum: Int = GReaderClient.maxUnreadIDs
+        maximum: Int = GReaderClient.maxUnreadIDs,
+        newerThan: Date? = nil
     ) async throws -> ItemIDList {
         var ids: [String] = []
         var continuation: String?
@@ -295,7 +327,8 @@ actor GReaderClient: GReaderAPI {
                 // Never ask for more than the ceiling allows, so the last page
                 // can't overshoot and get thrown away.
                 limit: min(pageSize, maximum - ids.count),
-                continuation: continuation
+                continuation: continuation,
+                newerThan: newerThan
             )
             ids.append(contentsOf: page.canonicalIDs)
 

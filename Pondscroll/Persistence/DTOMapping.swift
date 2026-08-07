@@ -80,7 +80,14 @@ extension Article {
             crawledAt: dto.crawledAt ?? dto.publishedAt,
             contentHTML: dto.contentHTML,
             isRead: dto.isRead,
-            readAt: dto.isRead ? .now : nil
+            // The crawl date, never `.now`, for an article that arrives already
+            // read. The API carries no read timestamp, so this is a guess either
+            // way — but it's the guess that puts retention and the read backfill
+            // on one clock. Stamping `.now` would give every backfilled article a
+            // full retention window from the moment it was fetched, so it would
+            // age out, be re-fetched by the next backfill, be stamped `.now`
+            // again, and the two would churn against each other forever.
+            readAt: dto.isRead ? (dto.crawledAt ?? dto.publishedAt) : nil
         )
     }
 

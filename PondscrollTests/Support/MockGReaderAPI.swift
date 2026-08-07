@@ -23,7 +23,10 @@ nonisolated final class MockGReaderAPI: GReaderAPI, @unchecked Sendable {
         case tags
         case unreadCounts
         case itemIDs(stream: String, continuation: String?)
-        case allItemIDs(stream: String, maximum: Int)
+        /// `excluding` and `newerThan` are both recorded because the two pulls
+        /// are told apart by them: the unread pull excludes `read` and must never
+        /// carry an `ot`, the read backfill excludes nothing and usually does.
+        case allItemIDs(stream: String, maximum: Int, excluding: String?, newerThan: Date?)
         case contents(ids: [String])
         case setRead(ids: [String], isRead: Bool)
         case markAllAsRead(stream: String, olderThan: Date)
@@ -38,6 +41,10 @@ nonisolated final class MockGReaderAPI: GReaderAPI, @unchecked Sendable {
     var subscriptionsResult: [SubscriptionDTO] = []
     /// Long or decimal — `allItemIDs` canonicalizes, as the real client does.
     var unreadIDsResult: [String] = []
+    /// What the read backfill sees: the pull that excludes nothing. Kept separate
+    /// from `unreadIDsResult` so a test can give the server read articles this
+    /// device has never held, which is the whole point of the backfill.
+    var readIDsResult: [String] = []
     /// Set when the pull should report that it stopped at the ceiling.
     var isTruncatedResult = false
     /// Bodies, keyed by long-form id.
@@ -48,6 +55,9 @@ nonisolated final class MockGReaderAPI: GReaderAPI, @unchecked Sendable {
     var tagsError: (any Error)?
     var subscriptionsError: (any Error)?
     var itemIDsError: (any Error)?
+    /// Fails only the pull that excludes nothing — the read backfill — so a test
+    /// can break it without also breaking the unread pull that runs first.
+    var itemIDsErrorAfterUnreadPull: (any Error)?
     var setReadError: (any Error)?
     var markAllAsReadError: (any Error)?
     /// Fails the `contents` call for any batch whose first id matches, so a
@@ -96,7 +106,8 @@ nonisolated final class MockGReaderAPI: GReaderAPI, @unchecked Sendable {
         in stream: StreamID,
         excluding: StreamID?,
         limit: Int,
-        continuation: String?
+        continuation: String?,
+        newerThan: Date?
     ) async throws -> ItemIDsDTO {
         record(.itemIDs(stream: stream.rawValue, continuation: continuation))
         if let itemIDsError { throw itemIDsError }
@@ -110,12 +121,23 @@ nonisolated final class MockGReaderAPI: GReaderAPI, @unchecked Sendable {
         in stream: StreamID,
         excluding: StreamID?,
         pageSize: Int,
-        maximum: Int
+        maximum: Int,
+        newerThan: Date?
     ) async throws -> ItemIDList {
-        record(.allItemIDs(stream: stream.rawValue, maximum: maximum))
+        record(.allItemIDs(
+            stream: stream.rawValue,
+            maximum: maximum,
+            excluding: excluding?.rawValue,
+            newerThan: newerThan
+        ))
         if let itemIDsError { throw itemIDsError }
+        if excluding == nil, let itemIDsErrorAfterUnreadPull { throw itemIDsErrorAfterUnreadPull }
 
-        let canonical = unreadIDsResult.compactMap(ItemIdentifier.canonical)
+        // Excluding nothing is the read backfill; excluding `read` is the unread
+        // pull. Answering both from one list would let a backfill test pass on
+        // ids the unread pull had already delivered.
+        let source = excluding == nil ? readIDsResult : unreadIDsResult
+        let canonical = source.compactMap(ItemIdentifier.canonical)
         // Honour the ceiling the way the client does, so a test can drive
         // truncation either by setting the flag or by overrunning `maximum`.
         let capped = Array(canonical.prefix(maximum))
