@@ -177,36 +177,45 @@ struct ArticleReaderView: View {
     /// on both platforms — `ArticleWebView`'s `openExternally` predates it and
     /// exists because a `WKNavigationDelegate` has no environment to read.
     ///
-    /// Deliberately styled no differently from a plain headline. Nothing else in
-    /// the reader announces itself, and the affordance is carried by the
-    /// accessibility hint instead.
+    /// A plain-styled `Button` is pixel-identical to the `Text` it replaced, so
+    /// the outbound arrow is what says the headline can be tapped at all. The
+    /// accessibility hint says the same thing to VoiceOver; the glyph is for
+    /// everyone else, who would otherwise only find this by accident.
     ///
-    /// A feed item with no link is drawn as the bare `Text`, not a dead button —
-    /// the same split `shareButton` makes for the same reason.
+    /// A feed item with no link is drawn as the bare `Text`, without the glyph —
+    /// not a dead button advertising a tap that goes nowhere. The same split
+    /// `shareButton` makes, for the same reason.
     @ViewBuilder
     private var title: some View {
         if let url = model.article?.url {
             Button {
                 openURL(url)
             } label: {
-                titleText
+                titleText(showsLinkGlyph: true)
             }
             .buttonStyle(.plain)
+            // Explicit, because the glyph is concatenated into the same `Text`
+            // and an `Image` in a `Text` carries its own description into what
+            // VoiceOver reads. The arrow is decoration; the hint is what says
+            // where the button goes, and it shouldn't be prefaced by "arrow up
+            // right" on the way there.
+            .accessibilityLabel(headlineString)
             .accessibilityHint("Opens the original article in your browser")
             .accessibilityIdentifier("reader.title")
         } else {
-            titleText
+            titleText(showsLinkGlyph: false)
                 .accessibilityIdentifier("reader.title")
         }
     }
 
-    /// Both branches above draw this, so tapping can't change how it looks.
+    /// The chrome both branches above share, so only the glyph differs between
+    /// a linked headline and an unlinked one.
     ///
     /// Full width rather than hugging the text: it gives the headline the room
     /// to wrap it had as a plain `Text`, and it makes the short last line's
     /// trailing space part of the tap target rather than a hole in it.
-    private var titleText: some View {
-        Text(model.article.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? "")
+    private func titleText(showsLinkGlyph: Bool) -> some View {
+        headline(showsLinkGlyph: showsLinkGlyph)
             .font(Typography.readerTitle)
             .foregroundStyle(Palette.primaryText)
             // **Not `.fixedSize(horizontal: false, vertical: true)`.** That
@@ -218,6 +227,32 @@ struct ArticleReaderView: View {
             .lineLimit(4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
+    }
+
+    /// The headline, with the outbound glyph concatenated into the same `Text`
+    /// rather than sat beside it in an `HStack`. Concatenation keeps the glyph
+    /// on the last line's baseline and lets it wrap with the words; an `HStack`
+    /// would pin it to the trailing edge of a four-line block.
+    ///
+    /// The glyph carries `Typography.readerByline` so it doesn't scale to the
+    /// headline's size, which would make it the loudest thing in the header.
+    private func headline(showsLinkGlyph: Bool) -> Text {
+        let text = Text(headlineString)
+        guard showsLinkGlyph else { return text }
+        return text
+            + Text("  ")
+            + Text(Image(systemName: "arrow.up.right"))
+                .font(Typography.readerByline)
+                .foregroundColor(Palette.secondaryText)
+    }
+
+    /// The headline's words alone — what the button reads as, and what the
+    /// glyph gets appended to.
+    ///
+    /// "Untitled" rather than blank: a feed item with an empty title would
+    /// otherwise be a tappable strip of nothing.
+    private var headlineString: String {
+        model.article.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? ""
     }
 
     private var dateLine: String {

@@ -353,8 +353,8 @@ nonisolated final class NavigationTests: XCTestCase {
     /// suite driving Safari. What's assertable without leaving is that the
     /// headline is a real control rather than a `Text` — a plain-styled `Button`
     /// looks identical to one, so nothing else on screen would say if the wiring
-    /// were dropped — that it is hittable, and that it still reads as the
-    /// article's own title rather than as a symbol or a URL.
+    /// were dropped — that it is hittable, and that what VoiceOver reads is the
+    /// headline rather than the outbound glyph beside it.
     @MainActor
     func testReaderTitleIsAnActivatableWayOutToTheBrowser() {
         let app = UITest.launch(UITest.seeded)
@@ -371,7 +371,17 @@ nonisolated final class NavigationTests: XCTestCase {
             "The headline is not a control — tapping it can't reach the original article"
         )
         XCTAssertTrue(title.isHittable, "The headline is a control nothing can tap")
-        XCTAssertFalse(title.label.isEmpty, "The headline button has no VoiceOver label")
+
+        // The glyph lives inside the same `Text` as the words, and an `Image` in
+        // a `Text` brings its own description with it. The explicit
+        // `accessibilityLabel` is what keeps it out; this is what notices if it
+        // is ever dropped.
+        let label = title.label
+        XCTAssertFalse(label.isEmpty, "The headline button has no VoiceOver label")
+        XCTAssertFalse(
+            label.lowercased().contains("arrow"),
+            "The outbound glyph is being read as part of the headline: \(label)"
+        )
     }
 
     // MARK: - Helpers
