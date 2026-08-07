@@ -115,6 +115,10 @@ final class AppEnvironment {
     private(set) var syncEngine: SyncEngine?
     private(set) var syncState: SyncState = .idle
     private(set) var lastSyncedAt: Date?
+    /// Bumped every time the cache is emptied. `RootView` watches it and pops
+    /// the reader: Pane 3 holds an article snapshot rather than reading the
+    /// store, so nothing else would tell it that the article is gone.
+    private(set) var cacheGeneration = 0
 
     /// True until an account exists. The sign-in sheet is modal on this.
     var needsAccount: Bool { credentials == nil }
@@ -368,6 +372,9 @@ final class AppEnvironment {
             password: password
         )
 
+        // Read before the Keychain is written, because that is what replaces it.
+        let isDifferentAccount = Self.isDifferentAccount(candidate, from: credentials)
+
         do {
             let client = try GReaderClient(credentials: candidate)
             try await client.authenticate()
@@ -376,9 +383,79 @@ final class AppEnvironment {
             return error.localizedDescription
         }
 
+        // A new password for the same account keeps its cache: the articles are
+        // the same articles. A different server or user does not — see
+        // `purgeCachedData`. Purged after the login succeeded, so a typo in the
+        // address can't cost the cache the working account still needs.
+        if isDifferentAccount {
+            await purgeCachedData()
+        }
+
         adopt(candidate)
         await refresh(userInitiated: true)
         return nil
+    }
+
+    /// Whether signing in with `candidate` replaces the account rather than
+    /// updating it.
+    ///
+    /// The server and the username are the identity; the password is not. Typing
+    /// a rotated API password for the same account must keep the cache — those
+    /// are the same articles on the same server, and re-downloading them would
+    /// be the price of a password change.
+    nonisolated static func isDifferentAccount(
+        _ candidate: GReaderCredentials,
+        from existing: GReaderCredentials?
+    ) -> Bool {
+        guard let existing else { return false }
+        return existing.serverURL != candidate.serverURL
+            || existing.username != candidate.username
+    }
+
+    /// Removes the account and deletes everything it cached.
+    ///
+    /// Kept and *not* deleted: the app's own settings, and the supplemental
+    /// service API keys. Neither belongs to the FreshRSS account — the keys are
+    /// the user's own subscriptions to other services, and wiping settings would
+    /// also push the defaults out over iCloud to every other device.
+    ///
+    /// The Keychain item goes first. If the purge somehow fails, the app is left
+    /// with no account and a stale cache the sign-in sheet is in front of, which
+    /// is recoverable; the reverse — an account whose cache was deleted from
+    /// under it — reads as a sync that lost everything.
+    func signOut() async {
+        try? credentialStore.clear()
+        credentials = nil
+        syncEngine = nil
+        await purgeCachedData()
+    }
+
+    /// Empties the cache and everything derived from it.
+    ///
+    /// The store is the bulk of it: articles carry their extracted full text and
+    /// their AI summary, and feeds carry their downloaded icon, so all three go
+    /// with the rows. What's left is the state held outside the store — the
+    /// favicon loader's per-launch lists, the last-synced stamp, and the two
+    /// panes that are already showing what has just been deleted.
+    private func purgeCachedData() async {
+        var failure: String?
+        do {
+            try await store.deleteEverything()
+        } catch {
+            failure = "The cached articles couldn't be deleted. (\(error.localizedDescription))"
+        }
+
+        await favicons.forgetEverything()
+        lastSyncedAt = nil
+        defaults.removeObject(forKey: Self.lastSyncDefaultsKey)
+        syncState = failure.map { SyncState.failed($0) } ?? .idle
+
+        // Both panes read the store on demand and observe nothing, so an empty
+        // cache is only on screen once they've been told to look again.
+        await sidebar.load()
+        await articleList.load()
+        // Pane 3 is a view on `path`, which `RootView` pops on this change.
+        cacheGeneration += 1
     }
 
     /// Builds the client and the sync engine for a set of credentials.

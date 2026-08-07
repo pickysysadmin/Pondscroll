@@ -91,6 +91,21 @@ struct RootView: View {
         .onChange(of: path) { _, path in
             withAnimation { columnVisibility = path.isEmpty ? .all : .detailOnly }
         }
+        // The cache has just been emptied — an account removed, or a different
+        // one signed in. Pane 3 is showing a snapshot of an article that no
+        // longer exists and Pane 1's selection points at a feed that doesn't
+        // either, so both go back to the launch state.
+        .onChange(of: environment.cacheGeneration) {
+            path.removeAll()
+            selection = nil
+        }
+        // Removing the account leaves the app with nothing to show, which is the
+        // same state a fresh install launches in. Assigning the one sheet slot
+        // swaps Settings out for the sign-in sheet, which refuses to dismiss
+        // while `needsAccount` is true.
+        .onChange(of: environment.needsAccount) { _, needsAccount in
+            if needsAccount { sheet = .account }
+        }
         .sheet(item: $sheet) { sheet in
             Group {
                 switch sheet {

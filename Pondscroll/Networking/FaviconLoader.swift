@@ -62,6 +62,17 @@ actor FaviconLoader {
         failed.removeAll()
     }
 
+    /// Forgets both lists, for an account that has just been removed.
+    ///
+    /// The in-flight set goes too: its ids belong to feeds that no longer exist,
+    /// and keeping them would block the new account's feeds if the ids collided.
+    /// A download still running writes to a row that has been deleted, which the
+    /// store treats as a no-op.
+    func forgetEverything() {
+        failed.removeAll()
+        inFlight.removeAll()
+    }
+
     private func needsFetch(_ snapshot: FeedSnapshot) -> Bool {
         snapshot.iconData == nil
             && snapshot.iconURL != nil

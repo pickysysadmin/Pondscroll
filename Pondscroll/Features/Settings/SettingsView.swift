@@ -24,6 +24,9 @@ struct SettingsView: View {
     @State private var serviceDrafts: [FullTextService: String] = [:]
     @State private var serviceErrors: [FullTextService: String] = [:]
     @State private var isShowingAccount = false
+    /// Deleting the cache is not undoable and a mistap is one row away from
+    /// "Change Account", so it goes through an alert that names what goes.
+    @State private var isConfirmingRemoval = false
 
     /// Typed key, never a loaded one. **Nothing here ever reads a stored key
     /// back out** — the row binds to `hasStoredKey`, which asks the Keychain
@@ -64,6 +67,17 @@ struct SettingsView: View {
         .sheet(isPresented: $isShowingAccount) {
             AccountView()
         }
+        .alert("Remove this account?", isPresented: $isConfirmingRemoval) {
+            Button("Remove Account", role: .destructive) {
+                // Not dismissed first: `RootView` puts the sign-in sheet up the
+                // moment the account goes, and dismissing this one on the way
+                // out would clear the slot it was just assigned.
+                Task { await environment.signOut() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Every cached article, feed and folder is deleted from this device, along with downloaded full text, saved summaries and any read or unread change still waiting to be sent to the server. Nothing on the server changes.")
+        }
         // Nothing is pruned by moving the slider; this only tells the pruner
         // which value the next prune should use. See `AppEnvironment.applyRetention`.
         .onChange(of: settings.retentionDays) { environment.applyRetention() }
@@ -93,8 +107,19 @@ struct SettingsView: View {
                 isShowingAccount = true
             }
             .accessibilityIdentifier("settings.account.change")
+
+            // Absent rather than disabled when there is no account: there would
+            // be nothing to remove, and the sign-in sheet is already up.
+            if !environment.needsAccount {
+                Button("Remove Account", role: .destructive) {
+                    isConfirmingRemoval = true
+                }
+                .accessibilityIdentifier("settings.account.remove")
+            }
         } header: {
             Text("Account")
+        } footer: {
+            Text("Removing the account deletes everything cached on this device. Your settings and any service API keys are kept.")
         }
     }
 

@@ -201,6 +201,29 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
         try modelContext.save()
     }
 
+    // MARK: - Whole-cache deletion
+
+    /// Deletes every cached row: articles, feeds, categories and anything still
+    /// queued to send.
+    ///
+    /// Removing or changing the account calls this. Article and feed ids are the
+    /// server's own, so a second account's first sync would otherwise fold into
+    /// the first one's cache — same id space, different server, and no way to
+    /// tell one account's `feed/2` from another's after the fact.
+    ///
+    /// Deliberately not `prune`: retention keeps unread articles at any age, and
+    /// the whole point here is that nothing survives.
+    func deleteEverything() throws {
+        // Articles before feeds: `Feed` is what article rows are keyed against,
+        // and deleting the parent first would leave the pass over articles
+        // walking rows a cascade may already have taken.
+        try modelContext.delete(model: Article.self)
+        try modelContext.delete(model: PendingOperation.self)
+        try modelContext.delete(model: Feed.self)
+        try modelContext.delete(model: FeedCategory.self)
+        try modelContext.save()
+    }
+
     // MARK: - Pending operations
 
     func pendingOperations() throws -> [PendingOperationSnapshot] {

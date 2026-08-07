@@ -1763,3 +1763,62 @@ looks free and this one is load-bearing twice over.
 
 408 unit tests. Both platforms screenshotted: iOS shows both rows, macOS shows App Theme
 alone with the short footer.
+
+### #5 — Removing an account clears the cache ✅ 2026-08-07
+
+This is the fix for the Chunk 10 addendum above — *the feed tree does not survive an
+account switch*. That note documented starting from an empty cache as the way to change
+instances, on the grounds that a store trying to detect a switch would be guessing. It
+doesn't have to guess: the app knows which account it is signed into, so the switch is
+observable at the one place it happens.
+
+**Settings grew a destructive "Remove Account" row**, below Change Account and absent
+while `needsAccount` — there would be nothing to remove, and the sign-in sheet is already
+up. It goes through an alert that names what goes, because deleting the cache can't be
+undone and a mistap is one row away.
+
+`SwiftDataStore.deleteEverything()` empties all four models in one save. Articles before
+feeds, so the pass over articles isn't walking rows a `Feed` cascade has already taken.
+It is deliberately not `prune`: retention keeps unread articles at any age, and this is
+the one case where that rule doesn't apply.
+
+**`AppEnvironment.purgeCachedData()` is the whole operation**, and the store is only the
+bulk of it. Extracted full text and AI summaries are columns on `Article`, and a
+downloaded favicon is a column on `Feed`, so all three go with the rows. What is left is
+the state held *outside* the store: `FaviconLoader`'s per-launch lists, the last-synced
+stamp in `UserDefaults`, and Panes 1 and 2, which read the store on demand and observe
+nothing — an empty cache is only on screen once they have been told to look again.
+
+**Settings and the service API keys are kept.** The keys are a subscription to another
+service entirely and have nothing to do with which FreshRSS account is signed in; wiping
+settings would also push the defaults out over iCloud to every other device.
+
+**A changed account purges; a changed password does not.** `isDifferentAccount` compares
+the server and the username and ignores the password, so rotating an API password keeps
+the cache — those are the same articles on the same server. It is read before the
+Keychain write and acted on after the login succeeds, so a typo in the address can't cost
+the cache the working account still needs. Static and `nonisolated` so the rule is
+testable without a network stub: `signIn` builds its own `GReaderClient` and there is no
+session to inject.
+
+**`cacheGeneration` is what pops the reader.** Pane 3 holds an `ArticleSnapshot` rather
+than reading the store, so nothing else would tell it the article is gone; `RootView`
+watches the counter and clears `path` and `selection` back to the launch state. Sign-out
+also assigns the one sheet slot to `.account` — Settings is swapped out for the sign-in
+sheet, which refuses to dismiss while there is no account. The Settings button
+deliberately does **not** `dismiss()` on its way out: that would clear the slot that was
+just assigned.
+
+`AccountRemovalTests` is 11 tests over the store wipe, the identity rule and a real
+`AppEnvironment` built on an in-memory container with an `InMemoryCredentialStore` — the
+first test in the suite to construct one. Two of them assert what *survives*, which is
+the half a purge is most likely to get wrong.
+
+420 unit tests, both platforms build clean, `SettingsRoundTripTests` green on iPhone 17
+Pro. The Remove row is hidden under UI test, which has no account.
+
+**The simulator wedged mid-run again** — every launch after the first returned
+`FBSOpenApplicationServiceErrorDomain Code=1 … Busy ("Application failed preflight
+checks")` with no failing assertion, through a `simctl shutdown all`. `simctl erase` on
+the device cleared it. Same class of infrastructure flake as the #13 note; don't read it
+as a red suite.
