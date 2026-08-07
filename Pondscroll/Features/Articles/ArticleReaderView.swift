@@ -7,15 +7,20 @@ import SwiftUI
 
 /// Pane 3 — the reader.
 ///
-/// Header, body and bar are three separate things: a native SwiftUI header, the
-/// article body in a `WKWebView`, and a floating glass bar in a
+/// Two things: the article in a `WKWebView`, and a floating glass bar in a
 /// `.safeAreaInset(edge: .bottom)` — the same shape as Pane 2's, because
 /// `ToolbarItemPlacement.bottomBar` behaves differently on each of the three
 /// platforms and the inset is one code path.
 ///
-/// The header is native rather than injected into the document so its text is a
-/// real accessibility element on all three platforms. The cost is that it
-/// doesn't scroll away with the body.
+/// **The title block is part of the document, not a native header above it.**
+/// It was native once, for accessibility; it scrolls now because it is the
+/// article's own text and reading space on an iPhone is worth more than a
+/// permanently pinned byline. Nothing tracks scroll offset to achieve that —
+/// see `ReaderDocument.Header`, which also covers why the web view's DOM is the
+/// better home for it than a SwiftUI `Text` was.
+///
+/// The toolbar stays pinned, so closing the article and changing its text size
+/// never need a scroll back to the top.
 ///
 /// Nothing here reads a `ModelContext`, and every read-state change goes through
 /// `PendingOperationQueue` by way of `ArticleReaderModel`.
@@ -23,7 +28,6 @@ struct ArticleReaderView: View {
 
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.openURL) private var openURL
 
     let articleID: String
     /// The detail column's stack, owned by `RootView`. The X button and the
@@ -38,11 +42,7 @@ struct ArticleReaderView: View {
     private var summary: ArticleSummaryModel { environment.summary }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider()
-            articleBody(for: model.article)
-        }
+        articleBody(for: model.article)
         .background(Palette.background)
         #if os(iOS)
         // Hiding the back button below takes the left-edge swipe with it. This
@@ -147,112 +147,17 @@ struct ArticleReaderView: View {
 
     // MARK: - Header
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: Spacing.tight) {
-            Text(dateLine)
-                .font(Typography.readerDate)
-                .foregroundStyle(Palette.secondaryText)
-                .accessibilityLabel(dateLine)
-                .accessibilityIdentifier("reader.date")
-
-            title
-
-            Text(byline)
-                .font(Typography.readerByline)
-                .foregroundStyle(Palette.secondaryText)
-                .accessibilityLabel(byline)
-                .accessibilityIdentifier("reader.byline")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Spacing.large)
-        .padding(.vertical, Spacing.medium)
-    }
-
-    /// The headline, and the way out to the original article.
+    /// The title block the document draws for itself.
     ///
-    /// Tapping it hands the URL to the user's default browser rather than
-    /// loading it in the reader: an RSS body can be missing an embedded video or
-    /// arrive with every extractor having failed, and the answer to both is the
-    /// real page, in the browser the user chose. `openURL` is that in one call
-    /// on both platforms — `ArticleWebView`'s `openExternally` predates it and
-    /// exists because a `WKNavigationDelegate` has no environment to read.
-    ///
-    /// A plain-styled `Button` is pixel-identical to the `Text` it replaced, so
-    /// the outbound arrow is what says the headline can be tapped at all. The
-    /// accessibility hint says the same thing to VoiceOver; the glyph is for
-    /// everyone else, who would otherwise only find this by accident.
-    ///
-    /// A feed item with no link is drawn as the bare `Text`, without the glyph —
-    /// not a dead button advertising a tap that goes nowhere. The same split
-    /// `shareButton` makes, for the same reason.
-    @ViewBuilder
-    private var title: some View {
-        if let url = model.article?.url {
-            Button {
-                openURL(url)
-            } label: {
-                titleText(showsLinkGlyph: true)
-            }
-            .buttonStyle(.plain)
-            // Explicit, because the glyph is concatenated into the same `Text`
-            // and an `Image` in a `Text` carries its own description into what
-            // VoiceOver reads. The arrow is decoration; the hint is what says
-            // where the button goes, and it shouldn't be prefaced by "arrow up
-            // right" on the way there.
-            .accessibilityLabel(headlineString)
-            .accessibilityHint("Opens the original article in your browser")
-            .accessibilityIdentifier("reader.title")
-        } else {
-            titleText(showsLinkGlyph: false)
-                .accessibilityIdentifier("reader.title")
-        }
-    }
-
-    /// The chrome both branches above share, so only the glyph differs between
-    /// a linked headline and an unlinked one.
-    ///
-    /// Full width rather than hugging the text: it gives the headline the room
-    /// to wrap it had as a plain `Text`, and it makes the short last line's
-    /// trailing space part of the tap target rather than a hole in it.
-    private func titleText(showsLinkGlyph: Bool) -> some View {
-        headline(showsLinkGlyph: showsLinkGlyph)
-            .font(Typography.readerTitle)
-            .foregroundStyle(Palette.primaryText)
-            // **Not `.fixedSize(horizontal: false, vertical: true)`.** That
-            // asks the headline for its ideal height at an unspecified
-            // width, which on macOS came back tall enough to inflate the
-            // whole reader: the detail column grew past the window, the
-            // header slid above the top of it and the bottom bar below it,
-            // by a different amount for every article. iOS absorbed it.
-            .lineLimit(4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-    }
-
-    /// The headline, with the outbound glyph concatenated into the same `Text`
-    /// rather than sat beside it in an `HStack`. Concatenation keeps the glyph
-    /// on the last line's baseline and lets it wrap with the words; an `HStack`
-    /// would pin it to the trailing edge of a four-line block.
-    ///
-    /// The glyph carries `Typography.readerByline` so it doesn't scale to the
-    /// headline's size, which would make it the loudest thing in the header.
-    private func headline(showsLinkGlyph: Bool) -> Text {
-        let text = Text(headlineString)
-        guard showsLinkGlyph else { return text }
-        return text
-            + Text("  ")
-            + Text(Image(systemName: "arrow.up.right"))
-                .font(Typography.readerByline)
-                .foregroundColor(Palette.secondaryText)
-    }
-
-    /// The headline's words alone — what the button reads as, and what the
-    /// glyph gets appended to.
-    ///
-    /// "Untitled" rather than blank: a feed item with an empty title would
-    /// otherwise be a tappable strip of nothing.
-    private var headlineString: String {
-        model.article.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? ""
+    /// The "Untitled" fallback and the escaping both live in `ReaderDocument`,
+    /// which is the testable half — this only gathers the strings.
+    private func header(for article: ArticleSnapshot) -> ReaderDocument.Header {
+        ReaderDocument.Header(
+            title: article.title,
+            dateLine: dateLine,
+            byline: byline,
+            url: article.url
+        )
     }
 
     private var dateLine: String {
@@ -278,12 +183,17 @@ struct ArticleReaderView: View {
     @ViewBuilder
     private func articleBody(for article: ArticleSnapshot?) -> some View {
         if let article {
+            let header = header(for: article)
             ArticleWebView(
                 // Two values per article: `…|original` and `…|extracted`. That
                 // is what makes the full-text toggle reload the body while a
                 // font change still only restyles it.
-                documentID: model.documentID,
+                //
+                // The header's identity joins them because the header is baked
+                // into the document — see `ReaderDocument.Header.identity`.
+                documentID: "\(model.documentID)|\(header.identity)",
                 html: ReaderDocument.html(
+                    header: header,
                     body: model.bodyHTML,
                     typography: settings.typography,
                     isDark: colorScheme == .dark

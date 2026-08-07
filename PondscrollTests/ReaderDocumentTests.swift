@@ -12,13 +12,24 @@ import Foundation
 @Suite("Reader document")
 struct ReaderDocumentTests {
 
+    private func header(
+        title: String = "A Headline",
+        dateLine: String = "1 January 2026 at 9:00 AM",
+        byline: String = "Ada Lovelace · Example Feed",
+        url: URL? = URL(string: "https://example.com/a")
+    ) -> ReaderDocument.Header {
+        ReaderDocument.Header(title: title, dateLine: dateLine, byline: byline, url: url)
+    }
+
     private func html(
+        header: ReaderDocument.Header? = nil,
         body: String = "<p>Hello</p>",
         size: Double = 17,
         family: AppFontFamily = .system,
         isDark: Bool = false
     ) -> String {
         ReaderDocument.html(
+            header: header ?? self.header(),
             body: body,
             typography: ReaderTypography(fontSize: size, family: family),
             isDark: isDark
@@ -95,6 +106,104 @@ struct ReaderDocumentTests {
             #expect(!family.cssStack.contains("\""))
             #expect(!family.cssStack.contains("\\"))
         }
+    }
+
+    // MARK: - Header
+
+    @Test("The title block is in the document, so it scrolls with the body")
+    func headerIsPartOfTheDocument() {
+        // The whole point of Pane 3's header living here rather than in
+        // SwiftUI: nothing has to track scroll offset to hide it.
+        let document = html()
+        #expect(document.contains("<header class=\"reader-header\">"))
+        #expect(document.contains("<h1 class=\"reader-title\">"))
+        #expect(document.contains("A Headline"))
+        #expect(document.contains("1 January 2026 at 9:00 AM"))
+        #expect(document.contains("Ada Lovelace · Example Feed"))
+        // Before the body, or it isn't a header.
+        let headerIndex = document.range(of: "reader-header")?.lowerBound
+        let bodyIndex = document.range(of: "<p>Hello</p>")?.lowerBound
+        #expect(headerIndex != nil && bodyIndex != nil && headerIndex! < bodyIndex!)
+    }
+
+    @Test("The headline links to the original article")
+    func headlineIsALink() {
+        // This is what replaced the SwiftUI `Button` — `ArticleWebView` opens
+        // `.linkActivated` externally, so the link is the whole mechanism.
+        let document = html(header: header(url: URL(string: "https://example.com/a")))
+        #expect(document.contains("<a href=\"https://example.com/a\">A Headline"))
+        #expect(document.contains("class=\"reader-link\""))
+    }
+
+    @Test("A feed item with no link is drawn as words, not a dead link")
+    func headlineWithoutURLIsPlain() {
+        // The element, not the bare class name — every one of these also
+        // appears in the stylesheet above the body.
+        let document = html(header: header(url: nil))
+        #expect(document.contains("<h1 class=\"reader-title\">A Headline</h1>"))
+        #expect(!document.contains("<span class=\"reader-link\""))
+        #expect(!document.contains("<a href="))
+    }
+
+    @Test("An empty title is drawn as Untitled")
+    func emptyTitleFallsBack() {
+        // Otherwise the headline is a tappable strip of nothing.
+        #expect(html(header: header(title: "")).contains("Untitled"))
+    }
+
+    @Test("An absent date or byline leaves out its element rather than drawing it blank")
+    func emptyFieldsAreOmitted() {
+        // Plenty of feeds supply neither an author nor a usable date.
+        let document = html(header: header(dateLine: "", byline: ""))
+        #expect(!document.contains("<p class=\"reader-date\">"))
+        #expect(!document.contains("<p class=\"reader-byline\">"))
+        #expect(document.contains("<h1 class=\"reader-title\">"))
+    }
+
+    @Test("Header text is escaped, unlike the body")
+    func headerTextIsEscaped() {
+        // The one rule that makes this file's two inputs different: `body` is
+        // markup and `Header` is plain text. A title carrying `<` would
+        // otherwise break the document, or inject markup into it.
+        let document = html(
+            header: header(
+                title: "Fish <script>alert(1)</script> & Chips",
+                dateLine: "",
+                byline: "\"Quoted\" <b>Feed</b>"
+            )
+        )
+        #expect(!document.contains("<script>alert(1)</script>"))
+        #expect(document.contains("Fish &lt;script&gt;alert(1)&lt;/script&gt; &amp; Chips"))
+        #expect(document.contains("&quot;Quoted&quot; &lt;b&gt;Feed&lt;/b&gt;"))
+    }
+
+    @Test("An ampersand in the article's URL survives as one entity, not two")
+    func urlIsEscapedOnce() {
+        // `&` has to be replaced before the other four, or it goes on to mangle
+        // the entities they introduce — `&amp;amp;`.
+        let document = html(header: header(url: URL(string: "https://example.com/a?x=1&y=2")))
+        #expect(document.contains("href=\"https://example.com/a?x=1&amp;y=2\""))
+        #expect(!document.contains("&amp;amp;"))
+    }
+
+    @Test("A header change is a different document, so it can reach the screen")
+    func headerIdentityTracksItsFields() {
+        // The header is baked into the document and can only be updated by a
+        // reload. The feed's title resolves after the reader opens, so a byline
+        // change has to count as a new document.
+        #expect(header().identity == header().identity)
+        #expect(header().identity != header(byline: "Unknown feed").identity)
+        #expect(header().identity != header(title: "Another").identity)
+        #expect(header().identity != header(dateLine: "2 January 2026").identity)
+        #expect(header().identity != header(url: nil).identity)
+    }
+
+    @Test("The title block scales with the reader's own text size")
+    func headerScalesWithTypography() {
+        // In `em` against `--reader-font-size`, so the text-size control moves
+        // the headline too. As native SwiftUI it never did.
+        let document = html()
+        #expect(document.contains(".reader-title { margin: 0.25em 0 0.35em; font-size: 1.65em"))
     }
 
     @Test("Images and tables are constrained to the viewport")

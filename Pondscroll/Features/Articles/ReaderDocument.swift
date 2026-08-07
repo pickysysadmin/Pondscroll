@@ -60,9 +60,42 @@ nonisolated enum ReaderDocument {
         static func of(isDark: Bool) -> Theme { isDark ? .dark : .light }
     }
 
+    /// The article's title block.
+    ///
+    /// Part of the document rather than SwiftUI chrome above it, so it scrolls
+    /// away with the body — it is the article's own text, the way Safari Reader
+    /// and Apple News treat it, not chrome that has to be told when to hide.
+    /// The bar and the toolbar stay pinned; only this moves.
+    ///
+    /// Every field here is **plain text**, which is what separates it from
+    /// `body` and why `escaped` exists.
+    struct Header: Sendable, Equatable {
+        var title: String
+        var dateLine: String
+        var byline: String
+        /// The original article. `nil` for a feed item with no link, which is
+        /// drawn as bare words rather than as a link that goes nowhere.
+        var url: URL?
+
+        /// What `ArticleWebView` compares to decide whether to reload.
+        ///
+        /// The header is baked into the document, so a change to it can only
+        /// reach the screen through a reload. Everything here is fixed per
+        /// article except `byline`, which carries the feed's title and can
+        /// resolve after the reader has already opened — the reload that
+        /// follows lands before the user has scrolled anywhere.
+        ///
+        /// A unit separator, because it can't appear in any of the fields.
+        var identity: String {
+            [title, dateLine, byline, url?.absoluteString ?? ""].joined(separator: "\u{1F}")
+        }
+    }
+
     /// Wraps feed HTML in a full document. `body` is injected as-is — it is
-    /// already HTML, and escaping it would render the markup as text.
+    /// already HTML, and escaping it would render the markup as text. `header`
+    /// is the opposite: plain text, escaped on the way in.
     static func html(
+        header: Header,
         body: String,
         typography: ReaderTypography,
         isDark: Bool
@@ -98,6 +131,27 @@ nonisolated enum ReaderDocument {
           -webkit-font-smoothing: antialiased;
         }
         a { color: var(--reader-accent); }
+        /* The negative margin cancels `body`'s padding so the rule runs edge to
+           edge, the way the `Divider` it replaced did. */
+        .reader-header {
+          margin: 0 -16px 1.5em;
+          padding: 0 16px 1em;
+          border-bottom: 1px solid var(--reader-rule);
+        }
+        /* Sized in `em` against `--reader-font-size`, so the title block scales
+           with the reader's own text-size control. The ratios are the ones the
+           native header had at default Dynamic Type: title 28/17, date 12/17,
+           byline 15/17. */
+        .reader-date, .reader-byline { margin: 0; color: var(--reader-muted); }
+        .reader-date { font-size: 0.7em; }
+        .reader-byline { font-size: 0.88em; }
+        .reader-title { margin: 0.25em 0 0.35em; font-size: 1.65em; font-weight: 700; }
+        /* The headline reads as text, not as a tinted link — the glyph is what
+           says it can be tapped. */
+        .reader-title a { color: inherit; text-decoration: none; }
+        /* 0.53em *of the headline* is 0.88em of the body: the byline's size, so
+           the glyph doesn't scale up to become the loudest thing in the header. */
+        .reader-link { font-size: 0.53em; color: var(--reader-muted); margin-left: 0.5em; }
         img, video, svg { max-width: 100%; height: auto; border-radius: 4px; }
         iframe { max-width: 100%; border: 0; }
         figure { margin: 1em 0; }
@@ -117,10 +171,73 @@ nonisolated enum ReaderDocument {
         </style>
         </head>
         <body>
+        \(headerHTML(header))
         \(body)
         </body>
         </html>
         """
+    }
+
+    // MARK: - Header
+
+    /// The title block's markup.
+    ///
+    /// An `<h1>` rather than a styled paragraph: WebKit hands the DOM to
+    /// VoiceOver, so a real heading carries the heading trait and earns a place
+    /// in the rotor — which the SwiftUI `Text` this replaced never had.
+    ///
+    /// An empty date or byline is left out rather than drawn blank; plenty of
+    /// feeds supply neither an author nor a usable date.
+    private static func headerHTML(_ header: Header) -> String {
+        // "Untitled" rather than nothing: an empty title would otherwise be a
+        // tappable strip of nothing where the headline should be.
+        let title = header.title.isEmpty ? "Untitled" : header.title
+
+        var lines: [String] = []
+        if !header.dateLine.isEmpty {
+            lines.append("<p class=\"reader-date\">\(escaped(header.dateLine))</p>")
+        }
+        lines.append("<h1 class=\"reader-title\">\(headline(title, url: header.url))</h1>")
+        if !header.byline.isEmpty {
+            lines.append("<p class=\"reader-byline\">\(escaped(header.byline))</p>")
+        }
+
+        return """
+        <header class="reader-header">
+        \(lines.joined(separator: "\n"))
+        </header>
+        """
+    }
+
+    /// The headline, linked to the original article where there is one.
+    ///
+    /// The link is handled by `ArticleWebView`'s existing outbound rule — a tap
+    /// arrives as `.linkActivated` and is opened in the user's browser rather
+    /// than followed in the reader, which is what the SwiftUI `Button` did.
+    ///
+    /// The glyph is `aria-hidden` so VoiceOver reads the headline's words and
+    /// nothing else; that it is a link is something VoiceOver already announces.
+    private static func headline(_ title: String, url: URL?) -> String {
+        let words = escaped(title)
+        guard let url else { return words }
+        let glyph = "<span class=\"reader-link\" aria-hidden=\"true\">\u{2197}</span>"
+        return "<a href=\"\(escaped(url.absoluteString))\">\(words)\(glyph)</a>"
+    }
+
+    /// Makes plain text safe to interpolate into the document.
+    ///
+    /// **`body` must never go through this and `Header` must always go through
+    /// it.** A feed controls both, and an unescaped title carrying `<` or `&`
+    /// either breaks the document or injects markup into it.
+    ///
+    /// `&` is replaced first, or it would go on to mangle the entities the
+    /// other four replacements introduce.
+    private static func escaped(_ text: String) -> String {
+        var escaped = text.replacingOccurrences(of: "&", with: "&amp;")
+        escaped = escaped.replacingOccurrences(of: "<", with: "&lt;")
+        escaped = escaped.replacingOccurrences(of: ">", with: "&gt;")
+        escaped = escaped.replacingOccurrences(of: "\"", with: "&quot;")
+        return escaped.replacingOccurrences(of: "'", with: "&#39;")
     }
 
     /// Restyles an already-loaded document. Every property here is also written

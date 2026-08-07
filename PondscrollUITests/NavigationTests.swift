@@ -54,13 +54,12 @@ nonisolated final class NavigationTests: XCTestCase {
         let firstRow = UITest.articleRows(in: app).element(boundBy: 0)
         firstRow.tap()
 
-        let title = UITest.element("reader.title", in: app)
-        XCTAssertTrue(title.waitForExistence(timeout: 10), "Pane 3 did not appear")
         // The body is a `WKWebView`, so its *content* isn't assertable on macOS
         // — AppKit reports empty labels for a rendered web document. Its
-        // presence and its frame are.
+        // presence and its frame are. It stands in for the whole pane now that
+        // the headline is inside that document rather than beside it.
         let body = UITest.element("reader.body", in: app)
-        XCTAssertTrue(body.waitForExistence(timeout: 10), "The reader has no body")
+        XCTAssertTrue(body.waitForExistence(timeout: 10), "Pane 3 did not appear")
         XCTAssertGreaterThan(body.frame.height, 100, "The reader's body has no height")
 
         // `.firstMatch`: a toolbar button's identifier matches both the button
@@ -73,7 +72,7 @@ nonisolated final class NavigationTests: XCTestCase {
             UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
             "Closing the reader did not return to Pane 2"
         )
-        XCTAssertFalse(title.exists, "The reader is still on screen after closing it")
+        XCTAssertFalse(body.exists, "The reader is still on screen after closing it")
     }
 
     /// Closing the reader and clicking the *same* row must open it again.
@@ -98,7 +97,7 @@ nonisolated final class NavigationTests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: 10), "Row missing on attempt \(attempt)")
             row.tap()
 
-            let title = UITest.element("reader.title", in: app)
+            let title = UITest.element("reader.body", in: app)
             XCTAssertTrue(
                 title.waitForExistence(timeout: 10),
                 "The reader did not open on attempt \(attempt) — the already-selected row is inert"
@@ -132,7 +131,7 @@ nonisolated final class NavigationTests: XCTestCase {
 
         UITest.articleRows(in: app).element(boundBy: 0).tap()
         XCTAssertTrue(
-            UITest.element("reader.title", in: app).waitForExistence(timeout: 10),
+            UITest.element("reader.body", in: app).waitForExistence(timeout: 10),
             "The reader did not open"
         )
         // The column animates out, so this is a wait rather than a bare read.
@@ -346,42 +345,41 @@ nonisolated final class NavigationTests: XCTestCase {
         XCTAssertEqual(UITest.articleRows(in: app).count, 0, "An empty category is showing rows")
     }
 
-    /// The headline is the way out to the original article.
+    /// The reader's controls stay put while the article scrolls under them.
     ///
-    /// **Not tapped.** Activating it hands the URL to the default browser, which
-    /// takes the frontmost app away from the test and leaves the rest of the
-    /// suite driving Safari. What's assertable without leaving is that the
-    /// headline is a real control rather than a `Text` — a plain-styled `Button`
-    /// looks identical to one, so nothing else on screen would say if the wiring
-    /// were dropped — that it is hittable, and that what VoiceOver reads is the
-    /// headline rather than the outbound glyph beside it.
+    /// This is the half of the header change that a UI test can still reach. The
+    /// title block moved into the web document so it scrolls away, and the whole
+    /// point of doing it that way was that the toolbar *doesn't* — getting out of
+    /// an article and changing its text size must never need a scroll back to the
+    /// top.
+    ///
+    /// **The headline's own wiring is no longer assertable here.** It is an
+    /// `<a href>` inside a rendered document, and this file's other tests already
+    /// note that AppKit reports nothing useful for one. `ReaderDocumentTests`
+    /// covers it instead, against the emitted HTML.
     @MainActor
-    func testReaderTitleIsAnActivatableWayOutToTheBrowser() {
+    func testReaderControlsStayPinnedWhileTheArticleScrolls() {
         let app = UITest.launch(UITest.seeded)
         XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
         XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
 
         UITest.articleRows(in: app).element(boundBy: 0).tap()
 
-        let title = UITest.element("reader.title", in: app)
-        XCTAssertTrue(title.waitForExistence(timeout: 10), "Pane 3 did not appear")
-        XCTAssertEqual(
-            title.elementType,
-            .button,
-            "The headline is not a control — tapping it can't reach the original article"
-        )
-        XCTAssertTrue(title.isHittable, "The headline is a control nothing can tap")
+        let body = UITest.element("reader.body", in: app)
+        XCTAssertTrue(body.waitForExistence(timeout: 10), "Pane 3 did not appear")
 
-        // The glyph lives inside the same `Text` as the words, and an `Image` in
-        // a `Text` brings its own description with it. The explicit
-        // `accessibilityLabel` is what keeps it out; this is what notices if it
-        // is ever dropped.
-        let label = title.label
-        XCTAssertFalse(label.isEmpty, "The headline button has no VoiceOver label")
-        XCTAssertFalse(
-            label.lowercased().contains("arrow"),
-            "The outbound glyph is being read as part of the headline: \(label)"
-        )
+        let close = app.buttons["reader.close"].firstMatch
+        let typography = app.buttons["reader.typography"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "The reader has no close button")
+        XCTAssertTrue(typography.exists, "The reader has no text-options button")
+
+        body.swipeUp()
+        body.swipeUp()
+
+        XCTAssertTrue(close.exists, "Scrolling took the close button with it")
+        XCTAssertTrue(close.isHittable, "The close button is on screen but unreachable")
+        XCTAssertTrue(typography.exists, "Scrolling took the text-options button with it")
+        XCTAssertTrue(typography.isHittable, "The text-options button is unreachable")
     }
 
     // MARK: - Helpers
@@ -403,7 +401,7 @@ nonisolated final class NavigationTests: XCTestCase {
         row.tap()
 
         XCTAssertTrue(
-            UITest.element("reader.title", in: app).waitForExistence(timeout: 10),
+            UITest.element("reader.body", in: app).waitForExistence(timeout: 10),
             "The reader did not open on \(rowID)"
         )
         let close = app.buttons["reader.close"].firstMatch

@@ -201,7 +201,9 @@ enum UITest {
     static func openFirstArticle(in app: XCUIApplication) -> Bool {
         guard waitForSeededRows(in: app) else { return false }
         articleRows(in: app).element(boundBy: 0).tap()
-        return element("reader.title", in: app).waitForExistence(timeout: 10)
+        // The body, not the headline: the headline is inside the web document
+        // now, and XCUITest can't see into a rendered one on macOS.
+        return element("reader.body", in: app).waitForExistence(timeout: 10)
     }
 
     /// Opens a typography popover by its toolbar or bar button.

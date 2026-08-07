@@ -90,17 +90,10 @@ nonisolated enum Typography {
 
     // MARK: Reader (Pane 3)
     //
-    // Header chrome only. The article *body* is rendered by WebKit from
-    // `ReaderDocument`'s CSS and sized by `AppSettings` — it doesn't see
-    // these, and it doesn't see Dynamic Type either, which is why its size is a
-    // user setting in the first place.
-
-    /// Publish date and time above the reader's headline.
-    static let readerDate = Font.system(.caption)
-    /// The headline in the reader.
-    static let readerTitle = Font.system(.title, weight: .bold)
-    /// Author and source beneath the headline.
-    static let readerByline = Font.system(.subheadline)
+    // The reader has no native text left to size. Its whole document — title
+    // block included — is rendered by WebKit from `ReaderDocument`'s CSS and
+    // sized by `AppSettings`, which is also why it doesn't see Dynamic Type:
+    // its size is a user setting instead.
 
     /// The Apple Intelligence summary. Native SwiftUI rather than WebKit, so
     /// unlike the article body it *does* follow Dynamic Type — a few sentences
