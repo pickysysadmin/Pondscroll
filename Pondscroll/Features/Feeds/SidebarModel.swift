@@ -111,6 +111,65 @@ final class SidebarModel {
         }
     }
 
+    // MARK: - Visibility
+
+    /// The categories Pane 1 draws for Pane 2's current read filter.
+    ///
+    /// Filtering happens here rather than in `load()`: the toggle then costs no
+    /// store round trip, and every count on screen still comes from the one
+    /// `unreadCounts()` call `load()` made.
+    func visibleCategories(
+        unreadOnly: Bool,
+        pinning selection: ArticleQuery.Scope?
+    ) -> [CategoryRow] {
+        Self.visible(categories: categories, unreadOnly: unreadOnly, pinning: selection)
+    }
+
+    func visibleUncategorizedFeeds(
+        unreadOnly: Bool,
+        pinning selection: ArticleQuery.Scope?
+    ) -> [FeedRow] {
+        Self.visible(feeds: uncategorizedFeeds, unreadOnly: unreadOnly, pinning: selection)
+    }
+
+    /// A category survives on its own unread count, on being what Pane 2 is
+    /// showing, or on still having a visible feed under it — the last one is
+    /// what keeps a pinned feed reachable inside an otherwise-read category.
+    nonisolated static func visible(
+        categories: [CategoryRow],
+        unreadOnly: Bool,
+        pinning selection: ArticleQuery.Scope?
+    ) -> [CategoryRow] {
+        guard unreadOnly else { return categories }
+        return categories.compactMap { category in
+            let feeds = visible(feeds: category.feeds, unreadOnly: true, pinning: selection)
+            guard category.unreadCount > 0
+                || selection == .category(category.id)
+                || !feeds.isEmpty
+            else { return nil }
+
+            return CategoryRow(
+                id: category.id,
+                name: category.name,
+                isCollapsed: category.isCollapsed,
+                unreadCount: category.unreadCount,
+                feeds: feeds
+            )
+        }
+    }
+
+    /// The selected feed is kept whatever its count. Reading the last article in
+    /// a feed otherwise pulls its row out from under Pane 2, which is still
+    /// showing that feed — and takes the way back to it with it.
+    nonisolated static func visible(
+        feeds: [FeedRow],
+        unreadOnly: Bool,
+        pinning selection: ArticleQuery.Scope?
+    ) -> [FeedRow] {
+        guard unreadOnly else { return feeds }
+        return feeds.filter { $0.unreadCount > 0 || selection == .feed($0.id) }
+    }
+
     // MARK: - Assembly
 
     /// Pure tree assembly, so the grouping and count rules are testable without

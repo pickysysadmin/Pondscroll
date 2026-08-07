@@ -275,6 +275,40 @@ nonisolated final class NavigationTests: XCTestCase {
         )
     }
 
+    /// Pane 1 shows only what it has something unread to show, and the Pane 2
+    /// filter is what governs it. `Empty Shelf` is the row to watch: it has no
+    /// feeds at all, so it is hidden under the unread filter on every run.
+    @MainActor
+    func testUnreadFilterHidesEmptyCategory() {
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+
+        let empty = UITest.element("sidebar.category.user/-/label/Empty Shelf", in: app)
+
+        if UITest.isCompact { returnToSidebar(in: app) }
+        // `exists`, not `waitForExistence`: the assertion is an absence, and the
+        // sidebar has already been drawn by the time Pane 2 has rows.
+        XCTAssertFalse(empty.exists, "A category with nothing unread is still in Pane 1")
+
+        if UITest.isCompact {
+            UITest.element("sidebar.row.all", in: app).tap()
+            XCTAssertTrue(
+                UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
+                "Could not get back to Pane 2"
+            )
+        }
+        let showAll = UITest.element("articles.bar.all", in: app)
+        XCTAssertTrue(showAll.waitForExistence(timeout: 10), "Pane 2's filter is missing")
+        showAll.tap()
+
+        if UITest.isCompact { returnToSidebar(in: app) }
+        XCTAssertTrue(
+            empty.waitForExistence(timeout: 10),
+            "Show all left the empty category hidden"
+        )
+    }
+
     /// A category with no feeds renders its empty state rather than the previous
     /// scope's rows. `Empty Shelf` exists in the fixture for the same reason the
     /// dev account has one.
@@ -284,13 +318,13 @@ nonisolated final class NavigationTests: XCTestCase {
         XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
         XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
 
-        if UITest.isCompact {
-            app.navigationBars.buttons.element(boundBy: 0).tap()
-            XCTAssertTrue(
-                UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10),
-                "Could not get back to Pane 1"
-            )
-        }
+        // Pane 1 hides what has nothing unread in it, and `Empty Shelf` has
+        // nothing at all — the show-all filter is what puts it back on screen.
+        let showAll = UITest.element("articles.bar.all", in: app)
+        XCTAssertTrue(showAll.waitForExistence(timeout: 10), "Pane 2's filter is missing")
+        showAll.tap()
+
+        if UITest.isCompact { returnToSidebar(in: app) }
 
         let empty = UITest.element("sidebar.category.user/-/label/Empty Shelf", in: app)
         XCTAssertTrue(empty.waitForExistence(timeout: 10), "The empty category is missing from Pane 1")
@@ -313,6 +347,16 @@ nonisolated final class NavigationTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Pops back to Pane 1 on the phone, where the split is a stack.
+    @MainActor
+    private func returnToSidebar(in app: XCUIApplication) {
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(
+            UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10),
+            "Could not get back to Pane 1"
+        )
+    }
 
     @MainActor
     private func openAndClose(_ rowID: String, in app: XCUIApplication) {

@@ -159,4 +159,124 @@ struct SidebarModelTests {
         let tech = try #require(reloaded.categories.first { $0.name == "Tech" })
         #expect(tech.isCollapsed)
     }
+
+    // MARK: Visibility
+
+    private func feedRow(_ id: String, unread: Int) -> SidebarModel.FeedRow {
+        SidebarModel.FeedRow(id: id, title: id, iconData: nil, unreadCount: unread)
+    }
+
+    private func categoryRow(
+        _ id: String,
+        unread: Int,
+        feeds: [SidebarModel.FeedRow] = []
+    ) -> SidebarModel.CategoryRow {
+        SidebarModel.CategoryRow(
+            id: id,
+            name: id,
+            isCollapsed: false,
+            unreadCount: unread,
+            feeds: feeds
+        )
+    }
+
+    @Test("The unread filter hides feeds and categories with nothing unread")
+    func unreadOnlyHidesReadRows() {
+        let rows = [
+            categoryRow("Tech", unread: 3, feeds: [
+                feedRow("feed/1", unread: 3),
+                feedRow("feed/2", unread: 0),
+            ]),
+            categoryRow("Empty Shelf", unread: 0),
+        ]
+
+        let visible = SidebarModel.visible(categories: rows, unreadOnly: true, pinning: nil)
+
+        #expect(visible.map(\.id) == ["Tech"])
+        #expect(visible[0].feeds.map(\.id) == ["feed/1"])
+    }
+
+    @Test("The show-all filter hides nothing")
+    func showAllKeepsEveryRow() {
+        let rows = [
+            categoryRow("Tech", unread: 0, feeds: [feedRow("feed/1", unread: 0)]),
+            categoryRow("Empty Shelf", unread: 0),
+        ]
+
+        let visible = SidebarModel.visible(categories: rows, unreadOnly: false, pinning: nil)
+
+        #expect(visible.map(\.id) == ["Tech", "Empty Shelf"])
+        #expect(visible[0].feeds.count == 1)
+    }
+
+    @Test("The selected feed stays on screen after its last article is read")
+    func selectedFeedIsPinned() {
+        let rows = [
+            categoryRow("Tech", unread: 0, feeds: [
+                feedRow("feed/1", unread: 0),
+                feedRow("feed/2", unread: 0),
+            ])
+        ]
+
+        // Reading a feed empty must not pull its row out from under Pane 2 —
+        // that's the only way back to the scope still being shown.
+        let visible = SidebarModel.visible(
+            categories: rows,
+            unreadOnly: true,
+            pinning: .feed("feed/1")
+        )
+
+        #expect(visible.map(\.id) == ["Tech"])
+        #expect(visible[0].feeds.map(\.id) == ["feed/1"])
+    }
+
+    @Test("The selected category stays on screen with nothing unread left")
+    func selectedCategoryIsPinned() {
+        let rows = [categoryRow("Tech", unread: 0), categoryRow("News", unread: 0)]
+
+        let visible = SidebarModel.visible(
+            categories: rows,
+            unreadOnly: true,
+            pinning: .category("Tech")
+        )
+
+        #expect(visible.map(\.id) == ["Tech"])
+    }
+
+    @Test("Loose feeds follow the same rule as nested ones")
+    func uncategorizedFeedsAreFiltered() {
+        let feeds = [
+            feedRow("feed/1", unread: 2),
+            feedRow("feed/2", unread: 0),
+            feedRow("feed/3", unread: 0),
+        ]
+
+        let visible = SidebarModel.visible(
+            feeds: feeds,
+            unreadOnly: true,
+            pinning: .feed("feed/3")
+        )
+
+        #expect(visible.map(\.id) == ["feed/1", "feed/3"])
+    }
+
+    @MainActor
+    @Test("The model's visibility reads the tree it last loaded")
+    func visibilityRunsOverTheLoadedTree() async throws {
+        let store = try makeTestStore()
+        try await store.replaceCategories(from: [Sample.folder("Tech")])
+        try await store.replaceFeeds(from: [
+            Sample.subscription(id: "feed/1", title: "Ars", categoryID: "user/-/label/Tech"),
+            Sample.subscription(id: "feed/2", title: "Verge", categoryID: "user/-/label/Tech"),
+        ])
+        try await store.upsert([Sample.item(id: Sample.itemID(1), feedID: "feed/1")])
+
+        let model = SidebarModel(feeds: store, articles: store)
+        await model.load()
+
+        let filtered = model.visibleCategories(unreadOnly: true, pinning: nil)
+        #expect(filtered.count == 1)
+        #expect(filtered[0].feeds.map(\.id) == ["feed/1"])
+        #expect(model.visibleCategories(unreadOnly: false, pinning: nil)[0].feeds.count == 2)
+    }
 }

@@ -22,6 +22,20 @@ struct FeedSidebarView: View {
 
     private var model: SidebarModel { environment.sidebar }
 
+    /// Read straight off Pane 2 rather than mirrored into `SidebarModel`. One
+    /// filter, one owner: a copy here would need syncing at every place the
+    /// toggle is tapped, and `@Observable` already redraws this view when the
+    /// list model's filter changes.
+    private var unreadOnly: Bool { environment.articleList.readFilter == .unread }
+
+    private var visibleCategories: [SidebarModel.CategoryRow] {
+        model.visibleCategories(unreadOnly: unreadOnly, pinning: selection)
+    }
+
+    private var visibleUncategorizedFeeds: [SidebarModel.FeedRow] {
+        model.visibleUncategorizedFeeds(unreadOnly: unreadOnly, pinning: selection)
+    }
+
     var body: some View {
         List(selection: $selection) {
             headerSection
@@ -173,7 +187,7 @@ struct FeedSidebarView: View {
 
     private var feedsSection: some View {
         Section {
-            ForEach(model.categories) { category in
+            ForEach(visibleCategories) { category in
                 categoryRow(category)
                 if !category.isCollapsed {
                     ForEach(category.feeds) { feed in
@@ -183,8 +197,11 @@ struct FeedSidebarView: View {
             }
             // Feeds the server files under no folder sit at the same level as
             // the categories rather than under an invented one.
-            ForEach(model.uncategorizedFeeds) { feed in
+            ForEach(visibleUncategorizedFeeds) { feed in
                 feedRow(feed, indented: false)
+            }
+            if let message = emptyMessage {
+                emptyRow(message)
             }
         } header: {
             Text("Feeds")
@@ -192,6 +209,31 @@ struct FeedSidebarView: View {
                 .foregroundStyle(Palette.primaryText)
                 .textCase(nil)
         }
+    }
+
+    /// What the empty tree means, or nil while there's anything to draw.
+    ///
+    /// Kept apart from the row so the two ways of being empty stay distinct: a
+    /// cache with no feeds in it at all, and a filter that has hidden every one
+    /// of them.
+    private var emptyMessage: String? {
+        guard model.hasLoaded,
+              visibleCategories.isEmpty,
+              visibleUncategorizedFeeds.isEmpty
+        else { return nil }
+        return model.feedSnapshots.isEmpty ? "No feeds yet" : "Nothing unread"
+    }
+
+    /// Drawn because the `Feeds` header over blank space reads as a load that
+    /// failed rather than a queue that has been cleared.
+    private func emptyRow(_ message: String) -> some View {
+        Text(message)
+            .font(Typography.syncStatus)
+            .foregroundStyle(Palette.secondaryText)
+            .padding(.vertical, Spacing.tight)
+            .accessibilityIdentifier("sidebar.empty")
+            // Not a destination — there is nothing behind it to scope Pane 2 to.
+            .selectionDisabled()
     }
 
     private func categoryRow(_ category: SidebarModel.CategoryRow) -> some View {

@@ -1592,3 +1592,34 @@ waits for the popover to actually go: a corner tap misses the dimming view, and 
 popover still up swallows the next tap and fails as an unhittable row somewhere else.
 The independence test relaunches between the two panes rather than dismissing twice,
 which checks persistence in the same pass. Full suite green on iPhone 17 Pro and macOS.
+
+### #11 — Pane 1 hides what has nothing unread ✅ 2026-08-06
+
+Under the unread filter, a feed with no unread articles leaves the sidebar, and a
+category leaves with its last unread feed. Under show-all, everything is drawn.
+
+**One filter, one owner.** The toggle already lives on `ArticleListModel.readFilter`;
+`FeedSidebarView` reads it off `environment.articleList` rather than mirroring a copy
+into `SidebarModel`. A mirror would need syncing at every place the toggle is tapped,
+and `@Observable` already redraws Pane 1 when Pane 2's filter changes.
+
+**Filtered at draw, not at load.** `SidebarModel.visible(categories:…)` and
+`visible(feeds:…)` are pure functions over the tree `load()` built, so flipping the
+filter costs no store round trip and every count still comes from the one
+`unreadCounts()` call. They're `nonisolated static`, which is what makes the hiding
+rules testable without a store — five cases in `SidebarModelTests`.
+
+**The selected row is pinned.** Reading a feed's last article would otherwise pull its
+row out from under Pane 2, which is still scoped to it — and take the way back with it.
+A selected feed survives at zero, a selected category survives at zero, and a category
+holding a pinned feed survives so the feed stays reachable.
+
+**The empty tree says which empty it is.** A `Feeds` header over blank space reads as a
+load that failed rather than a queue that has been cleared, so `sidebar.empty` draws
+"Nothing unread" when the cache has feeds and "No feeds yet" when it doesn't.
+
+`testEmptyCategoryShowsNoArticles` now flips Pane 2 to show-all before reaching for
+`Empty Shelf` — the fixture category exists precisely because it has nothing, so it is
+hidden by default now. The new `testUnreadFilterHidesEmptyCategory` walks both halves,
+asserting absence with `exists` rather than `waitForExistence`. Full suite green on
+iPhone 17 Pro and macOS.
