@@ -243,30 +243,15 @@ struct ArticleReaderView: View {
 
             fullTextButton
 
-            // The bar has two shapes. Five controls where Apple Intelligence
-            // is available and four where it isn't — the plan asks for the
+            // The bar has two shapes. Four controls where Apple Intelligence
+            // is available and three where it isn't — the plan asks for the
             // button to be absent rather than dead, and `Spacer(minLength: 0)`
-            // either side means the remaining four redistribute rather than
+            // either side means the remaining three redistribute rather than
             // leaving a hole where this was.
             if summary.isButtonVisible {
                 Spacer(minLength: 0)
                 summarizeButton
             }
-
-            Spacer(minLength: 0)
-
-            Button {
-                showNext()
-            } label: {
-                Image(systemName: "chevron.forward")
-                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .disabled(nextArticleID == nil)
-            .foregroundStyle(nextArticleID == nil ? Palette.tertiaryText : Palette.secondaryText)
-            .accessibilityLabel("Next article")
-            .accessibilityIdentifier("reader.bar.next")
 
             Spacer(minLength: 0)
 
@@ -488,26 +473,9 @@ struct ArticleReaderView: View {
 
     private var isRead: Bool { model.article?.isRead ?? false }
 
-    /// Walks the ordering Pane 2 is showing, not the store.
-    private var nextArticleID: String? {
-        guard let current = model.article?.id else { return nil }
-        return ArticleReaderModel.next(after: current, in: environment.articleList.groups)
-    }
-
     private func close() {
         guard !path.isEmpty else { return }
         path.removeLast()
-    }
-
-    /// Replaces the top of the stack rather than pushing, so the X button always
-    /// returns to Pane 2 however many articles were read in a row.
-    private func showNext() {
-        guard let next = nextArticleID, !path.isEmpty else { return }
-        // Every article the reader moves to has to become Pane 2's sticky one,
-        // or the sticky row stays pinned to whichever article was opened first
-        // and every later one drops out of the list under the Unread filter.
-        environment.articleList.open(next)
-        path[path.count - 1] = next
     }
 
     private func toggleRead() async {

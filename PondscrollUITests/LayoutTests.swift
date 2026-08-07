@@ -156,12 +156,12 @@ nonisolated final class LayoutTests: XCTestCase {
             "The reader did not open"
         )
 
-        // The reader's bar has two shapes — five controls where Apple
-        // Intelligence is available, four where it isn't — so the summarize
+        // The reader's bar has two shapes — four controls where Apple
+        // Intelligence is available, three where it isn't — so the summarize
         // button is checked only when it is there. A committed test that
         // assumed either count would be wrong on the other machine.
         for identifier in ["reader.bar.read", "reader.bar.fullText",
-                           "reader.bar.next", "reader.bar.share"] {
+                           "reader.bar.share"] {
             assertOnScreen(identifier, in: app, context: "the reader's bar at AX5")
         }
         let summarize = UITest.element("reader.bar.summarize", in: app)

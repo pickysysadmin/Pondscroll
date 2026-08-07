@@ -61,7 +61,6 @@ nonisolated final class AccessibilityTests: XCTestCase {
         // correct depending on how fast the write landed.
         assertLabel("reader.bar.read", isOneOf: ["Mark as read", "Mark as unread"], in: app)
         assertLabel("reader.bar.fullText", isOneOf: ["Full text", "Show original"], in: app)
-        assertLabel("reader.bar.next", is: "Next article", in: app)
         assertLabel("reader.bar.share", is: "Share article", in: app)
 
         let summarize = UITest.element("reader.bar.summarize", in: app)

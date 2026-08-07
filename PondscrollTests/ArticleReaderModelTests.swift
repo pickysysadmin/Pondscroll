@@ -57,11 +57,6 @@ struct ArticleReaderModelTests {
         return id
     }
 
-    /// What Pane 2 would be showing, built the same way the list builds it.
-    private func groups(_ snapshots: [ArticleSnapshot]) -> [ArticleGroup] {
-        ArticleGrouping.groups(for: snapshots, now: TestDate.reference)
-    }
-
     // MARK: - Marking read on open
 
     @Test("Opening an unread article marks it read and queues the push")
@@ -119,62 +114,6 @@ struct ArticleReaderModelTests {
         let kinds = try await harness.store.pendingOperations().map(\.kind)
         // Coalesced on `targetID`, so the mark-read from opening is replaced.
         #expect(kinds == [.markUnread])
-    }
-
-    // MARK: - Next article
-
-    @Test("Next walks Pane 2's ordering, across group boundaries")
-    func nextFollowsTheListOrder() async throws {
-        let harness = try harness()
-        let newest = try await seed(harness.store, 1, published: TestDate.reference)
-        let middle = try await seed(harness.store, 2, published: TestDate.daysAgo(1))
-        let oldest = try await seed(harness.store, 3, published: TestDate.daysAgo(2))
-
-        let snapshots = try await harness.store.articles(
-            matching: ArticleQuery(scope: .all, readFilter: .all, sort: .newestFirst)
-        )
-        let groups = groups(snapshots)
-        // Three publish days, so this also crosses two date headers.
-        #expect(groups.count == 3)
-
-        #expect(ArticleReaderModel.next(after: newest, in: groups) == middle)
-        #expect(ArticleReaderModel.next(after: middle, in: groups) == oldest)
-    }
-
-    @Test("Next is nil at the end of the list and for an article that isn't in it")
-    func nextStopsAtTheEnd() async throws {
-        let harness = try harness()
-        let first = try await seed(harness.store, 1, published: TestDate.reference)
-        let last = try await seed(harness.store, 2, published: TestDate.daysAgo(1))
-
-        let snapshots = try await harness.store.articles(
-            matching: ArticleQuery(scope: .all, readFilter: .all, sort: .newestFirst)
-        )
-        let groups = groups(snapshots)
-
-        #expect(ArticleReaderModel.next(after: last, in: groups) == nil)
-        // An article filtered out of the list — reached from a search that has
-        // since been cleared, say — has no next in it.
-        #expect(ArticleReaderModel.next(after: Sample.itemID(99), in: groups) == nil)
-        #expect(ArticleReaderModel.next(after: first, in: groups) == last)
-        #expect(ArticleReaderModel.next(after: first, in: []) == nil)
-    }
-
-    @Test("Next honours a narrowed list rather than the whole cache")
-    func nextHonoursTheListsFilter() async throws {
-        // The point of taking Pane 2's groups: with the unread filter or a
-        // search narrowing the list, "next" has to agree with what's on screen.
-        let harness = try harness()
-        let first = try await seed(harness.store, 1, published: TestDate.reference)
-        try await seed(harness.store, 2, published: TestDate.daysAgo(1), isRead: true)
-        let thirdUnread = try await seed(harness.store, 3, published: TestDate.daysAgo(2))
-
-        let unreadOnly = try await harness.store.articles(
-            matching: ArticleQuery(scope: .all, readFilter: .unread, sort: .newestFirst)
-        )
-
-        // The read article sits between them in the cache and is skipped.
-        #expect(ArticleReaderModel.next(after: first, in: groups(unreadOnly)) == thirdUnread)
     }
 
     // MARK: - Full text

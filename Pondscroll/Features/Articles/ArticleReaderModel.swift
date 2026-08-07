@@ -180,18 +180,4 @@ final class ArticleReaderModel {
             failure = error.localizedDescription
         }
     }
-
-    /// The id after `id` in what Pane 2 is currently showing.
-    ///
-    /// **Takes Pane 2's groups rather than re-querying the store.** The list is
-    /// already narrowed by scope, read filter and the search field; a fresh
-    /// query would answer with articles that aren't on screen, and "next"
-    /// would disagree with the list the user came from.
-    ///
-    /// Nil at the end of the list, which is what disables the button.
-    nonisolated static func next(after id: String, in groups: [ArticleGroup]) -> String? {
-        let ids = groups.flatMap { $0.articles.map(\.id) }
-        guard let index = ids.firstIndex(of: id), index + 1 < ids.count else { return nil }
-        return ids[index + 1]
-    }
 }
