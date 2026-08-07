@@ -346,6 +346,34 @@ nonisolated final class NavigationTests: XCTestCase {
         XCTAssertEqual(UITest.articleRows(in: app).count, 0, "An empty category is showing rows")
     }
 
+    /// The headline is the way out to the original article.
+    ///
+    /// **Not tapped.** Activating it hands the URL to the default browser, which
+    /// takes the frontmost app away from the test and leaves the rest of the
+    /// suite driving Safari. What's assertable without leaving is that the
+    /// headline is a real control rather than a `Text` — a plain-styled `Button`
+    /// looks identical to one, so nothing else on screen would say if the wiring
+    /// were dropped — that it is hittable, and that it still reads as the
+    /// article's own title rather than as a symbol or a URL.
+    @MainActor
+    func testReaderTitleIsAnActivatableWayOutToTheBrowser() {
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+
+        UITest.articleRows(in: app).element(boundBy: 0).tap()
+
+        let title = UITest.element("reader.title", in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "Pane 3 did not appear")
+        XCTAssertEqual(
+            title.elementType,
+            .button,
+            "The headline is not a control — tapping it can't reach the original article"
+        )
+        XCTAssertTrue(title.isHittable, "The headline is a control nothing can tap")
+        XCTAssertFalse(title.label.isEmpty, "The headline button has no VoiceOver label")
+    }
+
     // MARK: - Helpers
 
     /// Pops back to Pane 1 on the phone, where the split is a stack.

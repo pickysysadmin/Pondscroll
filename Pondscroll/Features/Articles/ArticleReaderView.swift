@@ -23,6 +23,7 @@ struct ArticleReaderView: View {
 
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openURL) private var openURL
 
     let articleID: String
     /// The detail column's stack, owned by `RootView`. The X button and the
@@ -154,17 +155,7 @@ struct ArticleReaderView: View {
                 .accessibilityLabel(dateLine)
                 .accessibilityIdentifier("reader.date")
 
-            Text(model.article.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? "")
-                .font(Typography.readerTitle)
-                .foregroundStyle(Palette.primaryText)
-                // **Not `.fixedSize(horizontal: false, vertical: true)`.** That
-                // asks the headline for its ideal height at an unspecified
-                // width, which on macOS came back tall enough to inflate the
-                // whole reader: the detail column grew past the window, the
-                // header slid above the top of it and the bottom bar below it,
-                // by a different amount for every article. iOS absorbed it.
-                .lineLimit(4)
-                .accessibilityIdentifier("reader.title")
+            title
 
             Text(byline)
                 .font(Typography.readerByline)
@@ -175,6 +166,58 @@ struct ArticleReaderView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Spacing.large)
         .padding(.vertical, Spacing.medium)
+    }
+
+    /// The headline, and the way out to the original article.
+    ///
+    /// Tapping it hands the URL to the user's default browser rather than
+    /// loading it in the reader: an RSS body can be missing an embedded video or
+    /// arrive with every extractor having failed, and the answer to both is the
+    /// real page, in the browser the user chose. `openURL` is that in one call
+    /// on both platforms — `ArticleWebView`'s `openExternally` predates it and
+    /// exists because a `WKNavigationDelegate` has no environment to read.
+    ///
+    /// Deliberately styled no differently from a plain headline. Nothing else in
+    /// the reader announces itself, and the affordance is carried by the
+    /// accessibility hint instead.
+    ///
+    /// A feed item with no link is drawn as the bare `Text`, not a dead button —
+    /// the same split `shareButton` makes for the same reason.
+    @ViewBuilder
+    private var title: some View {
+        if let url = model.article?.url {
+            Button {
+                openURL(url)
+            } label: {
+                titleText
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the original article in your browser")
+            .accessibilityIdentifier("reader.title")
+        } else {
+            titleText
+                .accessibilityIdentifier("reader.title")
+        }
+    }
+
+    /// Both branches above draw this, so tapping can't change how it looks.
+    ///
+    /// Full width rather than hugging the text: it gives the headline the room
+    /// to wrap it had as a plain `Text`, and it makes the short last line's
+    /// trailing space part of the tap target rather than a hole in it.
+    private var titleText: some View {
+        Text(model.article.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? "")
+            .font(Typography.readerTitle)
+            .foregroundStyle(Palette.primaryText)
+            // **Not `.fixedSize(horizontal: false, vertical: true)`.** That
+            // asks the headline for its ideal height at an unspecified
+            // width, which on macOS came back tall enough to inflate the
+            // whole reader: the detail column grew past the window, the
+            // header slid above the top of it and the bottom bar below it,
+            // by a different amount for every article. iOS absorbed it.
+            .lineLimit(4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
     }
 
     private var dateLine: String {

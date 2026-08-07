@@ -1623,3 +1623,43 @@ load that failed rather than a queue that has been cleared, so `sidebar.empty` d
 hidden by default now. The new `testUnreadFilterHidesEmptyCategory` walks both halves,
 asserting absence with `exists` rather than `waitForExistence`. Full suite green on
 iPhone 17 Pro and macOS.
+
+---
+
+### #13 — The headline opens the original article ✅ 2026-08-06
+
+Tapping the reader's headline hands the article's URL to the user's default browser.
+The issue asks for the browser rather than an in-app web view: the cases that need it
+are an embedded video the feed dropped and every extractor having failed, and both want
+the real page with its own chrome.
+
+**`@Environment(\.openURL)`, not `openExternally`.** `ArticleWebView.Coordinator` already
+has a `UIApplication`/`NSWorkspace` pair for links tapped inside the body, but that only
+exists because a `WKNavigationDelegate` is not a `View` and has no environment to read
+from. The header is a `View`, so it gets the one-call form with no `#if` and no second
+copy of the platform split.
+
+**Looks exactly like it did.** A plain-styled `Button` over the same `Text`, same font,
+same colour, no glyph and no tint — nothing else in the reader announces itself, and the
+headline is the largest text on screen to recolour. The affordance is carried by
+`.accessibilityHint("Opens the original article in your browser")` instead.
+
+`titleText` is drawn by both branches so the tap can't change the look, and it takes
+`.frame(maxWidth: .infinity, alignment: .leading)` — the headline keeps the wrapping room
+it had as a bare `Text`, and the short last line's trailing space becomes tap target
+rather than a hole. The `lineLimit(4)` note stays with it: `.fixedSize` here is what
+inflated the whole reader on macOS.
+
+An article with no link is drawn as the bare `Text`, not a dead button — the split
+`shareButton` already makes.
+
+`testReaderTitleIsAnActivatableWayOutToTheBrowser` asserts `elementType == .button`,
+hittability and a non-empty label, and **does not tap.** Activating it would put Safari
+in front of the runner and leave the rest of the suite driving a browser. A plain-styled
+button is pixel-identical to a `Text`, so the element type is the only thing on screen
+that would notice the wiring being dropped. `UITest.element` matches `.any`, so the four
+existing `reader.title` assertions are unaffected by it no longer being a `staticText`.
+
+Both platforms build clean. Full suite green: 401 unit tests, 29 UI tests on macOS, UI
+tests green on iPhone 17 Pro. One iOS full run reported `TEST FAILED` with no failing
+case in the log and did not reproduce across two reruns.
