@@ -743,9 +743,14 @@ still there; set Never, sync, confirm it is gone and the unread set is untouched
 - **`nearest(toDays:)` breaks ties toward the longer window.** 5 sits exactly between 3 days and
   a week; rounding down deletes at the next sync, rounding up only keeps. Note that `min(by:)`
   returns the *first* minimal element, so the natural spelling silently picks the shorter side.
-- **The two live suites are still owed a run.** The backfill is the first change to the sync's
-  request shape since Chunk 3, and whether a real FreshRSS server honours `ot` the way the mock
-  assumes is precisely what a mock cannot answer.
+- **The live suites ran and the backfill holds up.** FreshRSS returns read items on an
+  unfiltered `stream/items/ids` and tolerates `ot`; a read article reaches a fresh store only by
+  way of the backfill, arrives read, and is stamped with its crawl date. `SyncLiveTests.Rig`
+  gained a `policy:` argument, because with no pruner it built an engine that could not backfill
+  at all — the first version of the live test passed while exercising nothing.
+- **A live test that mutates the account must `await` its restore.** `defer` cannot await, and a
+  detached `Task` from one races the test process's exit; the run that happens to win says
+  nothing about the next. Restore on both paths explicitly instead.
 
 ---
 

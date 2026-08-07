@@ -1889,9 +1889,30 @@ A bonus: [the Chunk 10 note about `adjust(toNormalizedSliderPosition:)` never re
 slider's ends](02-implementationPlan.md#chunk-10--ui-tests-and-polish) no longer applies
 here. Picker taps hit the value they name, so `Always` and `Never` are directly testable.
 
-432 unit tests green on macOS, both platforms build clean, and the Settings UI test passes
-on iPhone 17 Pro — the picker resolves under the identifier the slider used, so that test
-needed only its message reworded. **The two live suites were skipped** and are still owed
-a run against the test account: the backfill is the first change to touch the sync's
-request shape since Chunk 3, and a real FreshRSS server's handling of `ot` is exactly what
-a mock can't tell us.
+441 tests green on macOS, both platforms build clean, and the Settings UI test passes on
+iPhone 17 Pro — the picker resolves under the identifier the slider used, so that test
+needed only its message reworded.
+
+**The live suites ran against the dev account and the backfill holds up.** FreshRSS
+returns read items on an unfiltered `stream/items/ids` and tolerates `ot`. Getting a real
+answer took two goes, and both failures are worth recording because they're the shape of
+mistake that reads as a pass:
+
+- **`SyncLiveTests.Rig` built its engine with no pruner**, so no policy, so no backfill.
+  The first live backfill test exercised nothing at all and passed. Its own printed output
+  is what gave it away — `backfilled bodies: 0`. The rig now takes a `policy:` argument.
+- **The dev account has an empty read set**, so even once the rig was fixed there was
+  nothing for the backfill to find and the test still proved only that the server tolerates
+  `ot` — not that it answers with read items.
+
+The test that settles it marks one article read, confirms a fresh store *without* a policy
+cannot see it, then confirms a fresh store *with* one recovers it: read on arrival, and
+stamped `2026-08-07 15:23:22 +0000`, its crawl date rather than `.now`. That is the
+oscillation guard verified against a real server rather than a fixture. The account was
+restored and checked at 98 unread both before and after.
+
+**A live test that mutates the account has to `await` its restore.** The first version put
+it in a `defer` as a detached `Task`, which races the test process's own exit. It happened
+to win — which is exactly the kind of pass that means nothing, and the cost of losing is an
+article left read on the shared account. Restoring explicitly on both the success and
+failure paths is the fix.
