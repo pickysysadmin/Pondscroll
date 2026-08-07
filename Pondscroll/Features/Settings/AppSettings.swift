@@ -109,6 +109,48 @@ nonisolated enum AppTheme: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Which home-screen icon the app wears.
+///
+/// The two arts are the same scene at two times of day — dusk with a whisky,
+/// dawn with a coffee. `dark` is the one the app ships as its primary icon, so
+/// it is both the default here and the case that maps to *no* alternate: iOS
+/// spells "use the primary icon" as a nil name, not as a name of its own.
+///
+/// Stored as an intent rather than read back from the system on demand, because
+/// the system's answer is per-device and this setting mirrors through iCloud.
+/// `AppIconChanger` is what reconciles the two, and it is the only thing that
+/// touches UIKit — this enum stays as testable as `AppTheme`.
+nonisolated enum AppIcon: String, CaseIterable, Identifiable, Sendable {
+    case dark
+    case light
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .dark: "Dark"
+        case .light: "Light"
+        }
+    }
+
+    /// The asset-catalog name iOS wants, or nil for the primary icon. Must match
+    /// `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` — a name that isn't in
+    /// that list fails the call at runtime rather than at build time.
+    var alternateIconName: String? {
+        switch self {
+        case .dark: nil
+        case .light: "AppIconLight"
+        }
+    }
+
+    /// The inverse, for reading what the system currently has applied. An
+    /// unrecognized name — an icon some other build offered — reads as the
+    /// primary, which is what such a device would be showing anyway.
+    init(alternateIconName: String?) {
+        self = AppIcon.allCases.first { $0.alternateIconName == alternateIconName } ?? .dark
+    }
+}
+
 // MARK: - Supplemental services
 
 /// The remote full-text services Chunk 8 falls back to when local Readability
@@ -214,6 +256,7 @@ final class AppSettings {
         static let listFontSize = "ca.fizi.Pondscroll.list.fontSize"
         static let listFontFamily = "ca.fizi.Pondscroll.list.fontFamily"
         static let theme = "ca.fizi.Pondscroll.appearance.theme"
+        static let appIcon = "ca.fizi.Pondscroll.appearance.appIcon"
         static let retentionDays = "ca.fizi.Pondscroll.cache.retentionDays"
         static let aiSystemPrompt = "ca.fizi.Pondscroll.ai.systemPrompt"
         static let defaultSource = "ca.fizi.Pondscroll.service.defaultSource"
@@ -230,7 +273,7 @@ final class AppSettings {
         /// construction: it isn't a settings key at all.
         static var synced: [String] {
             [fontSize, fontFamily, listFontSize, listFontFamily,
-             theme, retentionDays, aiSystemPrompt, defaultSource]
+             theme, appIcon, retentionDays, aiSystemPrompt, defaultSource]
                 + FullTextService.allCases.flatMap { [serviceURL($0), serviceEnabled($0)] }
         }
 
@@ -333,6 +376,14 @@ final class AppSettings {
 
     var theme: AppTheme = .automatic {
         didSet { storage.setString(theme.rawValue, forKey: Key.theme) }
+    }
+
+    /// Stores the choice; **it does not apply it.** `AppEnvironment.applyAppIcon()`
+    /// is what calls UIKit, on the same pattern as the retention slider — this
+    /// type has no business importing UIKit, and the setting has to be readable
+    /// on macOS, where there is nothing to apply it to.
+    var appIcon: AppIcon = .dark {
+        didSet { storage.setString(appIcon.rawValue, forKey: Key.appIcon) }
     }
 
     // MARK: Cache
@@ -472,6 +523,9 @@ final class AppSettings {
         if !cloud.cloudHasValue(forKey: Key.theme) {
             storage.setString(theme.rawValue, forKey: Key.theme)
         }
+        if !cloud.cloudHasValue(forKey: Key.appIcon) {
+            storage.setString(appIcon.rawValue, forKey: Key.appIcon)
+        }
         if !cloud.cloudHasValue(forKey: Key.retentionDays) {
             storage.setDouble(Double(retentionDays), forKey: Key.retentionDays)
         }
@@ -550,6 +604,10 @@ final class AppSettings {
         if let raw = storage.string(forKey: Key.theme),
            let stored = AppTheme(rawValue: raw) {
             theme = stored
+        }
+        if let raw = storage.string(forKey: Key.appIcon),
+           let stored = AppIcon(rawValue: raw) {
+            appIcon = stored
         }
         if let stored = storage.double(forKey: Key.retentionDays) {
             retentionDays = Int(stored.rounded())

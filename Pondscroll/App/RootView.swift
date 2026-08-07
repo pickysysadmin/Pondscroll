@@ -112,6 +112,10 @@ struct RootView: View {
             // asked for anything.
             await environment.loadFromCache()
             environment.beginObservingCloudSettings()
+            // After the observer, not before: on a device that has just adopted
+            // another one's settings, this is what puts the icon it chose on the
+            // home screen. A no-op when the icon is already the one stored.
+            environment.applyAppIcon()
             guard !environment.isUITesting else { return }
             if environment.needsAccount {
                 sheet = .account

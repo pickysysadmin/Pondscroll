@@ -1685,3 +1685,61 @@ tests green on iPhone 17 Pro.
 Honk-Tech.PondscrollUITests.xctrunner"` with no failing assertion, and each passed on
 rerun. It is simulator infrastructure, not the suite — don't chase a red iOS run until it
 reproduces twice.
+
+### #19 — Pick which app icon to use ✅ 2026-08-06
+
+Settings offers Dark or Light for the home-screen icon, defaulting to Dark — the dusk
+art the app already ships as its primary icon.
+
+**The app did not actually have two icons when this started.** There was one
+`AppIcon.appiconset` with `Pondscroll_DarkLogo.png` in the default, dark *and* macOS
+512@2x slots — three byte-identical copies — and `Pondscroll_LightLogo.png` sitting in
+the **tinted** slot. That last one was a bug on its own: the tinted slot expects
+grayscale art iOS recolours, so a full-colour dawn scene went there to be desaturated
+into mush on a tinted home screen. The light art moved out into its own
+`AppIconLight.appiconset` and the tinted entry was dropped rather than refilled — with
+no entry iOS derives a tinted rendering from the default image, which is what it does
+for every app that doesn't supply one.
+
+**`ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES[sdk=iphone*]`, conditioned on the SDK.**
+Alternates are an iOS concept; naming one unconditionally asks the macOS catalog
+compiler to find mac idioms in a set that deliberately has none.
+`ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS` is the other half — without it the
+alternate is compiled but never reaches `CFBundleAlternateIcons`, and
+`supportsAlternateIcons` stays false with no error anywhere.
+
+**macOS gets no row at all.** `setAlternateIconName` is UIKit's. AppKit's nearest thing,
+`NSApplication.applicationIconImage`, changes the Dock tile alone — Finder, Launchpad
+and Spotlight keep the shipped icon, and the change reverts on the next launch. One icon
+out of four is worse than not offering it, so `AppIconChanger.isSupported` is false there
+and `appearanceSection` doesn't draw the picker. **The value is still stored and still
+mirrored**, so a Mac in the iCloud set never drops a choice an iPhone made.
+
+**Intent and effect are separate, on the retention slider's pattern.** `AppSettings.appIcon`
+stores; `AppEnvironment.applyAppIcon()` applies. `AppSettings` importing UIKit would make
+the setting unreadable on the Mac and untestable everywhere. `AppIcon.dark` maps to a
+**nil** alternate name, because that is how UIKit spells "the primary icon" — handing it
+the string `"dark"` fails the call at runtime, not at build time.
+
+**Three callers, all needed.** The picker's `onChange`, so a tap lands; `RootView.task`,
+so a choice iCloud carried from another device reaches this one's home screen at launch;
+and the iCloud observer, for a change arriving while the app is open.
+`AppIconChanger.apply` returns early when the icon is already right, which is what stops
+the two launch-time callers stacking alerts.
+
+**iOS shows "You have changed the icon for Pondscroll" on every successful swap** and
+there is no supported way to suppress it. The Appearance footer says so rather than
+letting it read as a bug. It is also why `applyAppIcon()` returns early under UI test —
+an unasked-for system alert over the runner would fail whatever assertion came next in
+an unrelated test — and why `SettingsRoundTripTests.testAppIconChoiceSurvivesRelaunch`
+tests the setting's round trip rather than the icon itself.
+
+`alternateIconReachedTheBundle` is iOS-only and asserts `supportsAlternateIcons`. Nothing
+else in the suite notices the build setting being dropped: the enum, the storage and the
+picker all keep working, and only the tap stops doing anything.
+
+`CloudSettingsStoreTests` counted 8 mirrored scalars and now counts 9 — the count is
+there so a new synced key has to be added deliberately.
+
+Both platforms build clean. 407 unit tests, 30 macOS UI tests, iOS UI tests green on
+iPhone 17 Pro.

@@ -169,4 +169,61 @@ nonisolated final class SettingsRoundTripTests: XCTestCase {
         let toggle = UITest.element("settings.icloud.toggle", in: app)
         XCTAssertFalse(toggle.isEnabled, "The iCloud toggle offers a sync it cannot do")
     }
+
+    /// The app-icon picker writes a choice that survives a relaunch.
+    ///
+    /// iOS only, and absent by construction on the Mac: `setAlternateIconName`
+    /// is UIKit's, and `AppIconChanger.isSupported` is what keeps Settings from
+    /// drawing a control AppKit could not honour. The macOS half of this is the
+    /// assertion below that the row *isn't* there.
+    ///
+    /// **This tap changes no icon.** `AppEnvironment.applyAppIcon()` returns
+    /// early under UI test, precisely so the system's "You have changed the icon"
+    /// alert doesn't land on top of the runner. What is under test is the
+    /// setting's round trip, which is the half that can regress silently.
+    @MainActor
+    func testAppIconChoiceSurvivesRelaunch() throws {
+        #if os(macOS)
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.openSettings(in: app), "Settings did not open")
+        // Scrolled to a neighbour first: a row that is merely off-screen would
+        // otherwise read the same as a row that isn't drawn at all.
+        XCTAssertTrue(
+            UITest.scrollTo("settings.appearance.theme", in: app),
+            "The Appearance section never appeared"
+        )
+        XCTAssertFalse(
+            UITest.element("settings.appearance.appIcon", in: app).exists,
+            "macOS offers an app-icon picker it has no API to apply"
+        )
+        #else
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.openSettings(in: app), "Settings did not open")
+        XCTAssertTrue(
+            UITest.scrollTo("settings.appearance.appIcon", in: app),
+            "The app-icon picker never appeared"
+        )
+
+        let picker = UITest.element("settings.appearance.appIcon", in: app)
+        let light = picker.descendants(matching: .any)["Light"].firstMatch
+        XCTAssertTrue(light.waitForExistence(timeout: 5), "No Light segment in the icon picker")
+        XCTAssertFalse(light.isSelected, "A wiped scratch suite should start on the dark icon")
+        light.tap()
+        app.terminate()
+
+        let relaunched = UITest.launch(UITest.seeded, extra: [UITest.keepSettings])
+        XCTAssertTrue(UITest.openArticleList(in: relaunched), "Pane 2 did not appear on relaunch")
+        XCTAssertTrue(UITest.openSettings(in: relaunched), "Settings did not open on relaunch")
+        XCTAssertTrue(
+            UITest.scrollTo("settings.appearance.appIcon", in: relaunched),
+            "The app-icon picker never appeared on relaunch"
+        )
+        let lightAgain = UITest.element("settings.appearance.appIcon", in: relaunched)
+            .descendants(matching: .any)["Light"].firstMatch
+        XCTAssertTrue(lightAgain.waitForExistence(timeout: 5), "No Light segment after relaunch")
+        XCTAssertTrue(lightAgain.isSelected, "The icon choice came back at its default")
+        #endif
+    }
 }

@@ -306,6 +306,23 @@ final class AppEnvironment {
         Task { await pruner.setRetentionDays(days) }
     }
 
+    /// Hands the icon setting to the system.
+    ///
+    /// Called from three places, all of them necessary: the Settings picker, so
+    /// a tap takes effect; `RootView.task`, so a choice iCloud carried over from
+    /// another device is applied on this one at launch; and the iCloud observer,
+    /// for a change that lands while the app is open. `AppIconChanger.apply` is
+    /// a no-op when the icon is already right, which is what keeps the two
+    /// launch-time callers from stacking two system alerts.
+    ///
+    /// **Skipped under UI test.** A successful swap puts a system alert over the
+    /// app that the runner didn't ask for and can't see coming, which would fail
+    /// whatever assertion came next in an entirely unrelated test.
+    func applyAppIcon() {
+        guard !isUITesting, !Self.isHostingTests else { return }
+        AppIconChanger.apply(settings.appIcon)
+    }
+
     /// Starts listening for settings changed on another device.
     ///
     /// Called from `RootView.task`, not `init` — the observer captures `self`,
@@ -325,6 +342,7 @@ final class AppEnvironment {
                 guard let self, self.settings.isCloudSyncEnabled else { return }
                 self.settings.reloadFromStorage()
                 self.applyRetention()
+                self.applyAppIcon()
             }
         }
     }

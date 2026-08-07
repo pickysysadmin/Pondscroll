@@ -67,6 +67,8 @@ struct SettingsView: View {
         // Nothing is pruned by moving the slider; this only tells the pruner
         // which value the next prune should use. See `AppEnvironment.applyRetention`.
         .onChange(of: settings.retentionDays) { environment.applyRetention() }
+        // Unlike retention, this one is meant to take effect on the tap.
+        .onChange(of: settings.appIcon) { environment.applyAppIcon() }
         .onAppear(perform: loadDrafts)
     }
 
@@ -107,10 +109,26 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("settings.appearance.theme")
+
+            // Only where there is something to apply it to. macOS has no
+            // alternate-icon API — see `AppIconChanger` — so the row is absent
+            // there rather than present and inert. The value is still stored and
+            // still mirrored, so a Mac never drops an iPhone's choice.
+            if AppIconChanger.isSupported {
+                Picker("App Icon", selection: settings.appIcon) {
+                    ForEach(AppIcon.allCases) { icon in
+                        Text(icon.displayName).tag(icon)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("settings.appearance.appIcon")
+            }
         } header: {
             Text("Appearance")
         } footer: {
-            Text("Theme applies to the whole app, including the reader.")
+            Text(AppIconChanger.isSupported
+                 ? "Theme applies to the whole app, including the reader. Changing the app icon shows a system alert — that comes from iOS and can't be turned off."
+                 : "Theme applies to the whole app, including the reader.")
         }
     }
 

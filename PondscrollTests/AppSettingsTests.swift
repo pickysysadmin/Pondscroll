@@ -234,6 +234,67 @@ struct AppSettingsTests {
         #expect(settings.isDefault)
     }
 
+    @Test("The app icon defaults to dark and survives a relaunch")
+    func appIconPersists() {
+        let storage = InMemorySettingsStore()
+        // Issue 19 names the default explicitly: the dusk art the app ships as
+        // its primary icon.
+        #expect(AppSettings(storage: storage).appIcon == .dark)
+
+        let settings = AppSettings(storage: storage)
+        settings.appIcon = .light
+
+        #expect(AppSettings(storage: storage).appIcon == .light)
+    }
+
+    @Test("An icon this build no longer offers falls back to the default")
+    func unrecognizedAppIconFallsBack() {
+        // iCloud can hand down a name from a build that offered a third icon.
+        let storage = InMemorySettingsStore(
+            strings: ["ca.fizi.Pondscroll.appearance.appIcon": "midnight"]
+        )
+        #expect(AppSettings(storage: storage).appIcon == .dark)
+    }
+
+    @Test("The default icon is the primary, not an alternate")
+    func darkIconMapsToNoAlternate() {
+        // UIKit spells "the shipped icon" as a nil name. Handing it the string
+        // "dark" instead would fail the call at runtime, since no such entry is
+        // in `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`.
+        #expect(AppIcon.dark.alternateIconName == nil)
+        #expect(AppIcon.light.alternateIconName == "AppIconLight")
+    }
+
+    @Test("Reading the system's icon name round-trips every case")
+    func appIconRoundTripsThroughItsAlternateName() {
+        // What `AppIconChanger.current` does to decide whether a swap is even
+        // needed — an icon that didn't survive this would re-apply on every
+        // launch, and each re-apply is another system alert.
+        for icon in AppIcon.allCases {
+            #expect(AppIcon(alternateIconName: icon.alternateIconName) == icon)
+        }
+        #expect(AppIcon(alternateIconName: "AppIconRetired") == .dark)
+    }
+
+    @Test("The app icon choice is mirrored to iCloud")
+    func appIconKeyIsSynced() {
+        #expect(AppSettings.Key.synced.contains(AppSettings.Key.appIcon))
+    }
+
+    #if os(iOS)
+    @Test("The build ships the alternate icon the picker offers")
+    func alternateIconReachedTheBundle() {
+        // `supportsAlternateIcons` is false unless the catalog's alternates made
+        // it into `CFBundleAlternateIcons`, which is a build setting away from
+        // being true — `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`. Nothing
+        // else in the suite would notice that setting being dropped: the enum,
+        // the storage and the picker all keep working, and only the tap does
+        // nothing. Settings hides the row when this is false, so the regression
+        // is a missing control rather than an error.
+        #expect(AppIconChanger.isSupported)
+    }
+    #endif
+
     // MARK: - Cache retention
 
     @Test("Retention defaults to the pruner's default and survives a relaunch")
