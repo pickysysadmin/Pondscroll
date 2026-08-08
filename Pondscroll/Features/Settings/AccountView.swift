@@ -38,7 +38,13 @@ struct AccountView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("rss.example.com", text: $address)
+                    // Hint text goes in `prompt:`, never in the label. A label is
+                    // drawn in `Form`'s leading column on macOS and folded into the
+                    // placeholder on iOS, which is how the same code came out as
+                    // grey placeholder on one platform and a black field name on
+                    // the other. `labelsHidden()` keeps the name for VoiceOver.
+                    TextField("Server address", text: $address, prompt: Text("rss.example.com"))
+                        .labelsHidden()
                         .textContentType(.URL)
                         #if os(iOS)
                         .keyboardType(.URL)
@@ -47,14 +53,16 @@ struct AccountView: View {
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("account.address")
 
-                    TextField("Username (Case-sensitive)", text: $username)
+                    TextField("Username", text: $username, prompt: Text("Username (Case-sensitive)"))
+                        .labelsHidden()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         #endif
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("account.username")
 
-                    SecureField("API password", text: $password)
+                    SecureField("API password", text: $password, prompt: Text("API password"))
+                        .labelsHidden()
                         .accessibilityIdentifier("account.password")
                 } header: {
                     Text("FreshRSS")

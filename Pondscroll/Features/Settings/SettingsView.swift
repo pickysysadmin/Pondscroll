@@ -372,10 +372,12 @@ struct SettingsView: View {
             .disabled(settings.setting(for: service).url == nil)
             .accessibilityIdentifier("settings.service.\(service.rawValue).enabled")
 
-            TextField(service.placeholder, text: Binding(
+            // The address is the prompt, not the label — see `AccountView`.
+            TextField("\(service.displayName) URL", text: Binding(
                 get: { serviceDrafts[service] ?? settings.setting(for: service).urlString },
                 set: { serviceDrafts[service] = $0 }
-            ))
+            ), prompt: Text(service.placeholder))
+            .labelsHidden()
             #if os(iOS)
             .keyboardType(.URL)
             .textInputAutocapitalization(.never)
@@ -414,7 +416,17 @@ struct SettingsView: View {
     /// the user is typing, never what is stored.
     @ViewBuilder
     private var apiKeyRows: some View {
-        SecureField(hasStoredKey ? "A key is stored" : "API key (optional)", text: $apiKeyDraft)
+        // A stored key shows as bullets rather than as prose. The bullets are the
+        // prompt, so they are gone on the first keystroke and nothing was read
+        // out of the Keychain to draw them — `hasStoredKey` only asks whether the
+        // item exists. The run is a fixed length on purpose: sizing it to the key
+        // would put the secret's length on screen.
+        SecureField(
+            "API key",
+            text: $apiKeyDraft,
+            prompt: Text(hasStoredKey ? "••••••••••" : "API key (optional)")
+        )
+            .labelsHidden()
             .autocorrectionDisabled()
             #if os(iOS)
             .textInputAutocapitalization(.never)

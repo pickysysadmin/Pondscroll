@@ -2086,3 +2086,36 @@ clean.
 **Still owed: an eyeball on the byline itself.** It is drawn by WebKit and nothing in the suite
 reads its text. Driving the Mac build by hand from a script is blocked at the OS — `osascript` is
 refused permission to send keystrokes to the app — so opening an article is the check.
+
+### #27 — Placeholder text in the Mac's form fields ✅ 2026-08-07
+
+The hints in the account sheet and in Settings' service rows now draw as grey placeholder inside
+the box on the Mac, the way they always have on iOS, and clear on the first keystroke.
+
+**The platform was not the bug — the argument was.** `TextField("rss.example.com", text:)` passes
+that string as the field's *label*. iOS has no room for a label beside a full-width grouped row so
+it folds it into the placeholder; macOS has `Form`'s leading label column and drew it there, in
+label colour. Both platforms were right about what they were given. The fix is `prompt:`, which is
+the in-field grey text on both, plus `.labelsHidden()` so iOS looks exactly as it did and the Mac
+loses the leading column rather than gaining a second piece of text.
+
+**The labels were written properly rather than dropped.** `TextField("", text:, prompt:)` gives
+the same pixels for less typing and leaves VoiceOver reading the hint, or nothing. The five fields
+are now named "Server address", "Username", "API password", "<service> URL" and "API key", hidden
+visually and spoken.
+
+**A stored FiveFilters key shows `••••••••••`** where `"A key is stored"` used to be — state as
+appearance rather than as prose in a placeholder's slot. It is still only a prompt: the view has
+never read a key back out of the Keychain, `hasStoredKey` asks whether the item exists and not for
+its data, and the field's own text stays empty until someone types. **The run is a fixed ten**, not
+the key's length, which would put the secret's size on screen for a passer-by.
+
+**`ArticleListView`'s search field was deliberately left alone.** It is `.plain` and outside a
+`Form`, where macOS already renders the title as the placeholder — the one field in the app that
+already looked the same on both platforms, and the one that would have regressed if the change had
+been applied by search-and-replace.
+
+**Nothing to test, and nothing broken.** No assertion anywhere reads these strings and every UI
+test addresses these fields by identifier, so the suite is unchanged: 467 unit tests green on
+macOS, project builds clean. The check that matters is opening Settings and the account sheet on
+both platforms and looking at them, which is what the issue was.

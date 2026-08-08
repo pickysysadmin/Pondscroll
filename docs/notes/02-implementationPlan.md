@@ -1074,6 +1074,71 @@ simulator.
 
 ---
 
+### Issue 27 — Placeholder text in the Mac's form fields
+
+The hints in Settings and the account sheet read as grey placeholder inside the box on iOS and as
+a black label beside the box on macOS. Same code, two looks, and the Mac one is wrong: it puts
+`rss.example.com` where a field's name belongs, so the Mac reads as if the field is called
+"rss.example.com" and is empty for no stated reason.
+
+#### The cause is the argument, not the platform
+
+`TextField("rss.example.com", text:)` passes that string as the field's **label**. iOS has nowhere
+to draw a label in a grouped row with a full-width field, so it folds it into the placeholder;
+macOS has the leading label column that `Form` is built around, so it draws it there, in label
+colour. Neither platform is misbehaving — the app has been asking for a label and reading the iOS
+result as a placeholder.
+
+SwiftUI has the separate argument for this: `prompt:` is the in-field grey text on both platforms,
+and it clears the moment there is typed content. So every affected field becomes a real label plus
+a prompt, with `.labelsHidden()` so the visible result on iOS is unchanged and the Mac loses the
+leading column rather than gaining a second piece of text.
+
+**The label is kept, not dropped.** `TextField("", text:, prompt:)` would give the same pixels and
+leave VoiceOver reading the prompt, or nothing, depending on state. The accessibility identifiers
+that the UI tests use are unaffected either way — none of them query by label — but the names are
+what VoiceOver speaks, so they get written properly rather than left as the hint text they have
+been standing in for: "Server address", "Username", "API password", "<service> URL", "API key".
+
+#### The fields
+
+- `AccountView`: address, username, API password.
+- `SettingsView.serviceRow`: the service URL field, both services, prompt still from
+  `FullTextService.placeholder`.
+- `SettingsView.apiKeyRows`: the FiveFilters key.
+
+The search field in `ArticleListView` is deliberately left alone. It is `.plain` outside a `Form`,
+where macOS already renders the title as the field's placeholder, so it is the one field that
+already looks the same on both.
+
+#### A stored key shows dots
+
+The key field's hint doubles as state today — `"A key is stored"` where a placeholder goes. That
+becomes a run of bullets, `••••••••••`, so a configured key looks configured at a glance instead
+of being announced in prose.
+
+**It is a prompt, never content.** Nothing changes about the rule this row was built on: the view
+never reads the key back out of the Keychain, `hasStoredKey` asks only whether the item exists, and
+the field's text stays empty until someone types. The dots are drawn because a key exists, so they
+vanish on the first keystroke and the typed key masks itself from there — which is the same thing
+the user sees either way.
+
+**The run is a fixed length**, not the key's. A placeholder as long as the secret would put the
+secret's length on screen for anyone looking, which is a fact worth nothing to the person who
+typed it and something to an attacker sizing up the format.
+
+The state that prose was carrying is still on screen, in the buttons the row already has: "Remove
+Key" appears only when a key is stored, and the footer says what the key is for.
+
+#### Tests
+
+Nothing to add. There is no assertion anywhere on these strings — `hasStoredKey` is only ever
+queried through the Keychain, and the UI tests address these fields by identifier. The check is
+opening Settings and the account sheet on both platforms and looking at them, which is what the
+issue is about.
+
+---
+
 ## Test account
 
 A dedicated FreshRSS user exists for development. Credentials and layout are in **`docs/DEV_INSTANCE.md`**, which is gitignored and untracked — verified via `git check-ignore`. Eric will disable the account and rotate the credentials once the project is done.
