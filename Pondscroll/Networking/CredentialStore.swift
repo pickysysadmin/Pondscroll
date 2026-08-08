@@ -28,6 +28,37 @@ nonisolated enum CredentialStoreError: Error, Equatable {
     case corruptEntry
 }
 
+/// The store a UI-test launch gets instead of the Keychain.
+///
+/// The Keychain is device state, not app state: it outlives an install and is
+/// shared by every launch on that simulator. A UI test that asserts the
+/// signed-out shell — `LaunchTests.testSettingsButtonOpensSettings` is the one
+/// that does — therefore passed or failed on whether anyone had ever signed in
+/// on that particular simulator, which is not something the test says anywhere.
+/// It passed on a fresh iPhone clone and failed on an iPad that had an account
+/// in its keychain, with no product difference between them.
+///
+/// Empty at every launch and never written through, so a UI-test run neither
+/// reads the developer's account nor leaves one behind. Same reasoning as the
+/// in-memory container and the withheld ubiquitous store in `AppEnvironment`.
+nonisolated final class EphemeralCredentialStore: CredentialStoring, @unchecked Sendable {
+
+    private let lock = NSLock()
+    private var stored: GReaderCredentials?
+
+    func load() throws -> GReaderCredentials? {
+        lock.withLock { stored }
+    }
+
+    func save(_ credentials: GReaderCredentials) throws {
+        lock.withLock { stored = credentials }
+    }
+
+    func clear() throws {
+        lock.withLock { stored = nil }
+    }
+}
+
 /// Keychain-backed store for the one account Pondscroll supports.
 ///
 /// A single generic-password item holds the whole credential set as JSON, keyed

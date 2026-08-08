@@ -142,7 +142,7 @@ final class AppEnvironment {
     static let keepUITestingSettingsArgument = "-PondscrollUITestKeepSettings"
 
     init(
-        credentialStore: any CredentialStoring = KeychainCredentialStore(),
+        credentialStore: (any CredentialStoring)? = nil,
         defaults: UserDefaults? = nil,
         inMemory: Bool? = nil,
         session: URLSession = .shared,
@@ -152,7 +152,14 @@ final class AppEnvironment {
     ) {
         let uiTesting = ProcessInfo.processInfo.arguments.contains(Self.uiTestingArgument)
         self.isUITesting = uiTesting
+        // The Keychain survives an install and is shared by every launch on the
+        // device, so a UI-test run would otherwise read whatever account was
+        // last signed in there — and a sign-in during one would leave a real
+        // credential behind. Withheld from a test host for the same reason the
+        // ubiquitous store is: neither may touch the developer's own state.
         self.credentialStore = credentialStore
+            ?? ((uiTesting || Self.isHostingTests)
+                ? EphemeralCredentialStore() : KeychainCredentialStore())
 
         let resolvedDefaults: UserDefaults
         if let defaults {
@@ -270,7 +277,9 @@ final class AppEnvironment {
         )
 
         self.lastSyncedAt = defaults.object(forKey: Self.lastSyncDefaultsKey) as? Date
-        if let stored = try? credentialStore.load() {
+        // `self.`, because the parameter of the same name is the optional
+        // override and this must read the store that was actually resolved.
+        if let stored = try? self.credentialStore.load() {
             adopt(stored)
         }
     }
