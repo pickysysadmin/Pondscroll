@@ -244,4 +244,46 @@ struct ReaderDocumentTests {
         // 0 or 1; both are positions a reader can genuinely be at.
         #expect(script.contains("span > 0 ? window.scrollY / span : -1"))
     }
+
+    // MARK: - Restoring a position
+
+    /// The other half of the same name problem: `ArticleWebView` calls this
+    /// function on `window` after the document loads, and a name that drifts is
+    /// `undefined` at the call site and silence in Swift.
+    @Test("The restore call and the script agree on the function name")
+    func restoreScriptCallsTheFunctionTheScriptDefines() {
+        #expect(ReaderDocument.progressScript.contains(
+            "window.\(ReaderDocument.restoreFunction) = function"
+        ))
+        #expect(ReaderDocument.restoreScript(progress: 0.5).contains(
+            "window.\(ReaderDocument.restoreFunction)(0.5)"
+        ))
+        // Guarded, because the call is evaluated against whatever document
+        // finished loading — including one whose user script never ran.
+        #expect(ReaderDocument.restoreScript(progress: 0.5).hasPrefix(
+            "window.\(ReaderDocument.restoreFunction) && "
+        ))
+    }
+
+    @Test("The restore call clamps the fraction it is given")
+    func restoreScriptClamps() {
+        #expect(ReaderDocument.restoreScript(progress: 4).contains("(1.0)"))
+        #expect(ReaderDocument.restoreScript(progress: -2).contains("(0.0)"))
+    }
+
+    @Test("The restore keeps re-applying, ends itself, and yields to a gesture")
+    func restoreScriptSurvivesLateLayout() {
+        let script = ReaderDocument.progressScript
+        // `scrollHeight` is still growing when the document finishes loading —
+        // images arrive afterwards — so a single scroll lands short. The
+        // `ResizeObserver` tick re-applies the target as the document settles.
+        #expect(script.contains("if (target !== null) { restore(); }"))
+        // Reports are suppressed while a restore is pending, so a restore that
+        // never ended would freeze the meter and leave the flush nothing to
+        // save. The timeout is what guarantees it ends.
+        #expect(script.contains("setTimeout(finish, \(Int(ReaderDocument.restoreWindow * 1000)))"))
+        // Correcting the landing by hand is exactly when a scroll the app
+        // performs next would be worst.
+        #expect(script.contains("'wheel', 'touchstart', 'pointerdown', 'keydown'"))
+    }
 }

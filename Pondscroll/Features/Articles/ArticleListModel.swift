@@ -34,6 +34,13 @@ final class ArticleListModel {
     // MARK: Inputs
 
     private(set) var scope: ArticleQuery.Scope
+    /// Seeded from the stored session at init and written by `setReadFilter(_:)`
+    /// — someone who was browsing everything rather than only the unread comes
+    /// back to the list they left.
+    ///
+    /// Settable rather than `private(set)` because a test drives it directly;
+    /// the view goes through `setReadFilter(_:)`, which is the half that
+    /// persists.
     var readFilter: ArticleQuery.ReadFilter = .unread
     /// Live filter over title and body, within the current scope.
     var searchText = ""
@@ -63,18 +70,32 @@ final class ArticleListModel {
     /// so completion order isn't the order they were started in.
     private var loadToken = 0
 
+    /// Where the read filter is remembered between launches. Nil in tests and
+    /// wherever nothing should be written down.
+    private let session: ReadingSessionStore?
+
     init(
         articles: any ArticleStore,
         queue: PendingOperationQueue,
         scope: ArticleQuery.Scope = .all,
+        session: ReadingSessionStore? = nil,
         calendar: Calendar = .current,
         now: @escaping @Sendable () -> Date = { .now }
     ) {
         self.articles = articles
         self.queue = queue
         self.scope = scope
+        self.session = session
         self.calendar = calendar
         self.now = now
+        // Read here rather than restored by `RootView` alongside the scope and
+        // the open article, because Pane 2's first load starts from its own
+        // `.task(id: scope)` and can win that race — a filter applied afterwards
+        // would need a second fetch to take effect, and the list would visibly
+        // change under the user at launch.
+        if let stored = session?.load().readFilter {
+            readFilter = stored
+        }
     }
 
     /// The one value the fetch is built from. Scope, read filter, search, sort
@@ -106,6 +127,14 @@ final class ArticleListModel {
     /// sticky article, which is what makes opening a different one clear it.
     func open(_ id: String) {
         stickyArticleID = id
+    }
+
+    /// The bottom bar's unread/all toggle. Writes the choice down, so the next
+    /// launch shows the list the user was actually looking at.
+    func setReadFilter(_ filter: ArticleQuery.ReadFilter) {
+        guard filter != readFilter else { return }
+        readFilter = filter
+        session?.setReadFilter(filter)
     }
 
     // MARK: - Loading

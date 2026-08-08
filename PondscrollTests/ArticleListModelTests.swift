@@ -374,7 +374,8 @@ struct ArticleListModelTests {
                 extractedHTML: nil,
                 aiSummary: nil,
                 isRead: false,
-                readAt: nil
+                readAt: nil,
+                readingProgress: nil
             )
         }
 
@@ -393,5 +394,36 @@ struct ArticleListModelTests {
             ArticleListModel.splice(snapshot(4, TestDate.daysAgo(5)), into: existing).map(\.id).last
                 == Sample.itemID(4)
         )
+    }
+
+    // MARK: - Remembering the filter
+
+    /// Part of Issue 32: coming back to the unread list after having deliberately
+    /// switched to all articles is the same lost place in a smaller way.
+    @Test("The filter is written down when it changes and read back at launch")
+    func readFilterSurvivesRelaunch() throws {
+        let store = try makeTestStore()
+        let queue = PendingOperationQueue(articles: store, operations: store)
+        let session = ReadingSessionStore(storage: InMemorySettingsStore())
+
+        let first = ArticleListModel(articles: store, queue: queue, session: session)
+        #expect(first.readFilter == .unread)
+        first.setReadFilter(.all)
+
+        // A second model over the same storage is what a relaunch looks like.
+        let second = ArticleListModel(articles: store, queue: queue, session: session)
+        #expect(second.readFilter == .all)
+    }
+
+    /// Assigning the property is the test-only path; only the setter persists,
+    /// and the seed at init must not write the value it just read back out.
+    @Test("A model with nowhere to write the filter still works")
+    func readFilterWithoutASession() throws {
+        let store = try makeTestStore()
+        let queue = PendingOperationQueue(articles: store, operations: store)
+        let model = ArticleListModel(articles: store, queue: queue)
+
+        model.setReadFilter(.all)
+        #expect(model.readFilter == .all)
     }
 }

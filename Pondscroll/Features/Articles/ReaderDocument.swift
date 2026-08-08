@@ -300,21 +300,83 @@ nonisolated enum ReaderDocument {
     static let progressScript = """
     (function () {
       var pending = false;
+      var target = null;
+      var timer = null;
+
+      function scrollSpan() {
+        return document.documentElement.scrollHeight - window.innerHeight;
+      }
       function report() {
         pending = false;
-        var span = document.documentElement.scrollHeight - window.innerHeight;
+        if (target !== null) { return; }
+        var span = scrollSpan();
         var value = span > 0 ? window.scrollY / span : -1;
         window.webkit.messageHandlers.\(progressHandler).postMessage(Math.max(-1, Math.min(1, value)));
+      }
+      function tick() {
+        if (target !== null) { restore(); }
+        report();
       }
       function schedule() {
         if (pending) { return; }
         pending = true;
-        requestAnimationFrame(report);
+        requestAnimationFrame(tick);
       }
+      function restore() {
+        var span = scrollSpan();
+        if (span <= 0) { return; }
+        window.scrollTo(0, target * span);
+      }
+      function finish() {
+        if (target === null) { return; }
+        target = null;
+        clearTimeout(timer);
+        schedule();
+      }
+
+      window.\(restoreFunction) = function (fraction) {
+        if (!(fraction > 0)) { return; }
+        target = Math.min(1, fraction);
+        timer = setTimeout(finish, \(Int(restoreWindow * 1000)));
+        restore();
+      };
+
       window.addEventListener('scroll', schedule, { passive: true });
       window.addEventListener('resize', schedule);
       new ResizeObserver(schedule).observe(document.body);
+      // A gesture ends the restore even if the window hasn't elapsed. Reading
+      // where the fraction landed and correcting it by hand is exactly the case
+      // where a scroll the app performs afterwards is worst.
+      ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (name) {
+        window.addEventListener(name, finish, { passive: true, capture: true });
+      });
       report();
     })();
     """
+
+    /// The function the restore script exposes on `window`, called by
+    /// `ArticleWebView` once the document has finished loading.
+    ///
+    /// Named from here for the same reason `progressHandler` is: a name that
+    /// drifts between the two sides is `undefined` at the call site and silence
+    /// in Swift.
+    static let restoreFunction = "__pondscrollRestore"
+
+    /// How long the restore keeps re-applying its target, in seconds.
+    ///
+    /// It has to be a window rather than a single scroll, because
+    /// `scrollHeight` is still growing when the document finishes loading —
+    /// images arrive afterwards, and a fraction of a short document scrolls
+    /// nowhere near where the same fraction of the finished one is. Re-applying
+    /// on every `ResizeObserver` tick is what tracks that.
+    ///
+    /// It also has to end, and be seen to end: reports are suppressed while a
+    /// restore is pending, so a restore that never finished would leave the
+    /// meter frozen and give `flushScrollProgress()` nothing to save.
+    static let restoreWindow: TimeInterval = 3
+
+    /// The JavaScript call that starts a restore.
+    static func restoreScript(progress: Double) -> String {
+        "window.\(restoreFunction) && window.\(restoreFunction)(\(min(1, max(0, progress))));"
+    }
 }

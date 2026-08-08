@@ -47,6 +47,15 @@ nonisolated protocol ArticleStore: Sendable {
     /// generating.
     func setAISummary(_ summary: String?, id: String) async throws
 
+    /// Records how far through the body the reader had scrolled, 0…1, or clears
+    /// it with nil.
+    ///
+    /// Same shape and same reasoning again: not ingest, so not part of `upsert`,
+    /// and `Article.apply` leaves it alone. Written once per reading rather than
+    /// once per frame — see `ArticleReaderModel.flushScrollProgress()`, which is
+    /// the only caller.
+    func setReadingProgress(_ progress: Double?, id: String) async throws
+
     /// Which of `ids` are already cached. The additive half of Chunk 3's diff:
     /// bodies are fetched only for the ids this doesn't return.
     func existingIDs(among ids: [String]) async throws -> Set<String>

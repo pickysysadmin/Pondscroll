@@ -131,6 +131,19 @@ nonisolated final class Article {
     /// When this device marked it read. Informational — pruning goes by
     /// `crawledAt`, so an article read today can still age out.
     var readAt: Date?
+    /// How far through the body this device had scrolled, 0…1, or nil for an
+    /// article never opened — the same fraction `ReaderDocument.progressScript`
+    /// measures for the meter, kept so a relaunch can scroll back to it.
+    ///
+    /// **Optional, which is what makes this a lightweight migration.** A new
+    /// non-optional attribute with no default would need a `VersionedSchema` and
+    /// a migration plan; an optional one lands on every existing row as nil.
+    ///
+    /// Device-local, deliberately. GReader has no concept to push this to, and
+    /// nothing here is mirrored through iCloud: where you stopped reading on the
+    /// phone in your hand is a property of that phone's screen and its scroll
+    /// offset, not of the account.
+    var readingProgress: Double?
 
     init(
         id: String,
@@ -144,7 +157,8 @@ nonisolated final class Article {
         extractedHTML: String? = nil,
         aiSummary: String? = nil,
         isRead: Bool = false,
-        readAt: Date? = nil
+        readAt: Date? = nil,
+        readingProgress: Double? = nil
     ) {
         self.id = id
         self.feedID = feedID
@@ -158,6 +172,7 @@ nonisolated final class Article {
         self.aiSummary = aiSummary
         self.isRead = isRead
         self.readAt = readAt
+        self.readingProgress = readingProgress
     }
 }
 

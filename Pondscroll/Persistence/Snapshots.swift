@@ -59,6 +59,9 @@ nonisolated struct ArticleSnapshot: Sendable, Identifiable, Hashable {
     let aiSummary: String?
     let isRead: Bool
     let readAt: Date?
+    /// Where the reader stopped, 0…1, or nil for an article never opened. Pane 3
+    /// scrolls back to it on open; nothing else reads it.
+    let readingProgress: Double?
 }
 
 // MARK: - Pending operation
@@ -124,7 +127,8 @@ extension Article {
             extractedHTML: extractedHTML,
             aiSummary: aiSummary,
             isRead: isRead,
-            readAt: readAt
+            readAt: readAt,
+            readingProgress: readingProgress
         )
     }
 }

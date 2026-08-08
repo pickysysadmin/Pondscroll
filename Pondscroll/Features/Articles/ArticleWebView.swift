@@ -44,6 +44,13 @@ struct ArticleWebView {
     /// `@Observable` model the reader already owns, and there is nothing here
     /// for a binding to write back into.
     let onProgress: (Double?) -> Void
+    /// Where the reader stopped last time, 0…1, or nil for "start at the top".
+    ///
+    /// **Read when a load starts, not when it finishes.** The value is captured
+    /// into the coordinator alongside the document it belongs to, so a restore
+    /// applies once per load — a font-size change, which doesn't reload, can't
+    /// scroll the reader back to a position they have since moved away from.
+    let initialProgress: Double?
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -63,6 +70,10 @@ struct ArticleWebView {
         /// holds the web view back closes the cycle — one leaked `WKWebView`,
         /// with its whole document, per article opened.
         var onProgress: ((Double?) -> Void)?
+        /// The fraction the document being loaded should be scrolled to once it
+        /// finishes, taken at the moment the load started and cleared as soon as
+        /// it is handed over. Nil means the document opens at the top.
+        var pendingRestore: Double?
 
         func userContentController(
             _ controller: WKUserContentController,
@@ -95,6 +106,15 @@ struct ArticleWebView {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            // The restore first, so the document is already heading for the
+            // right offset while any restyling is applied on top of it.
+            if let pendingRestore {
+                self.pendingRestore = nil
+                webView.evaluateJavaScript(
+                    ReaderDocument.restoreScript(progress: pendingRestore),
+                    completionHandler: nil
+                )
+            }
             guard let latestScript, latestScript != appliedScript else { return }
             appliedScript = latestScript
             webView.evaluateJavaScript(latestScript, completionHandler: nil)
@@ -171,6 +191,7 @@ struct ArticleWebView {
 
         guard coordinator.loadedDocumentID == documentID else {
             coordinator.loadedDocumentID = documentID
+            coordinator.pendingRestore = initialProgress
             // `html` already carries the current typography inline, so the first
             // paint is correct without waiting for the script.
             coordinator.appliedScript = script

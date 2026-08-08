@@ -316,4 +316,107 @@ struct ArticleReaderModelTests {
         model.reportScrollProgress(.nan)
         #expect(model.scrollProgress == nil)
     }
+
+    // MARK: - Keeping the reader's place
+
+    @Test("Closing the reader writes the position into the cache")
+    func flushWritesThePosition() async throws {
+        let harness = try harness()
+        let id = try await seed(harness.store, 1)
+        await harness.model.open(id)
+
+        harness.model.reportScrollProgress(0.35)
+        await harness.model.flushScrollProgress()
+
+        #expect(try await harness.store.article(id: id)?.readingProgress == 0.35)
+    }
+
+    /// The document reports once per animation frame while a finger is moving.
+    /// A save at that rate would be the most expensive thing in the app, so the
+    /// live value is held and written at the edges of a reading — and a flush
+    /// with nothing new to say must not write at all.
+    @Test("Reporting a position doesn't write, and an unchanged flush doesn't write twice")
+    func flushIsTheOnlyWriter() async throws {
+        let harness = try harness()
+        let id = try await seed(harness.store, 1)
+        await harness.model.open(id)
+
+        harness.model.reportScrollProgress(0.2)
+        #expect(try await harness.store.article(id: id)?.readingProgress == nil)
+
+        await harness.model.flushScrollProgress()
+        #expect(try await harness.store.article(id: id)?.readingProgress == 0.2)
+
+        // Written behind the model's back, so a second flush of the same value
+        // is visible as a write if it happens.
+        try await harness.store.setReadingProgress(0.9, id: id)
+        await harness.model.flushScrollProgress()
+        #expect(try await harness.store.article(id: id)?.readingProgress == 0.9)
+    }
+
+    /// `nil` means "nothing measured" — a document still loading, or one shorter
+    /// than the viewport. Neither is evidence that the reader went back to the
+    /// top, and treating it as such would throw away the position on every open.
+    @Test("An unmeasured document doesn't clear the stored position")
+    func nilProgressDoesNotClearTheStoredPosition() async throws {
+        let harness = try harness()
+        let id = try await seed(harness.store, 1)
+        try await harness.store.setReadingProgress(0.5, id: id)
+
+        await harness.model.open(id)
+        harness.model.reportScrollProgress(nil)
+        await harness.model.flushScrollProgress()
+
+        #expect(try await harness.store.article(id: id)?.readingProgress == 0.5)
+    }
+
+    @Test("Opening an article offers its stored position to the web view")
+    func openOffersTheStoredPosition() async throws {
+        let harness = try harness()
+        let first = try await seed(harness.store, 1)
+        let second = try await seed(harness.store, 2)
+        try await harness.store.setReadingProgress(0.75, id: first)
+
+        await harness.model.open(first)
+        #expect(harness.model.restoreProgress == 0.75)
+
+        // An article never opened starts at the top rather than at wherever the
+        // last one was.
+        await harness.model.open(second)
+        #expect(harness.model.restoreProgress == nil)
+    }
+
+    /// The next-article button opens the following article without the reader
+    /// disappearing, so `open(_:)` is the only thing that can save the position
+    /// of the one being left.
+    @Test("Moving to another article saves the position of the one being left")
+    func openFlushesTheOutgoingArticle() async throws {
+        let harness = try harness()
+        let first = try await seed(harness.store, 1)
+        let second = try await seed(harness.store, 2)
+
+        await harness.model.open(first)
+        harness.model.reportScrollProgress(0.8)
+        await harness.model.open(second)
+
+        #expect(try await harness.store.article(id: first)?.readingProgress == 0.8)
+        // And the outgoing article's position must not land on the incoming one.
+        #expect(try await harness.store.article(id: second)?.readingProgress == nil)
+    }
+
+    /// The fraction was measured against the body being replaced. Restoring it
+    /// into the other one would scroll the reader somewhere they have never been.
+    @Test("Switching between the original and the extraction cancels the restore")
+    func togglingTheBodyCancelsTheRestore() async throws {
+        let harness = try harness()
+        let id = try await seedWithURL(harness.store, 1)
+        try await harness.store.setReadingProgress(0.6, id: id)
+
+        await harness.model.open(id)
+        #expect(harness.model.restoreProgress == 0.6)
+
+        await harness.model.toggleFullText()
+        #expect(harness.model.isShowingExtracted)
+        #expect(harness.model.restoreProgress == nil)
+    }
 }

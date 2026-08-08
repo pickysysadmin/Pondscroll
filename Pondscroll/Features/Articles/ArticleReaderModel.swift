@@ -53,6 +53,22 @@ final class ArticleReaderModel {
     /// `ReaderDocument.progressScript`.
     private(set) var scrollProgress: Double?
 
+    /// Where the document about to be loaded should be scrolled to, 0…1, or nil
+    /// to open at the top.
+    ///
+    /// Read out of the cache on `open(_:)`, which is what makes a cold launch
+    /// after iOS has killed the app land where the reader stopped rather than at
+    /// the headline. Cleared when the full-text toggle replaces the body, since
+    /// the stored fraction was measured against the document being replaced.
+    private(set) var restoreProgress: Double?
+
+    /// The article the live `scrollProgress` belongs to, and the value already
+    /// written for it. Together they keep `flushScrollProgress()` from writing
+    /// one article's position onto another, and from writing at all when
+    /// nothing has moved since the last flush.
+    private var progressArticleID: String?
+    private var persistedProgress: Double?
+
     /// Same guard as `ArticleListModel.load()`. The next-article button can
     /// retrigger `open(_:)` faster than the store answers, and the completion
     /// order isn't the order the calls were made in.
@@ -73,6 +89,12 @@ final class ArticleReaderModel {
     /// Re-reads the snapshot after the queue write rather than flipping
     /// `isRead` locally, so what the bottom bar shows is what the cache holds.
     func open(_ id: String) async {
+        // Before anything is read back, because the article being left may have
+        // moved since its last flush and this is the read that would overwrite
+        // that position with a stale one.
+        await flushScrollProgress()
+        scrollProgress = nil
+
         loadToken += 1
         let token = loadToken
         if article?.id != id {
@@ -87,6 +109,9 @@ final class ArticleReaderModel {
                 guard token == loadToken else { return }
                 article = nil
                 failure = "That article is no longer in the cache."
+                restoreProgress = nil
+                progressArticleID = nil
+                persistedProgress = nil
                 return
             }
 
@@ -100,6 +125,12 @@ final class ArticleReaderModel {
             article = snapshot
             failure = nil
             isShowingExtracted = snapshot.extractedHTML != nil
+            // Set on every open, not only on a change of article: backing out to
+            // Pane 2 and tapping the same row builds a new web view, which loads
+            // the document again and needs telling where to go.
+            restoreProgress = snapshot.readingProgress
+            persistedProgress = snapshot.readingProgress
+            progressArticleID = snapshot.id
         } catch {
             guard token == loadToken else { return }
             failure = error.localizedDescription
@@ -122,6 +153,33 @@ final class ArticleReaderModel {
             return
         }
         scrollProgress = min(1, value)
+    }
+
+    /// Writes the live position into the cache, so the next launch can scroll
+    /// back to it.
+    ///
+    /// **Called at the edges of a reading, never per frame.** The document
+    /// reports once per animation frame while a finger is moving; a SwiftData
+    /// save at that rate would be the most expensive thing in the app. The
+    /// callers are `open(_:)` above, the reader's disappearance, and the app
+    /// leaving the foreground — the last of which is the one that matters, since
+    /// a suspended app is what iOS kills.
+    ///
+    /// A `nil` `scrollProgress` writes nothing rather than clearing the stored
+    /// value: nil means "nothing measured" — a document still loading, or one
+    /// shorter than the viewport — and neither is evidence that the reader went
+    /// back to the top.
+    func flushScrollProgress() async {
+        guard let id = progressArticleID, let value = scrollProgress else { return }
+        guard value != persistedProgress else { return }
+        do {
+            try await articles.setReadingProgress(value, id: id)
+            persistedProgress = value
+        } catch {
+            // Deliberately silent. Failing to record a scroll position is worth
+            // nothing on screen: `failure` blanks the reader, and the article
+            // itself is fine — the cost is landing at the top next time.
+        }
     }
 
     // MARK: - Full text
@@ -157,6 +215,10 @@ final class ArticleReaderModel {
     /// default extractor — on-device unless Settings names another one. Every
     /// source is still a long-press away.
     func toggleFullText() async {
+        // The stored fraction was measured against the body being replaced, and
+        // the swap reloads the document — without this the reader would be
+        // scrolled to the old body's position in the new one.
+        restoreProgress = nil
         if isShowingExtracted {
             isShowingExtracted = false
             extractionFailure = nil
@@ -183,6 +245,10 @@ final class ArticleReaderModel {
 
         isExtracting = true
         extractionFailure = nil
+        // Same reason as the toggle above: a successful extraction replaces the
+        // body, so the fraction measured against the old one no longer points
+        // anywhere meaningful.
+        restoreProgress = nil
         defer { isExtracting = false }
 
         do {

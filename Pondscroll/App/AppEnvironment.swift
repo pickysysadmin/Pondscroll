@@ -93,6 +93,14 @@ final class AppEnvironment {
     /// reads `extraction.library` for the version row; the reader goes through
     /// `ArticleReaderModel`.
     let extraction: FullTextExtractor
+    /// Where the user was when the app last went away: Pane 1's selection,
+    /// Pane 2's filter, and the article Pane 3 had open. Read once by
+    /// `RootView.task` and by `ArticleListModel.init`; written as those change.
+    ///
+    /// Local defaults rather than the settings storage, even when the iCloud
+    /// mirror is on — see `ReadingSession` for why this one thing isn't a
+    /// setting.
+    let readingSession: ReadingSessionStore
     /// Supplemental-service API keys. Keychain-backed, and deliberately not
     /// reachable through `settings` — Settings binds to `hasKey(for:)`, which
     /// answers without reading the secret.
@@ -234,6 +242,11 @@ final class AppEnvironment {
         }
         let settings = AppSettings(storage: settingsStorage, cloud: cloudControl)
         self.settings = settings
+        // `local`, not `settingsStorage`: the reading position is device-local
+        // by design, so it must not be handed the store that mirrors what it is
+        // given through iCloud.
+        let readingSession = ReadingSessionStore(storage: local)
+        self.readingSession = readingSession
         // The retention picker feeds exactly this one argument. Changing it
         // later goes through `applyRetention()`, which takes effect at the next
         // prune rather than deleting anything on the tap.
@@ -242,7 +255,11 @@ final class AppEnvironment {
         self.sidebar = SidebarModel(feeds: store, articles: store)
         // Pane 2 gets the same queue, not the store's `setRead`. It is the only
         // thing in the app that changes read state on the user's behalf.
-        self.articleList = ArticleListModel(articles: store, queue: queue)
+        self.articleList = ArticleListModel(
+            articles: store,
+            queue: queue,
+            session: readingSession
+        )
         // The updater writes into Application Support. A test host has no such
         // directory — Chunk 4 already found CoreData spending a page of log on
         // failing to create one — and must not be able to install a downloaded
@@ -459,6 +476,8 @@ final class AppEnvironment {
         await favicons.forgetEverything()
         lastSyncedAt = nil
         defaults.removeObject(forKey: Self.lastSyncDefaultsKey)
+        // Every value in it names something that has just stopped existing.
+        readingSession.clear()
         syncState = failure.map { SyncState.failed($0) } ?? .idle
 
         // Both panes read the store on demand and observe nothing, so an empty

@@ -138,6 +138,17 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
         try modelContext.save()
     }
 
+    func setReadingProgress(_ progress: Double?, id: String) throws {
+        guard let canonical = ItemIdentifier.canonical(id),
+              let article = try articles(withIDs: [canonical])[canonical] else { return }
+        // Clamped here as well as in the reader, because this is the value a
+        // later launch scrolls to and there is no second chance to sanitise it:
+        // a fraction outside 0…1 stored once would send every reopen of that
+        // article to the wrong place.
+        article.readingProgress = progress.map { min(1, max(0, $0)) }
+        try modelContext.save()
+    }
+
     func existingIDs(among ids: [String]) throws -> Set<String> {
         let canonical = ids.compactMap(ItemIdentifier.canonical)
         guard !canonical.isEmpty else { return [] }

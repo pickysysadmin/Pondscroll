@@ -2119,3 +2119,81 @@ been applied by search-and-replace.
 test addresses these fields by identifier, so the suite is unchanged: 467 unit tests green on
 macOS, project builds clean. The check that matters is opening Settings and the account sheet on
 both platforms and looking at them, which is what the issue was.
+
+### #32 — Reading position and open article lost when switching between apps ✅ 2026-08-08
+
+Pondscroll now writes down what is on screen and puts it back: the selected feed or category,
+Pane 2's unread/all filter, the article the reader had open, and how far through it the reader had
+scrolled.
+
+**The app was not "returning to the default screen" — it was being killed and relaunched.** iOS
+suspends a backgrounded app and reclaims its memory whenever it wants; a reader holding a
+`WKWebView` full of images is a large, obvious target. Nothing in `RootView` survived that,
+because nothing was ever written down: `selection` and `path` were plain `@State`, the sticky
+article was in memory, and the scroll fraction the progress meter had been measuring since Chunk 11
+was drawn and thrown away. Marking the article read on open is by design and was never the bug — it
+is what then hid the article from the unread list, which is why the loss felt total.
+
+**Two stores, because the two halves have different lifetimes.** The navigation state is three
+strings in `UserDefaults` behind `ReadingSessionStore`; the scroll fraction is
+`Article.readingProgress`, an optional attribute on the cached article. An optional is what makes
+that a lightweight migration — a new non-optional attribute would have needed a `VersionedSchema`
+and a migration plan for one `Double`.
+
+**Neither is mirrored through iCloud, and that was a deliberate answer to a real question.** Every
+other setting is mirrored, because a preference belongs to the person. Where you stopped reading
+belongs to the screen in front of you: two devices open on two articles are not in disagreement,
+and mirroring would make them fight over one slot mid-scroll. `ReadingSessionStore` is handed the
+plain local store rather than the iCloud-backed one, so the choice is structural rather than a
+convention to remember.
+
+**`Article.apply` leaves `readingProgress` alone**, alongside `extractedHTML` and `aiSummary`. A
+sync that reset it would take the user's place away on a timer — the same defect, arriving by a
+slower route.
+
+**The fraction is written at the edges of a reading, never per frame.** The document reports once
+per animation frame while a finger is moving; a SwiftData save at that rate would be the most
+expensive thing in the app. `flushScrollProgress()` runs from `open(_:)`, the reader's
+disappearance, and the app leaving the foreground — the last is the one that matters, since a
+suspended app is what gets killed. A `nil` fraction writes nothing rather than clearing the stored
+one: nil means "nothing measured", not "back at the top".
+
+**Restoring the offset had to be a window, not a scroll.** `scrollHeight` is still growing when a
+document finishes loading — images arrive afterwards — so a single `scrollTo` at `didFinish` lands
+short of where the same fraction of the finished document is. The restore re-applies its target on
+every `ResizeObserver` tick for three seconds, and stops early on a real gesture, because
+correcting the landing by hand is exactly when a scroll the app performs next would be worst.
+Progress reports are suppressed while it runs, so the meter can't report 0 and have that saved over
+the position being restored — which also means the restore has to be guaranteed to end, hence the
+timeout.
+
+**Pane 2 pushes the restored article; `RootView` does not.** Assigning `path` from the launch task
+worked on an idle machine and not on a busy one, which is the worst shape a bug can have:
+`navigationDestination(for:)` is declared inside `ArticleListView`, a collapsed split view doesn't
+build its detail column until the selection points at it, and a path element whose type has no
+destination registered is dropped with a console line and no reader. `RootView` now hands the id
+over and Pane 2 pushes it from its own `task` and `onChange` — the view is on screen, so its
+destination is. **This was caught by the UI test failing in the full run and passing when run
+alone**, which is the only reason it isn't a shipped intermittent bug.
+
+**`RootView` also needed a token, not a flag.** Assigning `selection` fires the `onChange` that
+empties `path` so a scope change can't strand the reader in the old scope — that would erase half
+of a restore. `onChange` runs on the next view update rather than at the assignment, so a flag
+cleared when the restore returns can be cleared before the handler ever reads it. The token is
+consumed by the one change it was set for, whenever that arrives.
+
+**`UITest.openArticleList` had to learn that a launch can land anywhere.** It waited on Pane 1,
+which is now off screen on a phone whenever a scope was restored — the collapsed split shows
+whichever column the selection points at. It waits on any of the three panes and closes a restored
+reader, in one place rather than in each test that happens to have opened an article before
+relaunching. Four existing tests failed on this and were right to.
+
+**The scroll offset itself is not UI-tested, and cannot be.** A UI-test launch runs on an in-memory
+container, so the cache the fraction lives in dies with the process — there is no way to write one
+in the first launch and read it in the second. The write, the read and the script are unit-tested;
+the round trip needs an eyeball on a real device.
+
+496 unit tests green on macOS, 35 UI tests green on iPad, 33 green plus 2 skipped on iPhone, and
+both platforms build clean. **The Mac UI target could not be run**: the runner fails at
+`Timed out while enabling automation mode` before any test starts, which is the same OS-level
+automation permission that blocked driving the Mac build by hand for #26.

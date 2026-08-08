@@ -109,18 +109,51 @@ enum UITest {
     /// The phone starts on Pane 1 with nothing pushed — `RootView` launches with
     /// a nil selection on purpose — so it needs one tap; the iPad and the Mac
     /// already show the detail column.
+    /// **A relaunch may land inside the reader now**, because Pondscroll puts
+    /// back what was on screen — see `ReadingSession`. Every second launch in
+    /// this target passes through here, so the reader is closed here rather than
+    /// in each test that happens to have opened an article before relaunching.
     @discardableResult
     @MainActor
     static func openArticleList(in app: XCUIApplication) -> Bool {
+        let list = element("articles.root", in: app)
         let sidebar = element("sidebar.root", in: app)
-        guard sidebar.waitForExistence(timeout: 20) else { return false }
+
+        // Whichever pane the launch settles on. Waiting on Pane 1 alone is
+        // wrong now: a restored scope opens a phone straight into Pane 2, and a
+        // restored article into Pane 3, and in both of those Pane 1 is off
+        // screen entirely.
+        let anyPane = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier IN {'articles.root', 'sidebar.root', 'reader.body'}"
+            )
+        )
+        guard anyPane.firstMatch.waitForExistence(timeout: 20) else { return false }
+
+        if list.exists { return true }
+
+        if element("reader.body", in: app).exists {
+            guard closeReader(in: app) else { return false }
+            if list.waitForExistence(timeout: 10) { return true }
+        }
 
         if isCompact {
+            guard sidebar.waitForExistence(timeout: 10) else { return false }
             let unread = element("sidebar.row.all", in: app)
             guard unread.waitForExistence(timeout: 10) else { return false }
             unread.tap()
         }
-        return element("articles.root", in: app).waitForExistence(timeout: 10)
+        return list.waitForExistence(timeout: 10)
+    }
+
+    /// Closes the reader if it is open. False when there was none to close.
+    @discardableResult
+    @MainActor
+    static func closeReader(in app: XCUIApplication) -> Bool {
+        let close = app.buttons["reader.close"].firstMatch
+        guard close.waitForExistence(timeout: 10) else { return false }
+        close.tap()
+        return true
     }
 
     /// Waits until the seeded rows are actually in the list.

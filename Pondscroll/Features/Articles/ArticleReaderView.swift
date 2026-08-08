@@ -28,6 +28,7 @@ struct ArticleReaderView: View {
 
     @Environment(AppEnvironment.self) private var environment
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     let articleID: String
     /// The detail column's stack, owned by `RootView`. The X button and the
@@ -129,6 +130,22 @@ struct ArticleReaderView: View {
         .task(id: model.documentID) {
             await summary.prepare(article: model.article, html: model.bodyHTML)
         }
+        // The two moments a reading ends. Closing the article is the obvious
+        // one; leaving the foreground is the one Issue 32 was about, because a
+        // suspended app is what iOS kills to get its memory back, and a process
+        // that has already been killed gets no later chance to write anything.
+        //
+        // `.inactive` rather than `.background`: iOS passes through it on the
+        // way out and macOS never reaches `.background` at all while a window is
+        // open. Both land here, and a flush with nothing new to say is not a
+        // write — see `flushScrollProgress()`.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase != .active else { return }
+            Task { await model.flushScrollProgress() }
+        }
+        .onDisappear {
+            Task { await model.flushScrollProgress() }
+        }
     }
 
     /// The one shape both above-the-bar messages take, so they can't drift.
@@ -224,7 +241,8 @@ struct ArticleReaderView: View {
                 // once in `AppEnvironment`.
                 onProgress: { [model = self.model] value in
                     model.reportScrollProgress(value)
-                }
+                },
+                initialProgress: model.restoreProgress
             )
             .accessibilityIdentifier("reader.body")
         } else {

@@ -32,6 +32,29 @@ struct RootView: View {
     /// nil launch selection — this alone was not enough.
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @State private var sheet: Sheet?
+    /// The scope a restore is on its way to assigning, held until the `onChange`
+    /// it belongs to has run.
+    ///
+    /// Load-bearing, and a token rather than a bool. Assigning `selection` fires
+    /// the `onChange` below, which empties `path` so a scope change can't leave
+    /// the reader showing an article from the old scope — that would erase the
+    /// second half of a restore. `onChange` runs on the next view update rather
+    /// than at the assignment, so a flag cleared when `restoreSession()` returns
+    /// might be cleared before the handler ever sees it; a token consumed by the
+    /// handler is correct whenever it runs.
+    @State private var restoringScope: ArticleQuery.Scope?
+    /// The article a restore wants pushed, handed to Pane 2 to push rather than
+    /// pushed from here.
+    ///
+    /// **Assigning `path` at launch does not reliably work**, and the way it
+    /// fails is silent: `navigationDestination(for:)` is declared inside
+    /// `ArticleListView`, a collapsed split view doesn't build its detail column
+    /// until the selection points at it, and a path element with no destination
+    /// registered for its type is dropped — with a console line and no reader.
+    /// It restored on an unloaded machine and not on a busy one, which is the
+    /// worst shape a bug can have. Pane 2 pushing it from its own `task` is
+    /// ordered by construction: the view is on screen, so its destination is.
+    @State private var pendingArticleID: String?
     /// The detail column's stack, holding at most the open article's id. Owned
     /// here rather than inside Pane 2 so selecting a different feed can pop the
     /// reader, and so Pane 2 can watch pushes to track its sticky article.
@@ -71,14 +94,28 @@ struct RootView: View {
             )
         } detail: {
             NavigationStack(path: $path) {
-                ArticleListView(scope: selection ?? .all, path: $path)
+                ArticleListView(
+                    scope: selection ?? .all,
+                    path: $path,
+                    pendingArticleID: $pendingArticleID
+                )
             }
         }
         .navigationSplitViewStyle(.balanced)
         // Choosing a different feed or category while an article is open would
         // otherwise leave the reader on screen showing something from the old
         // scope.
-        .onChange(of: selection) { path.removeAll() }
+        .onChange(of: selection) { _, selection in
+            // The restore's own assignment, arriving here as if the user had
+            // made it. Consumed rather than ignored, so only the one change it
+            // was set for is let through.
+            if let restoringScope, restoringScope == selection {
+                self.restoringScope = nil
+                return
+            }
+            path.removeAll()
+            environment.readingSession.setScope(selection)
+        }
         // Pane 1 gets out of the way while an article is open and comes back
         // when the reader closes, so reading gets the whole window without the
         // sidebar having to be dismissed by hand.
@@ -90,6 +127,10 @@ struct RootView: View {
         // stack already shows one pane at a time.
         .onChange(of: path) { _, path in
             withAnimation { columnVisibility = path.isEmpty ? .all : .detailOnly }
+            // Written from `path` for the same reason the column visibility is:
+            // every route into and out of the reader moves it, the next-article
+            // button included, and none of them is a single tap to hang this on.
+            environment.readingSession.setOpenArticleID(path.last)
         }
         // The cache has just been emptied — an account removed, or a different
         // one signed in. Pane 3 is showing a snapshot of an article that no
@@ -126,6 +167,9 @@ struct RootView: View {
             // Cache first, so the sidebar is populated before the network is
             // asked for anything.
             await environment.loadFromCache()
+            // After the cache, because the article the reader is being put back
+            // on has to be looked up in it.
+            await restoreSession()
             environment.beginObservingCloudSettings()
             // After the observer, not before: on a device that has just adopted
             // another one's settings, this is what puts the icon it chose on the
@@ -138,5 +182,44 @@ struct RootView: View {
                 await environment.refresh(userInitiated: false)
             }
         }
+    }
+
+    // MARK: - Restoring
+
+    /// Puts back what was on screen when the app last went away.
+    ///
+    /// **This is what Issue 32 was actually asking for.** iOS suspends a
+    /// backgrounded app and kills it whenever it wants the memory, so switching
+    /// to another app and back is a cold launch often enough to matter — and a
+    /// cold launch lands on the launch state, out of the article, with the row
+    /// now marked read and filtered out of the unread list. Every piece of that
+    /// is recoverable: the scope and the article id are written down as they
+    /// change, the scroll offset is in the cache, and opening the article again
+    /// is what makes `ArticleListModel` treat it as sticky.
+    ///
+    /// Order matters and is held by `restoringScope` rather than by luck: the
+    /// selection is assigned first so Pane 2 is pointed at the right scope, and
+    /// the token is what stops that assignment from emptying the stack the last
+    /// line fills.
+    private func restoreSession() async {
+        let session = environment.readingSession.load()
+
+        if let scope = session.scope {
+            restoringScope = scope
+            selection = scope
+        }
+
+        guard let id = session.openArticleID else { return }
+        // The article may have aged out since — retention runs at the end of
+        // every sync — and a reader pushed onto an id that is no longer cached
+        // shows "That article is no longer in the cache" instead of an article.
+        // Forgetting it here means the next launch doesn't try again.
+        // `try?` on a call that already returns an optional flattens, so this is
+        // one test for both "it threw" and "there is no such article".
+        guard (try? await environment.store.article(id: id)) != nil else {
+            environment.readingSession.setOpenArticleID(nil)
+            return
+        }
+        pendingArticleID = id
     }
 }

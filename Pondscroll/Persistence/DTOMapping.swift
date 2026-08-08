@@ -101,6 +101,10 @@ extension Article {
     ///
     /// `extractedHTML` and `aiSummary` also survive, since both cost real work
     /// to regenerate and neither depends on anything the server just sent.
+    ///
+    /// **`readingProgress` survives too, and matters most of the three.** It is
+    /// where the user stopped reading; a sync that reset it would take their
+    /// place away from them, which is the whole defect Issue 32 reported.
     func apply(_ dto: ItemDTO) {
         feedID = dto.feedID
         title = dto.title ?? ""

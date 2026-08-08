@@ -177,6 +177,59 @@ struct ArticleStoreTests {
         #expect(try await store.articles(matching: ArticleQuery(readFilter: .all)).isEmpty)
     }
 
+    // MARK: Reading position
+
+    @Test("A reading position round trips and can be cleared")
+    func readingProgressRoundTrips() async throws {
+        let store = try makeTestStore()
+        try await store.upsert([Sample.item(id: Sample.itemID(1))])
+        #expect(try await store.article(id: Sample.itemID(1))?.readingProgress == nil)
+
+        try await store.setReadingProgress(0.42, id: Sample.itemID(1))
+        #expect(try await store.article(id: Sample.itemID(1))?.readingProgress == 0.42)
+
+        try await store.setReadingProgress(nil, id: Sample.itemID(1))
+        #expect(try await store.article(id: Sample.itemID(1))?.readingProgress == nil)
+    }
+
+    /// This is the value a later launch scrolls to, and there is no second
+    /// chance to sanitise it: one out-of-range fraction stored would send every
+    /// reopen of that article to the wrong place.
+    @Test("A stored position is clamped to 0…1")
+    func readingProgressIsClamped() async throws {
+        let store = try makeTestStore()
+        try await store.upsert([Sample.item(id: Sample.itemID(1))])
+
+        try await store.setReadingProgress(1.8, id: Sample.itemID(1))
+        #expect(try await store.article(id: Sample.itemID(1))?.readingProgress == 1)
+
+        try await store.setReadingProgress(-3, id: Sample.itemID(1))
+        #expect(try await store.article(id: Sample.itemID(1))?.readingProgress == 0)
+    }
+
+    /// The defect Issue 32 reported was losing your place. A sync that reset the
+    /// position would lose it again on a timer, so `Article.apply` leaves it
+    /// alone exactly as it leaves the extraction and the summary alone.
+    @Test("A re-fetch of the same article keeps the reading position")
+    func readingProgressSurvivesUpsert() async throws {
+        let store = try makeTestStore()
+        try await store.upsert([Sample.item(id: Sample.itemID(1), body: "<p>first</p>")])
+        try await store.setReadingProgress(0.6, id: Sample.itemID(1))
+
+        try await store.upsert([Sample.item(id: Sample.itemID(1), body: "<p>updated</p>")])
+
+        let article = try #require(try await store.article(id: Sample.itemID(1)))
+        #expect(article.contentHTML == "<p>updated</p>")
+        #expect(article.readingProgress == 0.6)
+    }
+
+    @Test("A position written for an id that isn't cached is a no-op, not an error")
+    func readingProgressOnUnknownID() async throws {
+        let store = try makeTestStore()
+        try await store.setReadingProgress(0.5, id: Sample.itemID(99))
+        #expect(try await store.article(id: Sample.itemID(99)) == nil)
+    }
+
     // MARK: Diff support
 
     @Test("existingIDs reports only what is cached, in either id form")

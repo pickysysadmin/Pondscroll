@@ -35,7 +35,8 @@ nonisolated struct ArticleGroupTests {
             extractedHTML: nil,
             aiSummary: nil,
             isRead: false,
-            readAt: nil
+            readAt: nil,
+            readingProgress: nil
         )
     }
 

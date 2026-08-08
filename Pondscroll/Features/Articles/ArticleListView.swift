@@ -27,6 +27,13 @@ struct ArticleListView: View {
     /// The detail column's stack. Watched rather than driven: a push is how the
     /// view learns which article became sticky.
     @Binding var path: [String]
+    /// An article a launch restore wants opened, pushed from here and cleared.
+    ///
+    /// Pushed by this view rather than by `RootView` because
+    /// `navigationDestination(for:)` below is what makes a `String` in the path
+    /// mean anything, and it exists only while this view does — see
+    /// `RootView.pendingArticleID`.
+    @Binding var pendingArticleID: String?
 
     @State private var isSearching = false
     @State private var isConfirmingMarkAll = false
@@ -117,6 +124,19 @@ struct ArticleListView: View {
         .task(id: scope) {
             model.setScope(scope)
             await model.load()
+            // After the load, so the row underneath the reader is already there
+            // when it is closed again.
+            //
+            // Here *and* in the `onChange` below, because which one fires
+            // depends on the platform. A phone launches with no selection, so
+            // this view doesn't exist yet when the restore runs and its first
+            // task is what finds the article waiting; an iPad has had the detail
+            // column on screen since launch, so the task has already run with
+            // nothing to push and the change is what arrives.
+            restorePendingArticle()
+        }
+        .onChange(of: pendingArticleID) { _, _ in
+            restorePendingArticle()
         }
         // A sync rewrites the cache underneath this list.
         .task(id: environment.lastSyncedAt) {
@@ -555,7 +575,7 @@ struct ArticleListView: View {
         let isActive = model.readFilter == filter
         return Button {
             guard !isActive else { return }
-            model.readFilter = filter
+            model.setReadFilter(filter)
             Task { await model.load() }
         } label: {
             Image(systemName: systemImage)
@@ -599,6 +619,16 @@ struct ArticleListView: View {
     }
 
     // MARK: - Actions
+
+    /// Pushes the article a launch restore left waiting, once.
+    ///
+    /// Cleared as it is taken, so the two callers above can't push it twice and
+    /// a later scope change can't push it again.
+    private func restorePendingArticle() {
+        guard let pending = pendingArticleID else { return }
+        pendingArticleID = nil
+        path = [pending]
+    }
 
     private func toggleSearch() {
         isSearching.toggle()
