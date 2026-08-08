@@ -78,9 +78,18 @@ nonisolated final class LaunchTests: XCTestCase {
 
         // The header block and the Unread row exist with no account and an empty
         // cache — the sidebar has to render before anything has synced.
-        XCTAssertTrue(app.descendants(matching: .any)["sidebar.host"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["sidebar.syncStatus"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["sidebar.row.all"].exists)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["sidebar.host"].exists,
+            "Pane 1's header has no host row"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["sidebar.syncStatus"].exists,
+            "Pane 1's header has no sync status"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["sidebar.row.all"].exists,
+            "Pane 1 has no Unread row"
+        )
     }
 
     /// Pane 2's bottom bar, on an empty in-memory cache and with no account —
@@ -110,10 +119,22 @@ nonisolated final class LaunchTests: XCTestCase {
         XCTAssertTrue(markAll.waitForExistence(timeout: 5), "Mark all as read is missing")
         XCTAssertFalse(markAll.isEnabled, "Mark all as read should be disabled with nothing unread")
 
-        XCTAssertTrue(app.descendants(matching: .any)["articles.bar.unread"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["articles.bar.all"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["articles.bar.search"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["articles.bar.typography"].exists)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["articles.bar.unread"].exists,
+            "The unread filter is missing from Pane 2's bar"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["articles.bar.all"].exists,
+            "The show-all filter is missing from Pane 2's bar"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["articles.bar.search"].exists,
+            "Search is missing from Pane 2's bar"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["articles.bar.typography"].exists,
+            "Text options are missing from Pane 2's bar"
+        )
     }
 
     /// The search field is a control inside a list row, and Chunk 4 learned that
@@ -163,7 +184,15 @@ nonisolated final class LaunchTests: XCTestCase {
         // One control from each end of the screen, on an empty cache with no
         // account. Everything below the fold has to be scrolled to first — see
         // `scrollTo`.
-        XCTAssertTrue(app.descendants(matching: .any)["settings.account.signIn"].exists)
+        // Named, because this one is load-bearing: the row is drawn only when
+        // `environment.needsAccount`, so its absence used to mean the launch had
+        // adopted a real account out of the device Keychain. That is fixed, but
+        // an empty `XCTAssertTrue failed` here cost a diagnostic run to identify
+        // by elimination.
+        XCTAssertTrue(
+            app.descendants(matching: .any)["settings.account.signIn"].exists,
+            "Settings offers no sign-in row on a launch with no account"
+        )
         XCTAssertTrue(scrollTo("settings.cache.retention", in: app), "The retention picker never appeared")
         XCTAssertTrue(scrollTo("settings.icloud.toggle", in: app), "The iCloud toggle never appeared")
     }
