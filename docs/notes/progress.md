@@ -2014,3 +2014,18 @@ tracking the thumb was verified by hand on the simulator.
 
 457 unit tests green on macOS, both UI targets green on iPhone and Mac, and both platforms build
 clean.
+
+**Follow-up, same day — the line overran the capsule.** At 100% its ends poked out past the
+bubble's outline, which Eric caught with a screenshot. The cause is that the meter sits at the
+*bottom* of the bar, where a capsule's outline has already started curving inwards: `Spacing.small`
+clears the sides at the bar's mid-height and is too wide down there. No literal fixes it either,
+because the inset that fits depends on the corner radius, which is half the bar's height, which
+moves with Dynamic Type. It is now solved from the capsule's own circle at the line's bottom edge —
+`radius - sqrt(radius² - (radius - gap)²)`, plus a point of daylight.
+
+**Masking the overlay with the bar's `Capsule` was the first fix and it was worse.** It fits at
+every size, but it makes the overlay cover the whole bar — and an accessibility element that size
+shadows every button underneath. The UI test failed on `reader.bar.read` being unreachable, and
+`.allowsHitTesting(false)` did not clear it: XCUITest's `isHittable` is an accessibility hit test,
+not a touch one. That the test caught this at all is the argument for having written it, since the
+bar still *looked* perfect in a screenshot.

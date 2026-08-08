@@ -270,11 +270,22 @@ struct ArticleReaderView: View {
     /// costs no vertical space there — the bar is already on screen, and this
     /// uses 3pt of it that were doing nothing.
     ///
-    /// **The horizontal inset is what keeps the glass intact.** The obvious
-    /// spelling is a full-width overlay with `.clipShape(.capsule)` on the bar
-    /// so the line's ends follow the corners — but that puts a clip on a glass
-    /// effect, which renders from what is behind it. Insetting clear of the
-    /// curve means only the meter is ever clipped, by its own capsule.
+    /// **The inset is computed from the capsule, not chosen.** A flat 8pt was
+    /// the first shape and the ends overran the bubble: this low down the
+    /// outline is already curving inwards, so a line that clears the sides at
+    /// the bar's mid-height still pokes out past them here. The inset that fits
+    /// depends on the corner radius, which is half the bar's height, which moves
+    /// with Dynamic Type — any literal is right at one text size and wrong at
+    /// the rest. `halfWidthLost` is that curve solved at the line's own bottom
+    /// edge, which is the widest point it has to fit.
+    ///
+    /// Masking the overlay with the bar's `Capsule` also fits, and was tried:
+    /// it makes the overlay cover the whole bar, and an accessibility element
+    /// that size shadows every button under it in the tree — the UI test failed
+    /// on `reader.bar.read` being unreachable. Staying a 3pt strip avoids the
+    /// problem rather than working around it. Clipping the *bar* is out for a
+    /// different reason: that puts a clip on a glass effect, which renders from
+    /// what is behind it.
     ///
     /// Nothing animates: scroll already arrives at frame rate, and an implicit
     /// animation on top of that only adds lag between the thumb and the line.
@@ -282,29 +293,43 @@ struct ArticleReaderView: View {
     private var progressMeter: some View {
         if let progress = model.scrollProgress {
             GeometryReader { proxy in
+                let radius = proxy.size.height / 2
+                // How far the outline has closed in by the time it reaches the
+                // line's bottom edge, from the circle the capsule's end is.
+                let dy = max(0, radius - Spacing.tight)
+                let halfWidthLost = radius - (radius * radius - dy * dy).squareRoot()
+                // A point of daylight, so the line sits *in* the bubble rather
+                // than touching its outline.
+                let inset = halfWidthLost + 1
+                let available = max(0, proxy.size.width - inset * 2)
+
                 Palette.accent
-                    .frame(width: proxy.size.width * progress)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(width: available * progress, height: 3)
+                    .clipShape(.capsule)
+                    .frame(width: available, height: 3, alignment: .leading)
+                    // Read out as a progress indicator rather than as a bare
+                    // element: where you are in a long article is worth
+                    // announcing, and this is decoration to everything else.
+                    //
+                    // **`.accessibilityRepresentation`, not
+                    // `.accessibilityValue` on the drawing itself.** That was
+                    // the first shape, and on macOS it produced an `Other` with
+                    // the label attached and no value at all — AppKit has no
+                    // `AXValue` to put it in. A real `ProgressView` carries the
+                    // fraction on both platforms because both map it to a
+                    // progress indicator, and none of it is ever drawn.
+                    .accessibilityRepresentation {
+                        ProgressView(value: progress)
+                            .accessibilityLabel("Reading progress")
+                            .accessibilityIdentifier("reader.progress")
+                    }
+                    .padding(.horizontal, inset)
+                    .padding(.bottom, Spacing.tight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
-            .frame(height: 3)
-            .clipShape(.capsule)
-            .padding(.horizontal, Spacing.small)
-            .padding(.bottom, Spacing.tight)
-            // Read out as a progress indicator rather than as a bare element:
-            // where you are in a long article is worth announcing, and this is
-            // a decoration to everything except VoiceOver.
-            //
-            // **`.accessibilityRepresentation`, not `.accessibilityValue` on
-            // the drawing itself.** That was the first shape, and on macOS it
-            // produced an `Other` with the label attached and no value at all —
-            // AppKit has no `AXValue` to put it in. A real `ProgressView`
-            // carries the fraction on both platforms because both map it to a
-            // progress indicator, and nothing of it is ever drawn.
-            .accessibilityRepresentation {
-                ProgressView(value: progress)
-                    .accessibilityLabel("Reading progress")
-                    .accessibilityIdentifier("reader.progress")
-            }
+            // The bar's buttons are underneath: the meter reports, it never
+            // takes a tap.
+            .allowsHitTesting(false)
         }
     }
 

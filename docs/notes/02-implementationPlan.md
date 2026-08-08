@@ -951,6 +951,17 @@ assumption until it is watched.
   `sync` runs from `updateUIView` and the meter reads that value in the body being updated, so
   writing it inline is SwiftUI's "modifying state during view update". A `Task` hop is still far
   ahead of `.atDocumentEnd`.
+- **A flat horizontal inset does not fit the capsule, and no literal can.** The meter sits at the
+  bottom of the bar, where the outline is already curving inwards, so a line that clears the sides
+  at mid-height still overruns them down there — which is what shipped first, at `Spacing.small`.
+  The inset that fits is a function of the corner radius, which is half the bar's height, which
+  moves with Dynamic Type. Solve the capsule's circle at the line's own bottom edge instead:
+  `radius - sqrt(radius² - (radius - gap)²)`, plus a point of daylight.
+- **Masking the overlay with the bar's `Capsule` fits too, and costs more than it looks.** It
+  makes the overlay cover the whole bar, and an accessibility element that size shadows every
+  button under it — the UI test failed on `reader.bar.read` being unreachable, and
+  `.allowsHitTesting(false)` does not fix it because XCUITest's `isHittable` is an accessibility
+  hit test, not a touch one. Keeping the meter a 3pt strip avoids the problem instead.
 
 ---
 
