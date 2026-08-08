@@ -362,6 +362,36 @@ struct AppSettingsTests {
         #expect(AppSettings(storage: storage).retentionPolicy == .never)
     }
 
+    // MARK: - Reading
+
+    @Test("Words per minute defaults to 250 and survives a relaunch")
+    func wordsPerMinutePersists() {
+        let storage = InMemorySettingsStore()
+        #expect(AppSettings(storage: storage).wordsPerMinute == .average)
+        #expect(ReadingSpeed.average.rawValue == 250)
+
+        let settings = AppSettings(storage: storage)
+        settings.wordsPerMinute = .fast
+
+        #expect(storage.double(forKey: AppSettings.Key.wordsPerMinute) == 400)
+        #expect(AppSettings(storage: storage).wordsPerMinute == .fast)
+    }
+
+    @Test("A stored rate no case names is read as the nearest one")
+    func storedReadingSpeedSnapsToNearestCase() {
+        // Nothing local writes a value like this; the mirror can, from another
+        // device's build.
+        let storage = InMemorySettingsStore()
+        storage.setDouble(260, forKey: AppSettings.Key.wordsPerMinute)
+
+        #expect(AppSettings(storage: storage).wordsPerMinute == .average)
+    }
+
+    @Test("Reading speed follows the person, so it is mirrored")
+    func wordsPerMinuteIsSynced() {
+        #expect(AppSettings.Key.synced.contains(AppSettings.Key.wordsPerMinute))
+    }
+
     // MARK: - Supplemental services
 
     @Test("A bare service host gains https, and http is rejected rather than upgraded")

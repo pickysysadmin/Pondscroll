@@ -165,12 +165,28 @@ struct ArticleReaderView: View {
         return article.publishedAt.formatted(date: .long, time: .shortened)
     }
 
-    /// Author and source, or whichever of the two the feed supplied. FreshRSS
-    /// leaves `author` empty for plenty of feeds.
+    /// Author, then the article's length and how long it will take to read.
+    ///
+    /// **The feed's title is deliberately not here.** It is the reader's
+    /// `navigationTitle`, pinned at the top of the screen while this line scrolls
+    /// away with the header — so it was the one fact on the line that is never
+    /// off screen, and the stats are worth more than a second copy of it.
+    ///
+    /// A join of what is present rather than a format string: FreshRSS leaves
+    /// `author` empty for plenty of feeds, and a feed item that is a title and a
+    /// link has no words to count.
     private var byline: String {
         let author = model.article?.author?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let author, !author.isEmpty else { return sourceName }
-        return "\(author) · \(sourceName)"
+        return [author?.isEmpty == false ? author : nil, estimate.displayText]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+    }
+
+    /// Measured from the same `bodyHTML` the document below is built from, in the
+    /// same pass — so a word count in the header costs no extra reload, and the
+    /// full-text toggle's longer text is recounted for free.
+    private var estimate: ReadingEstimate {
+        ReadingEstimate.of(html: model.bodyHTML, speed: settings.wordsPerMinute)
     }
 
     private var sourceName: String {

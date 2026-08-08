@@ -50,6 +50,7 @@ struct SettingsView: View {
         return Form {
             accountSection
             appearanceSection($settings)
+            readingSection($settings)
             cacheSection($settings)
             fullTextSection
             servicesSection
@@ -170,6 +171,26 @@ struct SettingsView: View {
             }
         } header: {
             Text("Appearance")
+        }
+    }
+
+    // MARK: - Reading
+
+    private func readingSection(_ settings: Bindable<AppSettings>) -> some View {
+        Section {
+            // A menu for the same reason the retention picker is one: nine
+            // options is past what segments hold legibly on an iPhone, and every
+            // value here is reachable by a tap that names it.
+            Picker("Words Per Minute", selection: settings.wordsPerMinute) {
+                ForEach(ReadingSpeed.allCases) { speed in
+                    Text(speed.displayName).tag(speed)
+                }
+            }
+            .accessibilityIdentifier("settings.reading.wordsPerMinute")
+        } header: {
+            Text("Reading")
+        } footer: {
+            Text("Sets the rate the reader's estimated read time is calculated at.")
         }
     }
 

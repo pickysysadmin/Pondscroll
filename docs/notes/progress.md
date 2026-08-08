@@ -2029,3 +2029,60 @@ shadows every button underneath. The UI test failed on `reader.bar.read` being u
 `.allowsHitTesting(false)` did not clear it: XCUITest's `isHittable` is an accessibility hit test,
 not a touch one. That the test caught this at all is the argument for having written it, since the
 bar still *looked* perfect in a screenshot.
+
+---
+
+### #26 — Article stats ✅ 2026-08-07
+
+The article's word count and estimated read time in the reader's byline, and a Words Per Minute
+setting under a new **Reading** heading that makes the estimate personal. `ReadingEstimate` and
+`ReadingSpeed` are new in `Features/Articles`; the reader, `AppSettings` and the Settings screen
+are the three places that changed.
+
+The byline now reads `Ada Lovelace · 1,234 words · 5 min read`, and **the feed's title came off
+it**. It is the reader's `navigationTitle`, pinned at the top of the screen while the byline
+scrolls away with the header — so the line was spending width on the one fact that is never off
+screen. `sourceName` is untouched where the toolbar uses it.
+
+**The count costs no extra reload**, which was the thing worth getting right. The header is baked
+into the document, so anything that changes the byline forces a reload — but the count is taken
+from `model.bodyHTML` in the same expression that hands that string to `ReaderDocument.html`, so
+it is known before the document is built. The full-text toggle already changes `documentID`, so
+extracted text is recounted for free and correctly: it is a longer article than the feed's summary.
+
+**The count goes through `ArticlePlainText`, which Chunk 9 wrote for the summarizer.** Counting
+`bodyHTML` directly would count `<div`, `class="wp-block-group"` and every URL in every `href` as
+words — on a modern feed body the markup can outnumber the prose several to one, and the test that
+pins this counts three words in a fragment that has twelve whitespace-separated tokens.
+
+**Minutes round up, with a floor of one.** A 40-word link post is not a "0 min read", and
+truncation calls a 1,200-word article four minutes at 250 wpm when it is nearer five. Ceiling is
+what the WordPress plugin Eric already reads his estimates from does, which is the calibration the
+issue asked to match.
+
+**`ReadingSpeed` is presets, not a free number**, for the reason `RetentionPolicy` gives: every
+value is reachable by a tap that names it. It carries `nearest(toWordsPerMinute:)` even though
+nothing has written the key yet — it is mirrored through iCloud, so another device's build can
+send a rate no case names, and snapping beats resetting someone to the default.
+
+**Reading speed is mirrored.** How fast someone reads is a property of the person, not of the
+machine they picked the article up on. `CloudSettingsStoreTests` counts `Key.synced` deliberately
+and failed until the count went from 9 to 10 — the test doing its job.
+
+**Changing the rate with a reader open reloads the document** and drops the scroll position,
+because the byline is part of the document. Accepted rather than solved: the alternative is
+lifting the stats into native chrome, giving up the scroll-away header Chunk 6 deliberately built,
+for something that happens when someone changes a setting they will change about once.
+
+**The planned UI test was dropped, and the plan was wrong to ask for it.** It said "the same shape
+as the retention picker's test"; the retention picker has no test, because `Menu` does not open
+under XCUITest on macOS and a menu `Picker` is a `Menu`. An iOS-only round trip would pass on one
+machine, which is the trap Issue 25's accessibility value had already sprung. The round trip is
+asserted in `AppSettingsTests` instead.
+
+467 unit tests green on macOS, both UI targets green on iPhone and Mac, and both platforms build
+clean.
+
+**Still owed: an eyeball on the byline itself.** It is drawn by WebKit and nothing in the suite
+reads its text. Driving the Mac build by hand from a script is blocked at the OS — `osascript` is
+refused permission to send keystrokes to the app — so opening an article is the check.

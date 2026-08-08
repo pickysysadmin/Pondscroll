@@ -965,6 +965,115 @@ assumption until it is watched.
 
 ---
 
+### Issue 26 — Article stats
+
+The article's length and how long it will take to read, shown once in the reader, plus the
+Words Per Minute setting that makes the second number personal. The issue asks for both together
+because neither is much use alone: an estimate nobody can calibrate is a number to argue with.
+
+#### Where the numbers go, and what leaves to make room
+
+Into the byline, the smaller grey line under the headline: `Ada Lovelace · 1,234 words · 5 min read`.
+
+**The feed's title comes off that line.** It is already the reader's `navigationTitle`, pinned at
+the top of the screen while the byline scrolls away — so the line was spending its width on the
+one fact that is never off screen. `sourceName` stays where it is in `ArticleReaderView`; only
+`byline` stops reading it.
+
+That leaves the byline as author-plus-stats, either half of which can be missing. It is a join of
+what is present, not a format string: no author gives `1,234 words · 5 min read`, and no words
+gives the author alone. A body of no words at all is the empty-feed-item case that
+`ReaderDocument` already draws as no byline element.
+
+#### The count comes from `ArticlePlainText`, and costs no extra reload
+
+Chunk 9 wrote `ArticlePlainText.from` to strip markup for the summarizer's length pre-check. The
+same stripped text is what a word count has to be taken from — counting `bodyHTML` would count
+`<div`, `class="wp-block"` and every URL in every `href` as words, on articles where the markup
+outweighs the prose.
+
+The stats are built in `ArticleReaderView` from `model.bodyHTML`, which is the same string being
+handed to `ReaderDocument.html` in the same expression. So the header carrying a word count does
+not make the document reload more often than it already does: the count is known before the
+document is built, and it changes only when `bodyHTML` changes — which the full-text toggle
+already signals through `documentID`. Extracted text gets recounted for free, and correctly: it is
+a longer article than the feed's summary was.
+
+**The stripping is not free, and is not cached.** `ArticlePlainText.from` walks the body character
+by character, and this puts it on a view's computed property. Measure before adding anything: it
+runs on a body already in memory, and the reader is already parsing that body in WebKit on the
+same turn.
+
+#### `ReadingEstimate` is a value, in `Features/Articles`
+
+A `nonisolated struct` holding `words` and `minutes`, built by `ReadingEstimate.of(html:speed:)`,
+with the display string on it. Same shape as every other pure piece here: no view can see the
+rounding rule, and a test can.
+
+**Minutes round up, with a floor of one.** A 40-word link post is not a "0 min read", and a
+1,200-word article at 250 wpm is closer to five minutes than to the four that truncation gives.
+Ceiling is also what the WordPress plugin the issue names does, which is the number Eric is
+already calibrated against.
+
+**The word count is grouped for the locale** — `1,234`, via `formatted()`, not string
+interpolation of an `Int`.
+
+#### `ReadingSpeed` is a preset picker, not a free number
+
+Cases at 100 through 500 words per minute, raw value the number itself, `default` at 250 — the
+issue's number, and the same argument `RetentionPolicy` makes: every value is reachable by a tap
+that names it, which is what makes it testable at all. A stepper would be a control whose value a
+UI test can only read by parsing a label.
+
+It carries `nearest(toWordsPerMinute:)` for the same reason `RetentionPolicy` does. Nothing has
+written this key yet, but iCloud means another device's build can send anything at all, and
+snapping beats falling back to the default.
+
+#### Settings
+
+A new **Reading** section, above Cache. One row, the Words Per Minute picker, with a footer saying
+what it affects — the estimate is the only thing in the app that reads it, and that is not
+guessable from the setting's name.
+
+`AppSettings.wordsPerMinute` follows the pattern the other values already have: stored as a
+`Double` under `ca.fizi.Pondscroll.reading.wordsPerMinute` because `SettingsStoring` has no `Int`,
+loaded through `nearest`, and added to `Key.synced` so the mirror carries it. Reading speed is a
+property of the reader, not of the device — it is exactly the kind of value that should follow
+someone to their iPad.
+
+**Changing it while a reader is open reloads the document**, because the byline is baked into the
+document and a changed byline is a changed `Header.identity`. That drops the scroll position. It
+is accepted rather than solved: the alternative is lifting the stats out of the document into
+native chrome, which gives up the scroll-away header that Chunk 6 deliberately built, for a case
+that happens when someone changes a setting they will change approximately once.
+
+#### Tests
+
+- `ReadingEstimateTests`: markup and entities not counted as words, the ceiling and the one-minute
+  floor, an empty body giving no display text, and `nearest` snapping a junk stored value.
+- `AppSettingsTests`: `wordsPerMinute` round-trips through storage, appears in `Key.synced`, and
+  survives a value no case names.
+- `ReaderDocumentTests` needs nothing new — the byline is still one escaped string to it.
+- `CloudSettingsStoreTests` counts `Key.synced` deliberately, so a new key has to be added there by
+  hand. That is the test doing its job, not a test to route around.
+
+**No UI test.** The plan first asked for one in `SettingsRoundTripTests`, "the same shape as the
+retention picker's test" — and the retention picker has no test, for a reason that applies here
+too: `Menu` does not open under XCUITest on macOS, which is this project's standing platform
+difference, and a menu `Picker` is a `Menu`. An iOS-only round trip would be a test that passes on
+one machine, which is exactly what the meter's accessibility value taught in Issue 25. The round
+trip is covered in `AppSettingsTests` instead, where it is the same assertion without the
+simulator.
+
+**As built**, for anything that touches these files later:
+
+- **The byline's stats are not visually verified yet.** Everything under test is green on both
+  platforms, but the line itself is drawn by WebKit and nothing in the suite reads it. Driving the
+  Mac build by hand from a script is blocked at the OS — `osascript` is refused permission to send
+  keystrokes to it — so the check is Eric opening an article.
+
+---
+
 ## Test account
 
 A dedicated FreshRSS user exists for development. Credentials and layout are in **`docs/DEV_INSTANCE.md`**, which is gitignored and untracked — verified via `git check-ignore`. Eric will disable the account and rotate the credentials once the project is done.

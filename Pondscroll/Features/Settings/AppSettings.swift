@@ -262,6 +262,7 @@ final class AppSettings {
         static let theme = "ca.fizi.Pondscroll.appearance.theme"
         static let appIcon = "ca.fizi.Pondscroll.appearance.appIcon"
         static let retentionDays = "ca.fizi.Pondscroll.cache.retentionDays"
+        static let wordsPerMinute = "ca.fizi.Pondscroll.reading.wordsPerMinute"
         static let aiSystemPrompt = "ca.fizi.Pondscroll.ai.systemPrompt"
         static let defaultSource = "ca.fizi.Pondscroll.service.defaultSource"
 
@@ -277,7 +278,7 @@ final class AppSettings {
         /// construction: it isn't a settings key at all.
         static var synced: [String] {
             [fontSize, fontFamily, listFontSize, listFontFamily,
-             theme, appIcon, retentionDays, aiSystemPrompt, defaultSource]
+             theme, appIcon, retentionDays, wordsPerMinute, aiSystemPrompt, defaultSource]
                 + FullTextService.allCases.flatMap { [serviceURL($0), serviceEnabled($0)] }
         }
 
@@ -408,6 +409,23 @@ final class AppSettings {
         }
     }
 
+    // MARK: Reading
+
+    /// The rate the reader's "min read" estimate is calculated at.
+    ///
+    /// Mirrored through iCloud rather than kept per device: how fast someone
+    /// reads is a property of the person, not of the machine they picked the
+    /// article up on.
+    ///
+    /// Stored as a `Double` because `SettingsStoring` has no `Int` — the same
+    /// round trip `retentionPolicy` makes, and the reason `ReadingSpeed`'s raw
+    /// value is the rate itself.
+    var wordsPerMinute: ReadingSpeed = .default {
+        didSet {
+            storage.setDouble(Double(wordsPerMinute.rawValue), forKey: Key.wordsPerMinute)
+        }
+    }
+
     // MARK: Supplemental services
 
     /// Keyed rather than one property per service, so Chunk 8 can iterate
@@ -530,6 +548,9 @@ final class AppSettings {
         if !cloud.cloudHasValue(forKey: Key.retentionDays) {
             storage.setDouble(Double(retentionPolicy.rawValue), forKey: Key.retentionDays)
         }
+        if !cloud.cloudHasValue(forKey: Key.wordsPerMinute) {
+            storage.setDouble(Double(wordsPerMinute.rawValue), forKey: Key.wordsPerMinute)
+        }
         if !cloud.cloudHasValue(forKey: Key.aiSystemPrompt) {
             storage.setString(aiSystemPrompt, forKey: Key.aiSystemPrompt)
         }
@@ -616,6 +637,11 @@ final class AppSettings {
         // silently widening it to the default month.
         if let stored = storage.double(forKey: Key.retentionDays) {
             retentionPolicy = .nearest(toDays: Int(stored.rounded()))
+        }
+        // `nearest` for the reason `RetentionPolicy` uses it: this key is
+        // mirrored, so another device's build can send a rate no case names.
+        if let stored = storage.double(forKey: Key.wordsPerMinute) {
+            wordsPerMinute = .nearest(toWordsPerMinute: Int(stored.rounded()))
         }
         if let stored = storage.string(forKey: Key.aiSystemPrompt) {
             aiSystemPrompt = stored
