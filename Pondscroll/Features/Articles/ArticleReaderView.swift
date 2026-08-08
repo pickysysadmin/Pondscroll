@@ -111,6 +111,17 @@ struct ArticleReaderView: View {
                 bottomBar
             }
         }
+        // Under the pinned toolbar and above the document, which is where Issue
+        // 31's screenshot puts it. An inset rather than an overlay: it takes the
+        // meter's own 3pt from the body instead of covering the first 3pt of it,
+        // and it is the one construction that behaves the same on all three
+        // platforms — the argument this file's header makes for the bottom bar.
+        //
+        // `spacing: 0` because the default is the system's, which would leave a
+        // gap under the toolbar in the placements that draw nothing here.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            topProgressMeter
+        }
         .sheet(isPresented: $isShowingSummary) {
             ArticleSummarySheet()
                 // Same reason `RootView` repeats it: a sheet is hosted
@@ -297,12 +308,57 @@ struct ArticleReaderView: View {
 
     // MARK: Reading progress
 
+    /// The meter's thickness, shared by both placements so they can't drift
+    /// apart — the top one's inset height is this, and the bottom one's strip is
+    /// this, and a reader who moves the setting should see the same line move.
+    private static let progressMeterHeight: CGFloat = 3
+
+    /// Where the meter is drawn, or that it isn't — Issue 31.
+    ///
+    /// **`disabled` is a decision taken here and nowhere lower.** The fraction
+    /// this reads is also what `flushScrollProgress` saves as the reading
+    /// position, so the script has to keep measuring while the meter is off.
+    private var progressPlacement: ReadingProgressPlacement {
+        settings.progressPlacement
+    }
+
+    /// How far through the article the reader is, drawn full width under the
+    /// toolbar.
+    ///
+    /// **None of the bottom meter's geometry applies.** That one is inset to
+    /// clear a glass capsule's curve; this is a band across the whole window
+    /// with no outline to fit inside, so it is a plain leading-aligned fill.
+    ///
+    /// It carries the same accessibility representation, and the two placements
+    /// are exclusive — `reader.progress` is on one element or on none.
+    @ViewBuilder
+    private var topProgressMeter: some View {
+        if progressPlacement == .top, let progress = model.scrollProgress {
+            GeometryReader { proxy in
+                Palette.accent
+                    .frame(width: proxy.size.width * progress)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: Self.progressMeterHeight)
+            // The inset region sits outside the body's own background, so
+            // without this the unfilled part of the track is whatever the window
+            // is rather than the page the article is on.
+            .background(Palette.background)
+            .accessibilityRepresentation {
+                ProgressView(value: progress)
+                    .accessibilityLabel("Reading progress")
+                    .accessibilityIdentifier("reader.progress")
+            }
+        }
+    }
+
     /// How far through the article the reader is, drawn along the bottom inside
     /// edge of the glass capsule.
     ///
-    /// In the bar rather than above the body or under the toolbar because it
-    /// costs no vertical space there — the bar is already on screen, and this
-    /// uses 3pt of it that were doing nothing.
+    /// The placement this shipped as, and the one that costs no vertical space
+    /// at all — the bar is already on screen, and this uses 3pt of it that were
+    /// doing nothing. It stopped being the default in Issue 31 for a reason no
+    /// amount of geometry fixes: nobody is looking down here while reading.
     ///
     /// **The inset is computed from the capsule, not chosen.** A flat 8pt was
     /// the first shape and the ends overran the bubble: this low down the
@@ -325,7 +381,7 @@ struct ArticleReaderView: View {
     /// animation on top of that only adds lag between the thumb and the line.
     @ViewBuilder
     private var progressMeter: some View {
-        if let progress = model.scrollProgress {
+        if progressPlacement == .bottom, let progress = model.scrollProgress {
             GeometryReader { proxy in
                 let radius = proxy.size.height / 2
                 // How far the outline has closed in by the time it reaches the
@@ -338,9 +394,9 @@ struct ArticleReaderView: View {
                 let available = max(0, proxy.size.width - inset * 2)
 
                 Palette.accent
-                    .frame(width: available * progress, height: 3)
+                    .frame(width: available * progress, height: Self.progressMeterHeight)
                     .clipShape(.capsule)
-                    .frame(width: available, height: 3, alignment: .leading)
+                    .frame(width: available, height: Self.progressMeterHeight, alignment: .leading)
                     // Read out as a progress indicator rather than as a bare
                     // element: where you are in a long article is worth
                     // announcing, and this is decoration to everything else.

@@ -25,8 +25,13 @@ nonisolated final class NavigationTests: XCTestCase {
 
     // MARK: - Reading progress
 
-    /// The progress meter is an overlay on the reader's bar, so the thing worth
-    /// pinning is that it costs the bar nothing.
+    /// In the Bottom placement the meter is an overlay on the reader's bar, so
+    /// the thing worth pinning is that it costs the bar nothing.
+    ///
+    /// **The placement is selected rather than assumed.** Issue 31 made Top the
+    /// default, and this test is a claim about the bottom one — leaving it to a
+    /// default would quietly turn it into a test of nothing the day the default
+    /// moved again.
     ///
     /// **Presence is deliberately conditional.** The meter is drawn only when
     /// the document is taller than the viewport, and that is a property of the
@@ -42,6 +47,10 @@ nonisolated final class NavigationTests: XCTestCase {
     func testReadingProgressMeterDoesNotDisplaceTheReadersBar() {
         let app = UITest.launch(UITest.seeded)
         XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(
+            UITest.setProgressPlacement("Bottom", in: app),
+            "Could not put the progress meter on the bar"
+        )
         XCTAssertTrue(UITest.openFirstArticle(in: app), "The reader did not open")
 
         // The overlay sits inside the same capsule as these. `isHittable` rather
@@ -60,29 +69,10 @@ nonisolated final class NavigationTests: XCTestCase {
         let meter = UITest.element("reader.progress", in: app)
         if !meter.waitForExistence(timeout: 5) {
             // A window taller than the article has no progress to report, which
-            // is the common case in a full-height Mac window. Growing the text
-            // is the honest way to make the document scroll without touching
-            // the fixture — and it exercises the reflow path at the same time,
-            // because a font change moves `scrollHeight` without producing a
-            // single scroll event for the script to hear.
+            // is the common case in a full-height Mac window.
             XCTAssertTrue(
-                UITest.openTypography("reader.typography", in: app, expecting: "reader.type.larger"),
-                "Could not open the text options"
-            )
-            // Capped. Every pass costs an accessibility query and a `WKWebView`
-            // restyle, so on a loaded parallel clone an unbounded loop is how a
-            // 25-second test becomes a 78-second one. The range holds far fewer
-            // steps than this; the cap only stops a stuck `isEnabled` from
-            // spinning.
-            let larger = UITest.element("reader.type.larger", in: app)
-            var enlargements = 0
-            while larger.isEnabled, enlargements < 20 {
-                larger.tap()
-                enlargements += 1
-            }
-            XCTAssertTrue(
-                UITest.dismissPopover("reader.type.larger", in: app),
-                "The text options stayed up"
+                UITest.enlargeReaderTextToMaximum(in: app),
+                "Could not grow the reader's text"
             )
         }
         XCTAssertTrue(
@@ -107,6 +97,69 @@ nonisolated final class NavigationTests: XCTestCase {
         default:
             XCTFail("The progress meter carries no value for VoiceOver to read")
         }
+    }
+
+    /// Disabled draws no meter anywhere, and Top draws one above the article —
+    /// Issue 31's other two options.
+    ///
+    /// **The text is grown before either assertion, and that is what makes them
+    /// mean anything.** A missing element proves nothing in a window taller than
+    /// the article, because there would be no meter either way; forcing the
+    /// document past the viewport is what turns "absent" into "suppressed". The
+    /// enlargement is a setting, so it survives the trip back through Settings
+    /// and the second phase inherits a document that still scrolls.
+    ///
+    /// Disabled is checked with one query for both ends: `reader.progress` is
+    /// the identifier for the top band and for the bar's overlay alike.
+    ///
+    /// **Top is pinned by position, not by existence.** The two placements draw
+    /// the same element with the same identifier, so only where it lands tells
+    /// them apart — hence the comparison against the bar rather than a second
+    /// `exists`.
+    @MainActor
+    func testProgressMeterFollowsItsPlacementSetting() {
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(
+            UITest.setProgressPlacement("Disabled", in: app),
+            "Could not turn the progress meter off"
+        )
+        XCTAssertTrue(UITest.openFirstArticle(in: app), "The reader did not open")
+        XCTAssertTrue(
+            UITest.enlargeReaderTextToMaximum(in: app),
+            "Could not grow the reader's text"
+        )
+
+        let meter = UITest.element("reader.progress", in: app)
+        XCTAssertFalse(
+            meter.waitForExistence(timeout: 3),
+            "The progress meter is drawn with the setting turned off"
+        )
+        // The bar it used to sit in is still whole. A disabled meter that took a
+        // control with it would be a worse bug than the one it fixed.
+        let readButton = UITest.element("reader.bar.read", in: app)
+        for identifier in ["reader.bar.read", "reader.bar.share"] {
+            let element = UITest.element(identifier, in: app)
+            XCTAssertTrue(element.exists, "\(identifier) went missing with the meter")
+        }
+
+        // Back out to Pane 2 before Settings: on a phone the gear is Pane 1's,
+        // and the way back to it from an open reader is closing the reader.
+        UITest.closeReader(in: app)
+        XCTAssertTrue(
+            UITest.setProgressPlacement("Top", in: app),
+            "Could not put the progress meter back at the top"
+        )
+        XCTAssertTrue(UITest.openFirstArticle(in: app), "The reader did not reopen")
+        XCTAssertTrue(
+            meter.waitForExistence(timeout: 10),
+            "The article scrolls but the top placement drew no meter"
+        )
+        XCTAssertLessThan(
+            meter.frame.maxY,
+            readButton.frame.minY,
+            "The top placement drew the meter down at the bar"
+        )
     }
 
     // MARK: - The panes

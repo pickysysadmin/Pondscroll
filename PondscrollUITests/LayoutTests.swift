@@ -381,8 +381,12 @@ nonisolated final class LayoutTests: XCTestCase {
             UITest.scrollTo("settings.about.version", in: app),
             "The About section's version row never appeared"
         )
+        // Scrolled to rather than merely queried: a `Form` is lazy, so the row
+        // under the one that stopped the scroll may not exist yet. It read as a
+        // missing build number on the iPad the day Issue 31 added a row above
+        // this section and moved where the scroll came to rest.
         XCTAssertTrue(
-            UITest.element("settings.about.build", in: app).exists,
+            UITest.scrollTo("settings.about.build", in: app),
             "Settings shows a version but no build number"
         )
 

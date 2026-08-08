@@ -2197,3 +2197,61 @@ the round trip needs an eyeball on a real device.
 both platforms build clean. **The Mac UI target could not be run**: the runner fails at
 `Timed out while enabling automation mode` before any test starts, which is the same OS-level
 automation permission that blocked driving the Mac build by hand for #26.
+
+### #31 — Where the progress indicator goes ✅ 2026-08-08
+
+The reading progress meter now has a three-way setting under Reading — **Disabled**, **Top** (the
+new default) and **Bottom** (where it has been since #25) — mirrored through iCloud like every
+other preference about how someone reads.
+
+**The issue's screenshot decided the shape, and the prose alone would have got it wrong.** "Between
+the feed name and the article pane, could be a floating element" reads like an overlay on the
+document; the marked-up region is a band across the full width of the window, under the pinned
+toolbar and above the article's own date line. So Top is a `.safeAreaInset(edge: .top, spacing: 0)`
+— it takes the meter's 3pt from the body instead of covering the first 3pt of it, and it is one
+code path on all three platforms, the argument this file's header already makes for the bottom bar.
+`spacing: 0` is load-bearing: the default is the system's, which would leave a gap under the
+toolbar in the two placements that draw nothing there.
+
+**None of the bottom meter's geometry carried over**, and trying to share it would have been worse
+than writing it twice. That one is inset by a solved capsule curve so its ends don't overrun the
+glass bubble; a full-width band has no outline to fit inside and is a plain leading-aligned fill.
+The only thing they share is `progressMeterHeight`, so a reader who moves the setting sees the same
+line.
+
+**`disabled` hides the view and nothing below it.** The obvious economy — stop injecting the script
+when nobody is looking — would have broken #32 silently: `scrollProgress` is also what
+`flushScrollProgress` saves as the reading position, so turning the meter off would have quietly
+turned off the place-keeping too. The placement is read in `ArticleReaderView` and nowhere lower.
+
+**The default flipping to Top changed what an existing test was watching.**
+`testReadingProgressMeterDoesNotDisplaceTheReadersBar` is a claim about the *bottom* placement, and
+it had been relying on that being the default. It now selects Bottom through the picker, which is
+also what proves the picker works.
+
+Three things the UI tests taught:
+
+- **Setting a placement has to end on Pane 2.** `openSettings` walks back to Pane 1 on a phone to
+  reach the gear, so a helper that stops at `closeSettings` leaves the caller on the sidebar and its
+  next `openFirstArticle` finds no rows. Both new tests failed that way first; `setProgressPlacement`
+  now returns through `openArticleList`.
+- **A negative assertion needs the document to scroll first.** "No `reader.progress` exists" is
+  vacuously true in a window taller than the article, which is the common case on the Mac. The
+  enlargement dance that `#25` wrote inline moved into `UITest.enlargeReaderTextToMaximum` so the
+  Disabled test can borrow it, and the text size is a setting, so it survives the trip back through
+  Settings and the Top half of the test inherits a document that still scrolls.
+- **Top and Bottom draw the same element with the same identifier**, so only position tells them
+  apart — the test compares the meter's `maxY` against the bar's read button rather than asserting
+  it exists twice.
+
+**One unrelated test was fragile and this is what exposed it.**
+`LayoutTests.testVersionIsVisibleInTheSidebarAndInSettings` scrolled to `settings.about.version` and
+then asked whether `settings.about.build` merely `exists`. A `Form` is lazy, so the row under the
+one that stopped the scroll may not be built yet — adding a picker row above the About section
+moved where the scroll came to rest on the iPad and the build number "vanished". It scrolls to that
+row now. Nothing about the version feature was wrong.
+
+500 unit tests green on macOS, 36 UI tests green on iPad, 34 green plus 2 skipped on iPhone, and
+both platforms build clean. **Top has not been looked at on the Mac**: the Mac UI target still
+fails at `Timed out while enabling automation mode`, so the one platform where a safe-area inset
+under a unified toolbar could land differently is the one that needs an eyeball.

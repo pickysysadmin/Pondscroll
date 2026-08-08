@@ -155,6 +155,35 @@ nonisolated enum AppIcon: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+// MARK: - Reading
+
+/// Where the reader draws how far through the article you are — Issue 31.
+///
+/// **`disabled` hides the meter and nothing else.** The same fraction is what
+/// `ArticleReaderModel.flushScrollProgress` saves as the reading position, so
+/// stopping the measurement here would silently take Issue 32's restore with
+/// it. This is read in `ArticleReaderView` when deciding what to draw, and
+/// nowhere else.
+nonisolated enum ReadingProgressPlacement: String, CaseIterable, Identifiable, Sendable {
+    case disabled
+    case top
+    case bottom
+
+    var id: String { rawValue }
+
+    /// Declaration order is picker order, running from no meter to the two
+    /// places one can be — not from the shipped position to the new one.
+    static let `default` = ReadingProgressPlacement.top
+
+    var displayName: String {
+        switch self {
+        case .disabled: "Disabled"
+        case .top: "Top"
+        case .bottom: "Bottom"
+        }
+    }
+}
+
 // MARK: - Supplemental services
 
 /// The remote full-text services Chunk 8 falls back to when local Readability
@@ -263,6 +292,7 @@ final class AppSettings {
         static let appIcon = "ca.fizi.Pondscroll.appearance.appIcon"
         static let retentionDays = "ca.fizi.Pondscroll.cache.retentionDays"
         static let wordsPerMinute = "ca.fizi.Pondscroll.reading.wordsPerMinute"
+        static let progressPlacement = "ca.fizi.Pondscroll.reading.progressPlacement"
         static let aiSystemPrompt = "ca.fizi.Pondscroll.ai.systemPrompt"
         static let defaultSource = "ca.fizi.Pondscroll.service.defaultSource"
 
@@ -278,7 +308,8 @@ final class AppSettings {
         /// construction: it isn't a settings key at all.
         static var synced: [String] {
             [fontSize, fontFamily, listFontSize, listFontFamily,
-             theme, appIcon, retentionDays, wordsPerMinute, aiSystemPrompt, defaultSource]
+             theme, appIcon, retentionDays, wordsPerMinute, progressPlacement,
+             aiSystemPrompt, defaultSource]
                 + FullTextService.allCases.flatMap { [serviceURL($0), serviceEnabled($0)] }
         }
 
@@ -434,6 +465,17 @@ final class AppSettings {
     }
 
     var isWordsPerMinuteDefault: Bool { wordsPerMinute == ReadingSpeed.default }
+
+    /// Where the reader's progress meter is drawn, or that it isn't.
+    ///
+    /// Mirrored for the reason the rate above is: this is a preference about how
+    /// someone reads, and it should follow them to the next device rather than
+    /// be set again on each one.
+    var progressPlacement: ReadingProgressPlacement = .default {
+        didSet {
+            storage.setString(progressPlacement.rawValue, forKey: Key.progressPlacement)
+        }
+    }
 
     func resetWordsPerMinute() {
         wordsPerMinute = ReadingSpeed.default
@@ -658,6 +700,13 @@ final class AppSettings {
         // unchanged.
         if let stored = storage.double(forKey: Key.wordsPerMinute) {
             wordsPerMinute = ReadingSpeed.clamped(Int(stored.rounded()))
+        }
+        // A raw value no case names — a placement some later build offered,
+        // arriving through the mirror — leaves the default where it is, the same
+        // way an unknown theme or app icon does.
+        if let raw = storage.string(forKey: Key.progressPlacement),
+           let stored = ReadingProgressPlacement(rawValue: raw) {
+            progressPlacement = stored
         }
         if let stored = storage.string(forKey: Key.aiSystemPrompt) {
             aiSystemPrompt = stored

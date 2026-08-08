@@ -1139,6 +1139,101 @@ issue is about.
 
 ---
 
+### Issue 31 — Where the progress meter lives
+
+Issue 25 drew the meter along the bottom bar. The issue that follows it says the bottom of the
+screen is not where a reader is looking, and asks for a setting: **Disabled**, **Top** — the new
+default — or **Bottom**, which is what ships today.
+
+The issue's screenshot settles what "top" means, and it is not what the prose alone suggests. The
+red box spans the full width of the screen, immediately under the pinned toolbar row (X · feed name
+· AA) and above the article's own date line. Edge to edge, not inset; a band in the layout, not a
+capsule floating over the text.
+
+#### The measurement does not change
+
+This is the payoff for the split Issue 25 made deliberately: the model produces a fraction, the view
+decides where to draw it. Nothing in `ReaderDocument.progressScript`, `ArticleWebView`, or
+`ArticleReaderModel.scrollProgress` is touched. The whole issue lives in `AppSettings`,
+`SettingsView` and `ArticleReaderView`.
+
+**Disabled hides the view and nothing else.** The obvious economy — stop injecting the script when
+nobody is looking at the meter — would break a feature that has no visible connection to this one.
+`scrollProgress` is also what `flushScrollProgress` writes as the reading position, which is how
+Issue 32 puts the reader back where they were after a relaunch. Turning off the meter must not
+quietly turn off that, so `disabled` is a drawing decision taken in `progressMeter` and the
+measurement keeps running underneath.
+
+#### The setting
+
+`ReadingProgressPlacement`, a `String`-raw enum beside `AppTheme` in `AppSettings.swift` — the
+storage pattern that file already has for a three-way picker, and there is no legacy numeric key to
+preserve here the way `RetentionPolicy` had one.
+
+Mirrored through iCloud, for the same reason `wordsPerMinute` is: where someone wants the meter is a
+fact about the person, not about the device they picked the article up on. That means a new entry in
+`Key.synced`, and `CloudSettingsStoreTests` asserts that list's exact length — the count moves from
+10 to 11 with the key, not later.
+
+A segmented picker in the Reading section, `settings.reading.progressPlacement`, laid out the way
+the two Appearance pickers are: a `Text` above a `labelsHidden` segmented control, because a
+segmented picker in a `Form` hides its own label on iOS. Three short words fit segments on a phone;
+this is not the retention menu's eight-option problem.
+
+#### Drawing the top one
+
+`.safeAreaInset(edge: .top)`, matching the bottom bar's own construction and for the same reason
+given at the top of `ArticleReaderView`: an inset is one code path on all three platforms. It lands
+below the toolbar and above the web view, which is where the screenshot's box is, and it pushes the
+document down by the meter's own height instead of covering the first 3pt of it.
+
+**None of the bottom meter's geometry carries over.** The inset arithmetic there solves the glass
+capsule's curve at the line's bottom edge; a full-width band has no curve to clear, so the top
+variant is a plain leading-aligned fill at the container's width. Sharing a "meter" helper between
+them would mean parameterising away everything they have in common, so the two spellings stay
+separate and small.
+
+The two placements are exclusive, so `reader.progress` is on exactly one element at a time — the
+identifier stays unique without any extra care, and `disabled` puts it on none.
+
+#### Tests
+
+- `AppSettingsTests`: the default is `top`; a placement survives a relaunch; an unrecognized stored
+  raw value leaves the default alone rather than crashing; the key is in `Key.synced`.
+- `CloudSettingsStoreTests`: the synced-key count.
+- UI: with the placement set to Disabled through the picker, no `reader.progress` element exists in
+  the reader. **The negative assertion needs the document to be scrollable first**, or it passes
+  vacuously on a machine where the fixture does not scroll — the enlargement dance
+  `NavigationTests.testReadingProgressMeterDoesNotDisplaceTheReadersBar` already performs is what
+  makes it mean anything, so it moves into `UITest` where both tests can call it.
+- The default flipping to Top changes what that existing bar test is watching. It asserts the meter
+  does not cover the bar's buttons, which is a claim about the *bottom* placement — so it sets the
+  placement to Bottom explicitly rather than relying on a default that no longer selects it.
+
+**Verify on the Mac specifically**, as Issue 25 did: `safeAreaInset(edge: .top)` sits under a
+toolbar whose height and safe area differ on macOS, and every platform difference this project has
+hit showed up there first.
+
+**As built**, for anything that touches these files later:
+
+- **`spacing: 0` on the top inset is not tidiness.** The default spacing is the system's, and it is
+  applied whether or not the inset draws anything — so the two placements that put nothing up there
+  would leave a gap under the toolbar.
+- **A UI helper that opens Settings has to bring the caller back to Pane 2.** `openSettings` walks
+  back to Pane 1 on a phone to reach the gear, so stopping at `closeSettings` strands the next
+  `openFirstArticle` on a sidebar with no rows. `UITest.setProgressPlacement` returns through
+  `openArticleList` for that reason, and any future helper of this shape should.
+- **Adding a row to Settings moves where every scroll below it comes to rest**, and a lazy `Form`
+  does not build the row under the one that stopped the scroll.
+  `LayoutTests.testVersionIsVisibleInTheSidebarAndInSettings` asserted `exists` on the row after the
+  one it scrolled to and started failing on the iPad for that reason alone. Scroll to the row you
+  are asserting on, always — `exists` after a `scrollTo` on its neighbour is not a check, it is a
+  coincidence.
+- **The Mac remains unverified by eye**, because its UI target still cannot be driven. The build is
+  clean and the unit tests pass there; the top band under a unified toolbar has not been looked at.
+
+---
+
 ## Test account
 
 A dedicated FreshRSS user exists for development. Credentials and layout are in **`docs/DEV_INSTANCE.md`**, which is gitignored and untracked — verified via `git check-ignore`. Eric will disable the account and rotate the credentials once the project is done.

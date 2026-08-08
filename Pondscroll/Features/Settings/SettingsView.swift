@@ -55,7 +55,7 @@ struct SettingsView: View {
         return Form {
             accountSection
             appearanceSection($settings)
-            readingSection
+            readingSection($settings)
             cacheSection($settings)
             fullTextSection
             servicesSection
@@ -181,10 +181,19 @@ struct SettingsView: View {
 
     // MARK: - Reading
 
-    /// Takes no `Bindable`, unlike the picker section it replaces: the field
-    /// binds to a draft, and the reset button calls a method. Nothing here
-    /// writes the model through a binding.
-    private var readingSection: some View {
+    /// The rate the reader estimates from, and where it draws how far through an
+    /// article you are.
+    ///
+    /// The placement picker is the one control here that writes the model
+    /// through a binding, which is why the parameter exists at all: the rate's
+    /// field binds to a draft and its reset button calls a method.
+    ///
+    /// **The parameter is `bindable`, not `settings`, unlike every other section
+    /// in this file.** Those sections use nothing but bindings, so shadowing the
+    /// `settings` property costs them nothing. This one also reads plain values
+    /// — `isWordsPerMinuteDefault`, and the rate the draft is seeded from — and
+    /// on a `Bindable` those come back as `Binding`s instead.
+    private func readingSection(_ bindable: Bindable<AppSettings>) -> some View {
         Section {
             // Typed, not picked: the nine presets this replaced could not name
             // the rate someone actually reads at. Held as a draft for the reason
@@ -212,10 +221,27 @@ struct SettingsView: View {
             }
             .disabled(settings.isWordsPerMinuteDefault)
             .accessibilityIdentifier("settings.reading.reset")
+
+            // The Appearance pickers' arrangement, for the reason given there:
+            // a segmented picker in a `Form` hides its own label on iOS, so the
+            // name has to be drawn above the control rather than by it.
+            VStack(alignment: .leading, spacing: Spacing.small) {
+                Text("Progress Indicator")
+                    .foregroundStyle(Palette.primaryText)
+
+                Picker("Progress Indicator", selection: bindable.progressPlacement) {
+                    ForEach(ReadingProgressPlacement.allCases) { placement in
+                        Text(placement.displayName).tag(placement)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("settings.reading.progressPlacement")
+            }
         } header: {
             Text("Reading")
         } footer: {
-            Text("Sets the rate the reader's estimated read time is calculated at. Accepts \(ReadingSpeed.range.lowerBound)–\(ReadingSpeed.range.upperBound); the default is \(ReadingSpeed.default).")
+            Text("Sets the rate the reader's estimated read time is calculated at. Accepts \(ReadingSpeed.range.lowerBound)–\(ReadingSpeed.range.upperBound); the default is \(ReadingSpeed.default). The progress indicator shows how far through an article you are, under the toolbar or along the reader's bar.")
         }
         // The number key pad has no return key and macOS gives a form field none
         // either, so `onSubmit` alone would strand a typed rate — the same gap

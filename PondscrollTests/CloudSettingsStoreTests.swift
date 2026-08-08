@@ -154,11 +154,11 @@ struct CloudSettingsStoreTests {
             let lowered = key.lowercased()
             #expect(!forbidden.contains { lowered.contains($0) }, "Suspicious mirrored key: \(key)")
         }
-        // 10 scalars — two typography pairs, one per configurable pane, plus the
-        // theme, the app icon, retention, reading speed, the AI prompt and the
-        // default extractor — and a URL and a toggle for each service. A new key
-        // has to be added here deliberately.
-        #expect(AppSettings.Key.synced.count == 10 + FullTextService.allCases.count * 2)
+        // 11 scalars — two typography pairs, one per configurable pane, plus the
+        // theme, the app icon, retention, reading speed, the progress meter's
+        // placement, the AI prompt and the default extractor — and a URL and a
+        // toggle for each service. A new key has to be added here deliberately.
+        #expect(AppSettings.Key.synced.count == 11 + FullTextService.allCases.count * 2)
     }
 
     @Test("Saving credentials writes nothing to the key-value store")

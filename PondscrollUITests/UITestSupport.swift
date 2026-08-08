@@ -346,6 +346,61 @@ enum UITest {
             || element("articles.root", in: app).waitForExistence(timeout: 10)
     }
 
+    /// Picks a progress-meter placement by the name on its segment, and leaves
+    /// Pane 2 on screen.
+    ///
+    /// Opening Settings to set this rather than seeding a default: the scratch
+    /// defaults suite is wiped on every launch that doesn't pass
+    /// `keepSettings`, so the picker is the only way in — and driving it is
+    /// worth something on its own, since it is the control the issue asked for.
+    ///
+    /// **It ends on the article list rather than wherever Settings left it.** On
+    /// a phone `openSettings` has to walk back to Pane 1 to reach the gear, so
+    /// closing Settings lands on the sidebar and the caller's next
+    /// `openFirstArticle` finds no rows — which is exactly how both callers
+    /// failed the first time this was written.
+    @discardableResult
+    @MainActor
+    static func setProgressPlacement(_ name: String, in app: XCUIApplication) -> Bool {
+        guard openSettings(in: app),
+              scrollTo("settings.reading.progressPlacement", in: app) else { return false }
+        let segment = element("settings.reading.progressPlacement", in: app)
+            .descendants(matching: .any)[name].firstMatch
+        guard segment.waitForExistence(timeout: 5) else { return false }
+        segment.tap()
+        return closeSettings(in: app) && openArticleList(in: app)
+    }
+
+    /// Grows the reader's text until it can grow no further.
+    ///
+    /// The article has to be taller than the window before anything about the
+    /// progress meter means anything — the fixture body scrolls on an iPhone and
+    /// very often does not in a full-height Mac window, and a meter that is
+    /// correctly absent proves nothing either way. Growing the text through the
+    /// reader's own control is the honest way to force the document past the
+    /// viewport without touching the fixture, and it exercises the reflow path
+    /// at the same time: a font change moves `scrollHeight` without producing a
+    /// single scroll event for the script to hear.
+    ///
+    /// **Capped.** Every pass costs an accessibility query and a `WKWebView`
+    /// restyle, so on a loaded parallel clone an unbounded loop is how a
+    /// 25-second test becomes a 78-second one. The range holds far fewer steps
+    /// than the cap; it only stops a stuck `isEnabled` from spinning.
+    @discardableResult
+    @MainActor
+    static func enlargeReaderTextToMaximum(in app: XCUIApplication) -> Bool {
+        guard openTypography("reader.typography", in: app, expecting: "reader.type.larger") else {
+            return false
+        }
+        let larger = element("reader.type.larger", in: app)
+        var enlargements = 0
+        while larger.isEnabled, enlargements < 20 {
+            larger.tap()
+            enlargements += 1
+        }
+        return dismissPopover("reader.type.larger", in: app)
+    }
+
     // MARK: - Diagnosis
 
     /// Writes a screenshot to `NSTemporaryDirectory()` and returns its path.

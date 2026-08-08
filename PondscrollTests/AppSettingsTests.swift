@@ -449,6 +449,38 @@ struct AppSettingsTests {
         #expect(AppSettings.Key.synced.contains(AppSettings.Key.wordsPerMinute))
     }
 
+    // MARK: - Progress meter placement
+
+    @Test("A fresh install puts the progress meter at the top")
+    func progressPlacementDefaultsToTop() {
+        #expect(AppSettings(storage: InMemorySettingsStore()).progressPlacement == .top)
+        #expect(ReadingProgressPlacement.default == .top)
+    }
+
+    @Test("A chosen placement survives a relaunch")
+    func progressPlacementPersists() {
+        let storage = InMemorySettingsStore()
+        let settings = AppSettings(storage: storage)
+        settings.progressPlacement = .bottom
+
+        #expect(AppSettings(storage: storage).progressPlacement == .bottom)
+    }
+
+    @Test("A placement this build doesn't know leaves the default alone")
+    func unknownProgressPlacementFallsBackToTheDefault() {
+        // What a later build's extra case would look like arriving through the
+        // iCloud mirror. The same shape the theme and app-icon keys have.
+        let storage = InMemorySettingsStore()
+        storage.setString("floating", forKey: AppSettings.Key.progressPlacement)
+
+        #expect(AppSettings(storage: storage).progressPlacement == .top)
+    }
+
+    @Test("Where the meter goes follows the person, so it is mirrored")
+    func progressPlacementIsSynced() {
+        #expect(AppSettings.Key.synced.contains(AppSettings.Key.progressPlacement))
+    }
+
     // MARK: - Supplemental services
 
     @Test("A bare service host gains https, and http is rejected rather than upgraded")
