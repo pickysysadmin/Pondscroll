@@ -269,4 +269,51 @@ struct ArticleReaderModelTests {
         #expect(harness.extractor.calls.isEmpty)
         #expect(harness.model.extractionFailure != nil)
     }
+
+    // MARK: - Reading progress
+
+    /// `nil` is what the meter hides on, and the two ways a document says
+    /// "there is no progress to draw" both have to land there.
+    @Test("Nothing to scroll draws no meter")
+    func unscrollableDocumentsClearTheMeter() throws {
+        let model = try harness().model
+        // Nothing measured yet.
+        #expect(model.scrollProgress == nil)
+
+        model.reportScrollProgress(0.5)
+        #expect(model.scrollProgress == 0.5)
+
+        // The script's sentinel for a document shorter than the viewport.
+        model.reportScrollProgress(-1)
+        #expect(model.scrollProgress == nil)
+
+        model.reportScrollProgress(0.5)
+        model.reportScrollProgress(nil)
+        #expect(model.scrollProgress == nil)
+    }
+
+    /// The value arrives from JavaScript running against a feed's own HTML, and
+    /// a view multiplies a width by it. The script clamps; this clamps again.
+    @Test("The reported fraction is clamped to 0…1")
+    func reportedProgressIsClamped() throws {
+        let model = try harness().model
+
+        model.reportScrollProgress(1.4)
+        #expect(model.scrollProgress == 1)
+
+        model.reportScrollProgress(0)
+        #expect(model.scrollProgress == 0)
+
+        model.reportScrollProgress(1)
+        #expect(model.scrollProgress == 1)
+
+        // A rubber-band overshoot that escaped the script's own clamp reads as
+        // "no meter" rather than as a negative width.
+        model.reportScrollProgress(-0.2)
+        #expect(model.scrollProgress == nil)
+
+        model.reportScrollProgress(0.5)
+        model.reportScrollProgress(.nan)
+        #expect(model.scrollProgress == nil)
+    }
 }

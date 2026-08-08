@@ -202,7 +202,13 @@ struct ArticleReaderView: View {
                 script: ReaderDocument.styleScript(
                     typography: settings.typography,
                     isDark: colorScheme == .dark
-                )
+                ),
+                // `model`, not `self`: the closure outlives this struct — the
+                // coordinator holds it — and the model is app-scoped, built
+                // once in `AppEnvironment`.
+                onProgress: { [model = self.model] value in
+                    model.reportScrollProgress(value)
+                }
             )
             .accessibilityIdentifier("reader.body")
         } else {
@@ -248,10 +254,58 @@ struct ArticleReaderView: View {
         .font(.title3)
         .padding(.horizontal, Spacing.large)
         .glassEffect(.regular, in: .capsule)
+        .overlay(alignment: .bottom) { progressMeter }
         .padding(.horizontal, Spacing.large)
         .padding(.bottom, Spacing.small)
         // No identifier on this container: one here would overwrite every
         // button's, exactly as it did in Pane 2's bar.
+    }
+
+    // MARK: Reading progress
+
+    /// How far through the article the reader is, drawn along the bottom inside
+    /// edge of the glass capsule.
+    ///
+    /// In the bar rather than above the body or under the toolbar because it
+    /// costs no vertical space there — the bar is already on screen, and this
+    /// uses 3pt of it that were doing nothing.
+    ///
+    /// **The horizontal inset is what keeps the glass intact.** The obvious
+    /// spelling is a full-width overlay with `.clipShape(.capsule)` on the bar
+    /// so the line's ends follow the corners — but that puts a clip on a glass
+    /// effect, which renders from what is behind it. Insetting clear of the
+    /// curve means only the meter is ever clipped, by its own capsule.
+    ///
+    /// Nothing animates: scroll already arrives at frame rate, and an implicit
+    /// animation on top of that only adds lag between the thumb and the line.
+    @ViewBuilder
+    private var progressMeter: some View {
+        if let progress = model.scrollProgress {
+            GeometryReader { proxy in
+                Palette.accent
+                    .frame(width: proxy.size.width * progress)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: 3)
+            .clipShape(.capsule)
+            .padding(.horizontal, Spacing.small)
+            .padding(.bottom, Spacing.tight)
+            // Read out as a progress indicator rather than as a bare element:
+            // where you are in a long article is worth announcing, and this is
+            // a decoration to everything except VoiceOver.
+            //
+            // **`.accessibilityRepresentation`, not `.accessibilityValue` on
+            // the drawing itself.** That was the first shape, and on macOS it
+            // produced an `Other` with the label attached and no value at all —
+            // AppKit has no `AXValue` to put it in. A real `ProgressView`
+            // carries the fraction on both platforms because both map it to a
+            // progress indicator, and nothing of it is ever drawn.
+            .accessibilityRepresentation {
+                ProgressView(value: progress)
+                    .accessibilityLabel("Reading progress")
+                    .accessibilityIdentifier("reader.progress")
+            }
+        }
     }
 
     // MARK: Summarize

@@ -262,4 +262,59 @@ nonisolated enum ReaderDocument {
     private static func size(_ points: Double) -> String {
         "\(Int(points.rounded()))px"
     }
+
+    // MARK: - Reading progress
+
+    /// The `WKScriptMessageHandler` name the progress script posts to.
+    ///
+    /// **Read by both sides from here.** If the name in the script and the name
+    /// the web view registers ever drift apart, `messageHandlers.<name>` is
+    /// `undefined`, the JavaScript throws into a console nobody is watching, and
+    /// Swift sees silence — a meter that never moves and no error anywhere.
+    /// Interpolating one constant removes the failure mode rather than testing
+    /// for it.
+    static let progressHandler = "readerProgress"
+
+    /// Reports how far through the document the reader has scrolled, as a
+    /// fraction, whenever that changes.
+    ///
+    /// Injected as a `WKUserScript` rather than written into `html`: a user
+    /// script re-runs on every navigation, so the full-text toggle's reload
+    /// picks it up without the document having to carry it.
+    ///
+    /// **`-1` means there is nothing to scroll**, which `ArticleReaderModel`
+    /// maps to "draw no meter". It can't be `0` or `1`; both of those are
+    /// positions a reader can genuinely be at.
+    ///
+    /// Three details are load-bearing:
+    ///
+    /// - **`requestAnimationFrame` throttling.** A bare `scroll` listener posts
+    ///   once per event, and every one of those crosses into Swift and touches
+    ///   an `@Observable` a view is reading. One per frame is the ceiling.
+    /// - **`ResizeObserver`, not just `scroll`.** `scrollHeight` moves after the
+    ///   document is parsed — images finish loading, and a font-size change
+    ///   reflows the whole article without producing a single scroll event.
+    ///   Without it the fraction goes stale exactly when it's being looked at.
+    /// - **The clamp.** Rubber-banding puts `scrollY` below zero and past the
+    ///   span at either end.
+    static let progressScript = """
+    (function () {
+      var pending = false;
+      function report() {
+        pending = false;
+        var span = document.documentElement.scrollHeight - window.innerHeight;
+        var value = span > 0 ? window.scrollY / span : -1;
+        window.webkit.messageHandlers.\(progressHandler).postMessage(Math.max(-1, Math.min(1, value)));
+      }
+      function schedule() {
+        if (pending) { return; }
+        pending = true;
+        requestAnimationFrame(report);
+      }
+      window.addEventListener('scroll', schedule, { passive: true });
+      window.addEventListener('resize', schedule);
+      new ResizeObserver(schedule).observe(document.body);
+      report();
+    })();
+    """
 }

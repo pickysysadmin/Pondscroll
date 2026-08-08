@@ -1949,3 +1949,68 @@ The `ot` value also diverges: Alkarex suggests the oldest local entry's time, or
 read-including sync's. Both are incremental and depend on remembered state. `now − policy`
 is stateless, so every sync converges on the same set and a gap left by a failed sync heals
 on the next one rather than persisting.
+
+---
+
+### #25 — Reading progress meter ✅ 2026-08-07
+
+A 3pt accent line along the bottom inside edge of the reader's glass capsule, showing how far
+through the article the reader has scrolled. The issue's screenshot marked three candidate
+places and asked for the bar first, because it costs no vertical space; that is where it went.
+
+**The measuring half is JavaScript, and it had to be.** Chunk 6's reader body is a `WKWebView`,
+so there was no scroll offset in Swift at all — `ArticleReaderView`'s own header said as much.
+The obvious route, KVO on `webView.scrollView.contentOffset`, is iOS-only: macOS exposes no
+equivalent scroll view, so it would have meant one code path that works and one that cannot be
+written. A `scroll` listener posting to a `WKScriptMessageHandler` is the same code on both.
+
+It is a `WKUserScript` at `.atDocumentEnd` rather than a line in `ReaderDocument.html`, which
+means the full-text toggle's reload re-runs it for free and the document's identity never has to
+know the meter exists.
+
+**The script does work on macOS, which was the open risk.** Every platform split this project has
+hit showed up there and nowhere else, so it was not safe to assume. Proving it took a detour: the
+fixture article does not scroll in a full-height Mac window, so the meter is correctly absent and
+the check was inconclusive either way. Growing the text to its maximum through the reader's own
+typography control forces the document past the viewport, and the meter appears — which also
+exercises the `ResizeObserver` path, because a font change moves `scrollHeight` without producing
+a single scroll event.
+
+**`.accessibilityValue` on a plain element gives macOS nothing.** The first shape set a label and
+a value on the drawing itself. On iOS that reads correctly; on macOS the accessibility tree
+showed `Other … label: 'Reading progress'` and no value at all — AppKit has no `AXValue` on that
+role to put it in, so VoiceOver would have announced the meter without ever saying where in the
+article it was. `.accessibilityRepresentation { ProgressView(value:) }` fixes it on both, because
+both platforms map a `ProgressView` to a progress indicator; the drawing stays exactly what it
+was and none of the `ProgressView` is ever rendered.
+
+The two platforms then *type* that value differently, and neither is wrong: macOS hands back the
+fraction as a number, iOS formats it as a percentage string. The UI test accepts either, because
+asserting one shape would have passed on this machine and failed on the other for no defect.
+
+**`app.frame` is `(inf, inf, 0, 0)` on macOS.** A frame-containment assertion against it is
+vacuously false, which is how the first version of the UI test failed — on `reader.bar.read`,
+a button that was perfectly fine. `LayoutTests` already had this fenced inside `#if os(iOS)`;
+`isHittable` is the portable spelling and is the better assertion anyway, since "the meter did
+not cover a control" is what actually needed pinning.
+
+**Clearing the meter on reload has to be deferred by a turn.** The reset lives in
+`ArticleWebView.sync`, which is the one place that knows a reload is starting — resetting in
+`ArticleReaderModel.open` instead would need the same line in `toggleFullText` and `extract`, and
+would still leave the gap before `.atDocumentEnd` fires. But `sync` runs from `updateUIView`, and
+the meter reads that value in the very body being updated, so writing it inline is SwiftUI's
+"modifying state during view update". A `Task` hop is still far ahead of the document parsing.
+
+**The horizontal inset is what keeps the glass intact.** The obvious spelling is a full-width
+overlay with `.clipShape(.capsule)` on the bar so the line's ends follow the corners — but that
+puts a clip on a glass effect, which renders from what is behind it. Insetting clear of the curve
+means only the meter is ever clipped, by its own capsule, and the bar is untouched.
+
+**What is deliberately not tested.** The UI test asserts the bar's controls stay hittable and that
+the meter, when present, carries a fraction. It does not assert the line *moves*: driving a
+`WKWebView`'s scroll from XCUITest and reading a value back is the flakiest thing available here.
+The clamp and the `-1` sentinel are pinned in `ArticleReaderModelTests` instead, and the line
+tracking the thumb was verified by hand on the simulator.
+
+457 unit tests green on macOS, both UI targets green on iPhone and Mac, and both platforms build
+clean.

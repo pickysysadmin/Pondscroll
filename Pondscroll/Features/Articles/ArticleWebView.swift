@@ -36,15 +36,44 @@ struct ArticleWebView {
     /// Re-applied whenever it changes, without a reload. Carries the theme as
     /// well as the typography, so a light/dark switch doesn't reload either.
     let script: String
+    /// How far through the document the reader has scrolled, 0…1, or `nil` for
+    /// "nothing to report" — a document shorter than the viewport, or one that
+    /// has just started loading.
+    ///
+    /// A closure rather than a `Binding` because the destination is an
+    /// `@Observable` model the reader already owns, and there is nothing here
+    /// for a binding to write back into.
+    let onProgress: (Double?) -> Void
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var loadedDocumentID: String?
         /// The most recent script, re-applied on `didFinish` in case typography
         /// changed while the document was still parsing — `setProperty` before
         /// `documentElement` exists does nothing.
         var latestScript: String?
         var appliedScript: String?
+        /// Reassigned on every `sync`, not captured once in `makeCoordinator`:
+        /// the representable is a struct SwiftUI rebuilds on each update, so a
+        /// closure kept from the first one goes stale.
+        ///
+        /// **Whatever this captures must not be the web view.**
+        /// `WKUserContentController` retains its message handlers strongly and
+        /// the configuration is retained by the web view, so a handler that
+        /// holds the web view back closes the cycle — one leaked `WKWebView`,
+        /// with its whole document, per article opened.
+        var onProgress: ((Double?) -> Void)?
+
+        func userContentController(
+            _ controller: WKUserContentController,
+            didReceive message: WKScriptMessage
+        ) {
+            guard message.name == ReaderDocument.progressHandler else { return }
+            // `postMessage` hands over an `NSNumber` for a JS number. Anything
+            // else means the document sent something the script didn't write.
+            guard let value = message.body as? Double else { return }
+            onProgress?(value)
+        }
 
         /// The `async` form of the decision handler rather than the
         /// completion-handler one: WebKit annotates that block
@@ -93,6 +122,25 @@ struct ArticleWebView {
         configuration.allowsInlineMediaPlayback = true
         #endif
 
+        // The reading progress meter's measuring half.
+        //
+        // A `WKUserScript` rather than a line in `ReaderDocument.html`, because
+        // a user script re-runs on every navigation — so the full-text toggle's
+        // reload gets it back without the document carrying it and without
+        // `documentID` having to know this exists.
+        //
+        // JavaScript rather than KVO on `scrollView.contentOffset`: that scroll
+        // view is iOS-only, macOS exposes no equivalent, and this file's whole
+        // reason for existing is one code path for both.
+        configuration.userContentController.addUserScript(
+            WKUserScript(
+                source: ReaderDocument.progressScript,
+                injectionTime: .atDocumentEnd,
+                forMainFrameOnly: true
+            )
+        )
+        configuration.userContentController.add(coordinator, name: ReaderDocument.progressHandler)
+
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = coordinator
         // Off deliberately: a horizontal swipe belongs to the navigation stack's
@@ -119,12 +167,25 @@ struct ArticleWebView {
         #endif
 
         coordinator.latestScript = script
+        coordinator.onProgress = onProgress
 
         guard coordinator.loadedDocumentID == documentID else {
             coordinator.loadedDocumentID = documentID
             // `html` already carries the current typography inline, so the first
             // paint is correct without waiting for the script.
             coordinator.appliedScript = script
+            // Blanked here rather than in the model's `open`, because this is
+            // the one place that knows a reload is starting. The progress
+            // script can't report until `.atDocumentEnd`, and without this the
+            // meter holds the last article's position across that gap.
+            //
+            // **Deferred, not written inline.** `sync` runs from
+            // `updateUIView`, and the meter reads this value in the very body
+            // being updated — writing it here is SwiftUI's "modifying state
+            // during view update". A hop to the next turn is still far ahead of
+            // `.atDocumentEnd`, so nothing races.
+            let onProgress = onProgress
+            Task { onProgress(nil) }
             webView.loadHTMLString(html, baseURL: baseURL)
             return
         }

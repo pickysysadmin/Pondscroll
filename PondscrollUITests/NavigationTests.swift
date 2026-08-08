@@ -23,6 +23,83 @@ nonisolated final class NavigationTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    // MARK: - Reading progress
+
+    /// The progress meter is an overlay on the reader's bar, so the thing worth
+    /// pinning is that it costs the bar nothing.
+    ///
+    /// **Presence is deliberately conditional.** The meter is drawn only when
+    /// the document is taller than the viewport, and that is a property of the
+    /// window rather than of the article: the fixture body scrolls on an iPhone
+    /// and very often does not in a full-height Mac window. A test that
+    /// required it would fail on the machine where the behaviour is correct.
+    ///
+    /// **Movement is not asserted either.** Driving a `WKWebView`'s scroll from
+    /// XCUITest and reading a value back is the flakiest thing available here;
+    /// the clamp and the sentinel are pinned in `ArticleReaderModelTests`, and
+    /// that the line tracks the thumb is verified by hand.
+    @MainActor
+    func testReadingProgressMeterDoesNotDisplaceTheReadersBar() {
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.openFirstArticle(in: app), "The reader did not open")
+
+        // The overlay sits inside the same capsule as these. `isHittable` rather
+        // than a frame check: it is what "the meter did not cover a control"
+        // actually means, and it is the one that works on the Mac — `app.frame`
+        // there is `(inf, inf, 0, 0)`, which contains nothing.
+        for identifier in ["reader.bar.read", "reader.bar.fullText", "reader.bar.share"] {
+            let element = UITest.element(identifier, in: app)
+            XCTAssertTrue(element.exists, "\(identifier) went missing under the progress meter")
+            XCTAssertTrue(
+                element.isHittable,
+                "\(identifier) is unreachable under the progress meter — frame \(element.frame)"
+            )
+        }
+
+        let meter = UITest.element("reader.progress", in: app)
+        if !meter.waitForExistence(timeout: 5) {
+            // A window taller than the article has no progress to report, which
+            // is the common case in a full-height Mac window. Growing the text
+            // is the honest way to make the document scroll without touching
+            // the fixture — and it exercises the reflow path at the same time,
+            // because a font change moves `scrollHeight` without producing a
+            // single scroll event for the script to hear.
+            XCTAssertTrue(
+                UITest.openTypography("reader.typography", in: app, expecting: "reader.type.larger"),
+                "Could not open the text options"
+            )
+            let larger = UITest.element("reader.type.larger", in: app)
+            while larger.isEnabled { larger.tap() }
+            XCTAssertTrue(
+                UITest.dismissPopover("reader.type.larger", in: app),
+                "The text options stayed up"
+            )
+        }
+        XCTAssertTrue(
+            meter.waitForExistence(timeout: 5),
+            "The article scrolls but no progress meter was reported"
+        )
+        // It reports a position rather than being a bare decoration — the whole
+        // reason it is an accessibility element and not `.accessibilityHidden`.
+        //
+        // The two platforms type that value differently and neither is wrong:
+        // macOS hands back the `ProgressView`'s fraction as a number, iOS
+        // formats it as a percentage string. Asserting either shape would pass
+        // on one machine and fail on the other for no defect at all.
+        switch meter.value {
+        case let text as String:
+            XCTAssertFalse(text.isEmpty, "The progress meter reports an empty value")
+        case let number as NSNumber:
+            XCTAssertTrue(
+                (0...1).contains(number.doubleValue),
+                "The progress meter reports \(number), which is not a fraction"
+            )
+        default:
+            XCTFail("The progress meter carries no value for VoiceOver to read")
+        }
+    }
+
     // MARK: - The panes
 
     /// Pane 1 → Pane 2 → Pane 3 → back, on whichever shape this platform is.

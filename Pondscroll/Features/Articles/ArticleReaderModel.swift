@@ -41,6 +41,18 @@ final class ArticleReaderModel {
     /// perfectly readable.
     private(set) var extractionFailure: String?
 
+    /// How far through the body the reader has scrolled, 0…1.
+    ///
+    /// **`nil` means "don't draw a meter"** — either nothing has been measured
+    /// yet, or the document is shorter than the viewport and there is no
+    /// progress to make. A `Double` alone couldn't say that: `0` and `1` are
+    /// both positions a reader can genuinely be at.
+    ///
+    /// Written by `ArticleWebView`'s script message handler, which is the only
+    /// thing that can see a `WKWebView`'s scroll offset on both platforms — see
+    /// `ReaderDocument.progressScript`.
+    private(set) var scrollProgress: Double?
+
     /// Same guard as `ArticleListModel.load()`. The next-article button can
     /// retrigger `open(_:)` faster than the store answers, and the completion
     /// order isn't the order the calls were made in.
@@ -92,6 +104,24 @@ final class ArticleReaderModel {
             guard token == loadToken else { return }
             failure = error.localizedDescription
         }
+    }
+
+    // MARK: - Reading progress
+
+    /// Takes what the document reported, or `nil` to blank the meter.
+    ///
+    /// The script already clamps, and this clamps again: the value arrives from
+    /// JavaScript running against a feed's own HTML, and a view that multiplies
+    /// a width by it should never be handed something outside 0…1.
+    ///
+    /// Anything negative — the script's `-1` for an unscrollable document, or a
+    /// rubber-band overshoot that escaped the clamp — blanks it.
+    func reportScrollProgress(_ value: Double?) {
+        guard let value, value >= 0, value.isFinite else {
+            scrollProgress = nil
+            return
+        }
+        scrollProgress = min(1, value)
     }
 
     // MARK: - Full text

@@ -214,4 +214,34 @@ struct ReaderDocumentTests {
         #expect(document.contains("max-width: 100%"))
         #expect(document.contains("width=device-width"))
     }
+
+    // MARK: - Reading progress
+
+    @Test("The progress script posts to the handler the web view registers")
+    func progressScriptUsesTheRegisteredHandlerName() {
+        // Thin, but it is the assertion that survives a rename. A name that
+        // disagrees with `add(_:name:)` makes `messageHandlers.<name>`
+        // undefined: the JavaScript throws into a console nobody is watching
+        // and Swift sees silence, so the meter simply never moves and nothing
+        // anywhere reports a failure.
+        #expect(ReaderDocument.progressScript.contains(
+            "window.webkit.messageHandlers.\(ReaderDocument.progressHandler).postMessage"
+        ))
+    }
+
+    @Test("The progress script throttles, watches for reflow, and clamps")
+    func progressScriptGuardsTheThreeWaysItGoesWrong() {
+        let script = ReaderDocument.progressScript
+        // One message per frame, not one per scroll event — each one crosses
+        // into Swift and touches an `@Observable` a view is reading.
+        #expect(script.contains("requestAnimationFrame"))
+        // `scrollHeight` moves without a scroll event: images finish loading,
+        // and a font-size change reflows the whole article.
+        #expect(script.contains("ResizeObserver"))
+        // Rubber-banding overshoots both ends.
+        #expect(script.contains("Math.max(-1, Math.min(1, value))"))
+        // The sentinel for a document shorter than the viewport. It cannot be
+        // 0 or 1; both are positions a reader can genuinely be at.
+        #expect(script.contains("span > 0 ? window.scrollY / span : -1"))
+    }
 }

@@ -931,6 +931,27 @@ there and nowhere else — `Menu` opening on both simulators and never on macOS 
 example. The script is the same script, but "scrolling posts events on macOS WebKit" is an
 assumption until it is watched.
 
+**As built**, for anything that touches these files later:
+
+- **The script does work on macOS.** Proving it needed a detour: the fixture article does not
+  scroll in a full-height Mac window, so the meter is correctly absent there and the check says
+  nothing either way. Growing the text to its maximum through the reader's own typography control
+  forces the document past the viewport — and doubles as the `ResizeObserver` test, since a font
+  change moves `scrollHeight` without producing a scroll event.
+- **`.accessibilityValue` on a plain element gives macOS no value at all.** The label survives and
+  the value is dropped, because AppKit's `Other` role has no `AXValue` to put it in — VoiceOver
+  would announce the meter without ever saying where in the article it was.
+  `.accessibilityRepresentation { ProgressView(value:) }` is the fix and works on both platforms.
+  They then *type* the value differently, and neither is wrong: macOS returns the fraction as a
+  number, iOS as a percentage string. A test that assumes one shape passes on one machine only.
+- **`app.frame` is `(inf, inf, 0, 0)` on macOS**, so `app.frame.contains(element.frame)` is
+  vacuously false there. `LayoutTests` already fences its copy inside `#if os(iOS)`. `isHittable`
+  is the portable spelling, and for this test it is the better assertion anyway.
+- **The reload reset has to be deferred by a turn.** It belongs in `ArticleWebView.sync`, but
+  `sync` runs from `updateUIView` and the meter reads that value in the body being updated, so
+  writing it inline is SwiftUI's "modifying state during view update". A `Task` hop is still far
+  ahead of `.atDocumentEnd`.
+
 ---
 
 ## Test account
