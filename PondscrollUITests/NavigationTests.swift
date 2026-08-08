@@ -137,7 +137,6 @@ nonisolated final class NavigationTests: XCTestCase {
         )
         // The bar it used to sit in is still whole. A disabled meter that took a
         // control with it would be a worse bug than the one it fixed.
-        let readButton = UITest.element("reader.bar.read", in: app)
         for identifier in ["reader.bar.read", "reader.bar.share"] {
             let element = UITest.element(identifier, in: app)
             XCTAssertTrue(element.exists, "\(identifier) went missing with the meter")
@@ -155,11 +154,18 @@ nonisolated final class NavigationTests: XCTestCase {
             meter.waitForExistence(timeout: 10),
             "The article scrolls but the top placement drew no meter"
         )
+        // iOS only, and not for want of trying on the Mac: AppKit reports this
+        // element's frame as `(inf, inf, 0, 0)` — the same nothing `app.frame`
+        // gives there, and the reason `LayoutTests` fences its own frame check —
+        // so the comparison is vacuous rather than wrong. What macOS still
+        // asserts is the pair above it: none when disabled, one when not.
+        #if os(iOS)
         XCTAssertLessThan(
             meter.frame.maxY,
-            readButton.frame.minY,
+            UITest.element("reader.bar.read", in: app).frame.minY,
             "The top placement drew the meter down at the bar"
         )
+        #endif
     }
 
     // MARK: - The panes

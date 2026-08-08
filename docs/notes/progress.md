@@ -2251,7 +2251,21 @@ one that stopped the scroll may not be built yet — adding a picker row above t
 moved where the scroll came to rest on the iPad and the build number "vanished". It scrolls to that
 row now. Nothing about the version feature was wrong.
 
-500 unit tests green on macOS, 36 UI tests green on iPad, 34 green plus 2 skipped on iPhone, and
-both platforms build clean. **Top has not been looked at on the Mac**: the Mac UI target still
-fails at `Timed out while enabling automation mode`, so the one platform where a safe-area inset
-under a unified toolbar could land differently is the one that needs an eyeball.
+**The Mac UI target ran, for the first time since #26.** It needs someone signed in at the machine
+— the `Timed out while enabling automation mode` failure that has blocked it is the OS asking for
+an automation permission nobody was there to grant. Worth remembering the next time it "can't be
+run": the answer may be to ask Eric to be present rather than to skip the platform.
+
+Running it found the one real defect in this issue. **`meter.frame` is `(inf, inf, 0, 0)` on
+macOS** — the same nothing `app.frame` gives there — so the assertion that Top lands above the bar
+was not merely unhelpful on the Mac, it failed. It is fenced to iOS now, the way `LayoutTests`
+fences its own frame check, and macOS keeps the pair either side of it: no meter when disabled, one
+when not.
+
+**Top was then looked at on the Mac with a screenshot**, taken by scrolling the document in a
+throwaway run of the same test and dumping `XCUIScreen`: the accent band spans the full window width
+directly under the unified toolbar, above the article, with the body scrolling beneath it. That is
+what the issue's iPhone screenshot asked for, on the platform whose toolbar is built differently.
+
+500 unit tests green on macOS, 36 UI tests green on iPad, 34 green plus 2 skipped on iPhone, 31
+green plus 4 skipped on the Mac, and both platforms build clean.

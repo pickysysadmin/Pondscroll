@@ -1229,8 +1229,13 @@ hit showed up there first.
   one it scrolled to and started failing on the iPad for that reason alone. Scroll to the row you
   are asserting on, always — `exists` after a `scrollTo` on its neighbour is not a check, it is a
   coincidence.
-- **The Mac remains unverified by eye**, because its UI target still cannot be driven. The build is
-  clean and the unit tests pass there; the top band under a unified toolbar has not been looked at.
+- **`XCUIElement.frame` is `(inf, inf, 0, 0)` for this element on macOS**, the same nothing
+  `app.frame` gives there. A position check is the only way to tell Top from Bottom — they draw the
+  same identifier — so that assertion is fenced to iOS, and the Mac asserts presence and absence
+  instead. Fence a frame comparison from the start rather than discovering it in a Mac run.
+- **The Mac UI target can be run after all**, and it caught the above. It needs someone signed in
+  at the machine: `Timed out while enabling automation mode` is the OS asking for a permission
+  nobody is there to grant, not a dead end. Ask before writing the platform off.
 
 ---
 
