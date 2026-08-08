@@ -418,12 +418,25 @@ final class AppSettings {
     /// article up on.
     ///
     /// Stored as a `Double` because `SettingsStoring` has no `Int` — the same
-    /// round trip `retentionPolicy` makes, and the reason `ReadingSpeed`'s raw
-    /// value is the rate itself.
-    var wordsPerMinute: ReadingSpeed = .default {
+    /// round trip `retentionPolicy` makes.
+    ///
+    /// **Clamped on the way in, so no out-of-range rate can be held.** The
+    /// settings field already refuses to commit one, but this is a `var` any
+    /// caller can assign and a value iCloud can deliver, so the invariant is
+    /// kept here rather than at the callers. Assigning inside `didSet` does not
+    /// re-enter it, so the write below always sees the clamped number.
+    var wordsPerMinute: Int = ReadingSpeed.default {
         didSet {
-            storage.setDouble(Double(wordsPerMinute.rawValue), forKey: Key.wordsPerMinute)
+            let clamped = ReadingSpeed.clamped(wordsPerMinute)
+            if clamped != wordsPerMinute { wordsPerMinute = clamped }
+            storage.setDouble(Double(wordsPerMinute), forKey: Key.wordsPerMinute)
         }
+    }
+
+    var isWordsPerMinuteDefault: Bool { wordsPerMinute == ReadingSpeed.default }
+
+    func resetWordsPerMinute() {
+        wordsPerMinute = ReadingSpeed.default
     }
 
     // MARK: Supplemental services
@@ -549,7 +562,7 @@ final class AppSettings {
             storage.setDouble(Double(retentionPolicy.rawValue), forKey: Key.retentionDays)
         }
         if !cloud.cloudHasValue(forKey: Key.wordsPerMinute) {
-            storage.setDouble(Double(wordsPerMinute.rawValue), forKey: Key.wordsPerMinute)
+            storage.setDouble(Double(wordsPerMinute), forKey: Key.wordsPerMinute)
         }
         if !cloud.cloudHasValue(forKey: Key.aiSystemPrompt) {
             storage.setString(aiSystemPrompt, forKey: Key.aiSystemPrompt)
@@ -638,10 +651,13 @@ final class AppSettings {
         if let stored = storage.double(forKey: Key.retentionDays) {
             retentionPolicy = .nearest(toDays: Int(stored.rounded()))
         }
-        // `nearest` for the reason `RetentionPolicy` uses it: this key is
-        // mirrored, so another device's build can send a rate no case names.
+        // Clamped, not snapped to a preset: this key held one of nine fixed
+        // rates before the field existed, and every one of them is inside the
+        // range the field accepts — so an existing install, and a device still
+        // mirroring in one of those numbers, both land on their own value
+        // unchanged.
         if let stored = storage.double(forKey: Key.wordsPerMinute) {
-            wordsPerMinute = .nearest(toWordsPerMinute: Int(stored.rounded()))
+            wordsPerMinute = ReadingSpeed.clamped(Int(stored.rounded()))
         }
         if let stored = storage.string(forKey: Key.aiSystemPrompt) {
             aiSystemPrompt = stored

@@ -7,52 +7,38 @@ import Foundation
 
 /// How fast the reader reads, in words per minute.
 ///
-/// **The raw value is the rate**, the way `RetentionPolicy`'s is its day count —
-/// so the arithmetic reads as itself and the stored `Double` is the number the
-/// picker names.
+/// A free number rather than the preset list this replaced. The presets existed
+/// because a *stepper's* value can only be read back by parsing a label, which
+/// this project has twice found to be an empty assertion on macOS — but a text
+/// field does not have that problem. Its value is its text, so every rate in the
+/// range is both typeable and assertable.
 ///
-/// Presets rather than a free number, for the reason the retention picker gives:
-/// every value is reachable by a tap that names it. A stepper's value can only
-/// be read back by parsing a label, which is the assertion this project has
-/// twice found to be empty on macOS.
+/// A namespace, not a type: the rate is an `Int` everywhere it is used, and
+/// wrapping one integer in a struct would buy nothing but conversions. What is
+/// shared is the range and the clamp, so those live here.
 ///
 /// `nonisolated` because `ReadingEstimate` is, and the module defaults to
 /// `@MainActor` isolation.
-nonisolated enum ReadingSpeed: Int, CaseIterable, Identifiable, Sendable {
-    case slow = 100
-    case relaxed = 150
-    case steady = 200
-    case average = 250
-    case brisk = 300
-    case quick = 350
-    case fast = 400
-    case veryFast = 450
-    case rapid = 500
-
-    var id: Int { rawValue }
+nonisolated enum ReadingSpeed {
 
     /// The number the WordPress plugin Eric already reads his own estimates
     /// from, so the app's numbers start where his expectations are.
-    static let `default` = ReadingSpeed.average
+    static let `default` = 250
 
-    var displayName: String { "\(rawValue) wpm" }
+    /// Zero would divide by zero in `ReadingEstimate.of`; the ceiling is the
+    /// three digits the field accepts. Anyone reading past 999 wpm is not
+    /// waiting on a "min read" estimate either way.
+    static let range = 1...999
 
-    /// Maps any stored number onto a case.
+    /// Pulls any number into `range`.
     ///
-    /// Nothing has written this key yet, so there is no legacy value to migrate
-    /// — but the key is mirrored through iCloud, which means another device's
-    /// build can send a rate no case here names. Snapping to the nearest keeps
-    /// someone's 275 at 300 instead of silently resetting them to the default.
-    static func nearest(toWordsPerMinute rate: Int) -> ReadingSpeed {
-        if let exact = ReadingSpeed(rawValue: rate) { return exact }
-        // Ties go to the faster rate, which is the smaller estimate. Neither
-        // direction is wrong at a 50-wpm tie; this is a coin toss spelled out
-        // so it can't vary by platform.
-        return allCases.min { lhs, rhs in
-            let left = abs(lhs.rawValue - rate)
-            let right = abs(rhs.rawValue - rate)
-            return left == right ? lhs.rawValue > rhs.rawValue : left < right
-        } ?? .default
+    /// Every path that can introduce a rate goes through this: typed text, a
+    /// value loaded from storage, and a value mirrored in from another device.
+    /// That last one is why it cannot live in the view — a build with a
+    /// different range can push its own number through iCloud, and clamping
+    /// keeps that at the nearest end rather than resetting to the default.
+    static func clamped(_ rate: Int) -> Int {
+        min(max(rate, range.lowerBound), range.upperBound)
     }
 }
 
@@ -76,13 +62,17 @@ nonisolated struct ReadingEstimate: Equatable, Sendable {
     /// "0 min read", and truncation would call a 1,200-word article four minutes
     /// at 250 wpm when it is nearer five. Ceiling is also what the WordPress
     /// plugin the issue names does.
-    static func of(html: String, speed: ReadingSpeed) -> ReadingEstimate {
+    static func of(html: String, speed: Int) -> ReadingEstimate {
         let words = ArticlePlainText.from(html)
             .split(whereSeparator: \.isWhitespace)
             .count
         guard words > 0 else { return ReadingEstimate(words: 0, minutes: 0) }
 
-        let minutes = (words + speed.rawValue - 1) / speed.rawValue
+        // Clamped again here rather than trusted. `AppSettings` cannot hold an
+        // out-of-range rate, but this is a `static` anyone can call, and a zero
+        // reaching the division below would trap.
+        let rate = ReadingSpeed.clamped(speed)
+        let minutes = (words + rate - 1) / rate
         return ReadingEstimate(words: words, minutes: max(1, minutes))
     }
 

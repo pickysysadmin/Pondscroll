@@ -24,7 +24,7 @@ struct ReadingEstimateTests {
         let html = """
         <div class="wp-block-group"><p>One <a href="https://example.com/a/b">two</a> three.</p></div>
         """
-        #expect(ReadingEstimate.of(html: html, speed: .average).words == 3)
+        #expect(ReadingEstimate.of(html: html, speed: 250).words == 3)
     }
 
     @Test("Entities and block boundaries resolve before the count")
@@ -32,32 +32,32 @@ struct ReadingEstimateTests {
         // `</p><p>` welds two sentences into one word without the block-boundary
         // break, and `&amp;` would count as a word of its own undecoded.
         let html = "<p>Salt &amp; pepper</p><p>Bread</p>"
-        #expect(ReadingEstimate.of(html: html, speed: .average).words == 4)
+        #expect(ReadingEstimate.of(html: html, speed: 250).words == 4)
     }
 
     // MARK: - Minutes
 
     @Test("Minutes round up, and a short post is never a zero-minute read")
     func minutesRoundUp() {
-        let short = ReadingEstimate.of(html: words(40), speed: .average)
+        let short = ReadingEstimate.of(html: words(40), speed: 250)
         #expect(short.minutes == 1)
 
         // 1,200 at 250 is 4.8 — nearer five minutes than the four truncation
         // gives.
-        let long = ReadingEstimate.of(html: words(1_200), speed: .average)
+        let long = ReadingEstimate.of(html: words(1_200), speed: 250)
         #expect(long.minutes == 5)
 
         // An exact multiple doesn't gain a spurious minute.
-        let exact = ReadingEstimate.of(html: words(500), speed: .average)
+        let exact = ReadingEstimate.of(html: words(500), speed: 250)
         #expect(exact.minutes == 2)
     }
 
     @Test("A faster rate is a shorter estimate of the same article")
     func speedChangesTheEstimate() {
         let html = words(1_000)
-        #expect(ReadingEstimate.of(html: html, speed: .slow).minutes == 10)
-        #expect(ReadingEstimate.of(html: html, speed: .average).minutes == 4)
-        #expect(ReadingEstimate.of(html: html, speed: .rapid).minutes == 2)
+        #expect(ReadingEstimate.of(html: html, speed: 100).minutes == 10)
+        #expect(ReadingEstimate.of(html: html, speed: 250).minutes == 4)
+        #expect(ReadingEstimate.of(html: html, speed: 500).minutes == 2)
     }
 
     // MARK: - Display
@@ -66,7 +66,7 @@ struct ReadingEstimateTests {
     func emptyBodyHasNoDisplayText() {
         // A feed item that is a title and a link. The byline joins on this being
         // nil, so an empty string here would leave a dangling separator.
-        let estimate = ReadingEstimate.of(html: "<p></p>", speed: .average)
+        let estimate = ReadingEstimate.of(html: "<p></p>", speed: 250)
         #expect(estimate.words == 0)
         #expect(estimate.minutes == 0)
         #expect(estimate.displayText == nil)
@@ -74,26 +74,41 @@ struct ReadingEstimateTests {
 
     @Test("The count is grouped, and one word is not one words")
     func displayTextReads() {
-        let estimate = ReadingEstimate.of(html: words(1_234), speed: .average)
+        let estimate = ReadingEstimate.of(html: words(1_234), speed: 250)
         // Grouped for the locale — asserted through the same formatter rather
         // than against a literal, since the separator is not a comma everywhere.
         #expect(estimate.displayText == "\(1_234.formatted()) words · 5 min read")
 
-        #expect(ReadingEstimate.of(html: "<p>Word</p>", speed: .average).displayText
+        #expect(ReadingEstimate.of(html: "<p>Word</p>", speed: 250).displayText
             == "1 word · 1 min read")
     }
 
     // MARK: - Speed
 
-    @Test("A stored rate no case names is read as the nearest one")
-    func nearestSnapsToACase() {
+    @Test("A rate inside the range is left alone")
+    func clampPassesValidRatesThrough() {
+        #expect(ReadingSpeed.clamped(260) == 260)
+        #expect(ReadingSpeed.clamped(1) == 1)
+        #expect(ReadingSpeed.clamped(999) == 999)
+        #expect(ReadingSpeed.clamped(ReadingSpeed.default) == 250)
+    }
+
+    @Test("A rate outside the range is pulled to the nearest end")
+    func clampPullsOutOfRangeRatesIn() {
         // The key is mirrored through iCloud, so another device's build can send
         // anything at all.
-        #expect(ReadingSpeed.nearest(toWordsPerMinute: 260) == .average)
-        #expect(ReadingSpeed.nearest(toWordsPerMinute: 9_000) == .rapid)
-        #expect(ReadingSpeed.nearest(toWordsPerMinute: -20) == .slow)
-        // A tie goes to the faster rate.
-        #expect(ReadingSpeed.nearest(toWordsPerMinute: 275) == .brisk)
+        #expect(ReadingSpeed.clamped(9_000) == 999)
+        #expect(ReadingSpeed.clamped(1_000) == 999)
+        #expect(ReadingSpeed.clamped(0) == 1)
+        #expect(ReadingSpeed.clamped(-20) == 1)
+    }
+
+    @Test("A zero rate divides by nothing, so the estimate clamps it too")
+    func zeroSpeedDoesNotTrap() {
+        // `AppSettings` cannot hold a zero, but `of` is a static anyone can call
+        // and the division below it would trap on one.
+        #expect(ReadingEstimate.of(html: words(100), speed: 0).minutes == 100)
+        #expect(ReadingEstimate.of(html: words(100), speed: -5).minutes == 100)
     }
 
     // MARK: - Support

@@ -367,24 +367,81 @@ struct AppSettingsTests {
     @Test("Words per minute defaults to 250 and survives a relaunch")
     func wordsPerMinutePersists() {
         let storage = InMemorySettingsStore()
-        #expect(AppSettings(storage: storage).wordsPerMinute == .average)
-        #expect(ReadingSpeed.average.rawValue == 250)
+        #expect(AppSettings(storage: storage).wordsPerMinute == 250)
+        #expect(ReadingSpeed.default == 250)
 
         let settings = AppSettings(storage: storage)
-        settings.wordsPerMinute = .fast
+        settings.wordsPerMinute = 337
 
-        #expect(storage.double(forKey: AppSettings.Key.wordsPerMinute) == 400)
-        #expect(AppSettings(storage: storage).wordsPerMinute == .fast)
+        #expect(storage.double(forKey: AppSettings.Key.wordsPerMinute) == 337)
+        #expect(AppSettings(storage: storage).wordsPerMinute == 337)
     }
 
-    @Test("A stored rate no case names is read as the nearest one")
-    func storedReadingSpeedSnapsToNearestCase() {
-        // Nothing local writes a value like this; the mirror can, from another
-        // device's build.
-        let storage = InMemorySettingsStore()
-        storage.setDouble(260, forKey: AppSettings.Key.wordsPerMinute)
+    @Test("An arbitrary rate is kept as typed, not snapped to a preset")
+    func wordsPerMinuteKeepsArbitraryRates() {
+        let settings = AppSettings(storage: InMemorySettingsStore())
 
-        #expect(AppSettings(storage: storage).wordsPerMinute == .average)
+        settings.wordsPerMinute = 260
+
+        #expect(settings.wordsPerMinute == 260)
+    }
+
+    @Test("An out-of-range rate is clamped rather than held")
+    func wordsPerMinuteClampsOnAssignment() {
+        let settings = AppSettings(storage: InMemorySettingsStore())
+
+        settings.wordsPerMinute = 9_000
+        #expect(settings.wordsPerMinute == 999)
+
+        settings.wordsPerMinute = 0
+        #expect(settings.wordsPerMinute == 1)
+
+        settings.wordsPerMinute = -20
+        #expect(settings.wordsPerMinute == 1)
+    }
+
+    @Test("A clamped rate is what gets written, so the mirror never carries the raw one")
+    func wordsPerMinuteStoresTheClampedRate() {
+        let storage = InMemorySettingsStore()
+        let settings = AppSettings(storage: storage)
+
+        settings.wordsPerMinute = 9_000
+
+        #expect(storage.double(forKey: AppSettings.Key.wordsPerMinute) == 999)
+    }
+
+    @Test("An out-of-range stored rate is clamped on load")
+    func storedReadingSpeedIsClampedOnLoad() {
+        // Nothing local writes a value like this; the mirror can, from a build
+        // whose range is not this one.
+        let storage = InMemorySettingsStore()
+        storage.setDouble(4_000, forKey: AppSettings.Key.wordsPerMinute)
+
+        #expect(AppSettings(storage: storage).wordsPerMinute == 999)
+    }
+
+    @Test("Every rate the old preset picker could store still loads unchanged")
+    func storedPresetRatesSurviveTheMigration() {
+        // The nine values the picker wrote before the field replaced it. All of
+        // them are inside the range, so nobody's choice moves.
+        for preset in [100, 150, 200, 250, 300, 350, 400, 450, 500] {
+            let storage = InMemorySettingsStore()
+            storage.setDouble(Double(preset), forKey: AppSettings.Key.wordsPerMinute)
+
+            #expect(AppSettings(storage: storage).wordsPerMinute == preset)
+        }
+    }
+
+    @Test("Reset puts the rate back to 250")
+    func resetWordsPerMinuteRestoresTheDefault() {
+        let settings = AppSettings(storage: InMemorySettingsStore())
+        settings.wordsPerMinute = 400
+        #expect(!settings.isWordsPerMinuteDefault)
+
+        settings.resetWordsPerMinute()
+
+        #expect(settings.wordsPerMinute == 250)
+        #expect(settings.isWordsPerMinuteDefault)
     }
 
     @Test("Reading speed follows the person, so it is mirrored")

@@ -36,6 +36,11 @@ struct SettingsView: View {
     @State private var hasStoredKey = false
     @State private var keyError: String?
 
+    /// The typed reading rate, kept out of the model until it parses — the same
+    /// reason `serviceDrafts` exists. Seeded by `loadDrafts`.
+    @State private var wordsPerMinuteDraft = ""
+    @FocusState private var isWordsPerMinuteFocused: Bool
+
     @State private var readabilityStatus: ReadabilityStatus?
     /// What a check found, held until a second tap installs it.
     @State private var pendingRelease: ReadabilityRelease?
@@ -50,7 +55,7 @@ struct SettingsView: View {
         return Form {
             accountSection
             appearanceSection($settings)
-            readingSection($settings)
+            readingSection
             cacheSection($settings)
             fullTextSection
             servicesSection
@@ -176,22 +181,64 @@ struct SettingsView: View {
 
     // MARK: - Reading
 
-    private func readingSection(_ settings: Bindable<AppSettings>) -> some View {
+    /// Takes no `Bindable`, unlike the picker section it replaces: the field
+    /// binds to a draft, and the reset button calls a method. Nothing here
+    /// writes the model through a binding.
+    private var readingSection: some View {
         Section {
-            // A menu for the same reason the retention picker is one: nine
-            // options is past what segments hold legibly on an iPhone, and every
-            // value here is reachable by a tap that names it.
-            Picker("Words Per Minute", selection: settings.wordsPerMinute) {
-                ForEach(ReadingSpeed.allCases) { speed in
-                    Text(speed.displayName).tag(speed)
-                }
+            // Typed, not picked: the nine presets this replaced could not name
+            // the rate someone actually reads at. Held as a draft for the reason
+            // the service URLs are — committing per keystroke would clamp "25"
+            // on its way to "250", and would mirror every intermediate digit to
+            // iCloud.
+            LabeledContent("Words Per Minute") {
+                TextField("Words Per Minute", text: $wordsPerMinuteDraft)
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+                    .focused($isWordsPerMinuteFocused)
+                    .onSubmit(commitWordsPerMinute)
+                    .accessibilityIdentifier("settings.reading.wordsPerMinute")
             }
-            .accessibilityIdentifier("settings.reading.wordsPerMinute")
+
+            Button("Reset to Default") {
+                settings.resetWordsPerMinute()
+                // The draft is what the field shows, so it has to follow the
+                // model back to 250 — otherwise the next commit would type the
+                // old rate straight back in.
+                wordsPerMinuteDraft = String(settings.wordsPerMinute)
+            }
+            .disabled(settings.isWordsPerMinuteDefault)
+            .accessibilityIdentifier("settings.reading.reset")
         } header: {
             Text("Reading")
         } footer: {
-            Text("Sets the rate the reader's estimated read time is calculated at.")
+            Text("Sets the rate the reader's estimated read time is calculated at. Accepts \(ReadingSpeed.range.lowerBound)–\(ReadingSpeed.range.upperBound); the default is \(ReadingSpeed.default).")
         }
+        // The number key pad has no return key and macOS gives a form field none
+        // either, so `onSubmit` alone would strand a typed rate — the same gap
+        // the services section covers with an explicit Apply button. Losing
+        // focus is the one event both platforms raise, so it commits here.
+        .onChange(of: isWordsPerMinuteFocused) { _, isFocused in
+            if !isFocused { commitWordsPerMinute() }
+        }
+    }
+
+    /// Parses the typed rate, clamps it, and echoes back what was stored.
+    ///
+    /// Text that is not a number at all — or is empty, which is what clearing
+    /// the field to retype leaves — keeps the current rate rather than becoming
+    /// one. Only a number the user actually typed can change it.
+    private func commitWordsPerMinute() {
+        let typed = wordsPerMinuteDraft.trimmingCharacters(in: .whitespaces)
+        if let rate = Int(typed) {
+            settings.wordsPerMinute = ReadingSpeed.clamped(rate)
+        }
+        // Unconditional, so a clamped 9999 and a rejected "abc" both leave the
+        // field showing the rate that is actually in force.
+        wordsPerMinuteDraft = String(settings.wordsPerMinute)
     }
 
     // MARK: - Cache
@@ -488,6 +535,7 @@ struct SettingsView: View {
         for service in FullTextService.allCases where serviceDrafts[service] == nil {
             serviceDrafts[service] = settings.setting(for: service).urlString
         }
+        wordsPerMinuteDraft = String(settings.wordsPerMinute)
         // Existence only. The key itself is never fetched here.
         hasStoredKey = environment.serviceKeys.hasKey(for: .fiveFilters)
     }
