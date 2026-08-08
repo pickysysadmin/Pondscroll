@@ -1,0 +1,37 @@
+{
+  "configurations" : [
+    {
+      "id" : "B36731C6-834F-47E8-AA17-8A431CA1D710",
+      "name" : "Test Scheme Action",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:Pondscroll.xcodeproj",
+      "identifier" : "241582AA301EBD38009F6ADA",
+      "name" : "Pondscroll"
+    }
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:Pondscroll.xcodeproj",
+        "identifier" : "AA0000000000000000000001",
+        "name" : "PondscrollTests"
+      }
+    },
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:Pondscroll.xcodeproj",
+        "identifier" : "AA0000000000000000000011",
+        "name" : "PondscrollUITests"
+      }
+    }
+  ],
+  "version" : 1
+}
