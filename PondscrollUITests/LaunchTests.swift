@@ -22,6 +22,12 @@ import UIKit
 /// `nonisolated` because the project sets `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`,
 /// which would otherwise clash with `XCTestCase`'s nonisolated overrides. Individual
 /// tests opt back into the main actor where they drive the UI.
+///
+/// **This file launches with an empty cache and nothing else does** — `#30`
+/// read `testAppLaunchesIntoPane1` as a duplicate of `NavigationTests`'s first
+/// block, and it isn't. Every test there launches `UITest.seeded`, so the shell
+/// they prove is one with rows in it. A split view that only resolves its
+/// columns once the fixture has landed would pass all of them and fail here.
 nonisolated final class LaunchTests: XCTestCase {
 
     override func setUp() {

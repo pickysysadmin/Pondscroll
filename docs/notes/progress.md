@@ -2269,3 +2269,49 @@ what the issue's iPhone screenshot asked for, on the platform whose toolbar is b
 
 500 unit tests green on macOS, 36 UI tests green on iPad, 34 green plus 2 skipped on iPhone, 31
 green plus 4 skipped on the Mac, and both platforms build clean.
+
+### #30 — Test suite audit ✅ 2026-08-08
+
+The audit itself was written the night before as proposals only. This is the pass that decided each
+one. Three tests were cut, five were kept on the record, and the one real coverage gap was closed in
+the runner rather than in a test.
+
+**Three cut, from `DesignTests`:** `spacingIsOnGrid`, `spacingIsOrdered` and `sidebarWidthsAreCoherent`.
+Each compared constants against constants declared beside them in the same module, so the only
+change any of them could catch was one made in the same edit that would have updated the assertion.
+The suite docstring went with them — it still called the file "Chunk 0 smoke tests… to prove the
+test harness is wired up", ~475 tests after that stopped being the question, and the file now holds
+the article-list type scale, which is real coverage. `tapTargetIsAccessible` stays: it is weak in the
+same way, but 44pt is an accessibility floor rather than an internal consistency check.
+
+**The four "redundant" UI tests were kept, and the reason is now in the file.** The audit paired each
+with a model test that proves the same rule. That pairing is exactly why they are worth their launch:
+the model test proves the rule, the UI test proves the view is wired to it. A filter button bound to
+the wrong property, a row that keeps rendering after the model dropped it, a category Pane 1 never
+re-reads — every one of those leaves the model tests green. Each now carries a `Duplicated by:` line
+naming its twin, so the next reader sees a decision instead of an oversight.
+
+**`LaunchTests.testAppLaunchesIntoPane1` was read as a duplicate and is not one.** Every test in
+`NavigationTests` launches `UITest.seeded`, so the shell they prove is one with rows already in it.
+`LaunchTests` is the only file that launches an empty cache. A split view that resolved its columns
+only once the fixture landed would pass all of `NavigationTests` and fail here.
+
+**`testCloudToggleIsDisabledAndOff` needed nothing.** Its docstring already said what the audit
+flagged — a UI-test launch is denied the ubiquitous store outright, which is why the assertion is on
+the disabled state alone.
+
+**The one real gap was the iPad, and it belonged to the runner.**
+`LayoutTests.testIPadKeepsItsLayoutAcrossBackgroundAndRotation` is gated `XCTSkipUnless(UITest.isPad)`,
+so on iPhone and on macOS it skips in 0.168s and reports green having never run — while guarding the
+Reeder Classic layout regression this project exists for. Test plans carry no destinations, so the
+device is whatever the command line says, and the fix is that `scripts/run-tests.sh` now takes
+`both`: iPhone then iPad in one command, so a full check cannot omit the iPad by forgetting a second
+invocation. Devices loop outermost, so a sweep boots each simulator once rather than once per
+`REPEAT`, an unknown device name is rejected before anything runs instead of partway through, and a
+failure on the first device does not stop the second — the point of `both` is to learn about the
+iPad on the same run. macOS stays opt-in for the reason #31 recorded: it needs someone signed in at
+the machine to grant automation permission.
+
+497 unit tests green on macOS — three fewer, by exactly the three that were cut — and
+`scripts/run-tests.sh ui both` green in one command: 34 passed plus 2 skipped on iPhone, 36 passed
+and **nothing skipped** on iPad.

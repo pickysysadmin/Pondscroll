@@ -25,28 +25,48 @@
 #      an intermittent failure that takes an hour to reproduce is then gone.
 #      Every run here gets its own timestamped bundle that nothing overwrites.
 #
+# A fourth thing, learned from #30: the iPhone is not a full UI run. Test plans
+# carry no destinations, so the device is whatever the command line says, and
+# `LayoutTests.testIPadKeepsItsLayoutAcrossBackgroundAndRotation` is gated
+# `XCTSkipUnless(UITest.isPad)` — it skips in 0.168s on iPhone and on macOS and
+# reports green while never having run. It guards the Reeder Classic layout
+# regression this project exists for. `both` is here so a full check cannot omit
+# the iPad by forgetting a second command.
+#
 # Usage:
 #   scripts/run-tests.sh                 # UI tests, iPhone
 #   scripts/run-tests.sh ui ipad         # UI tests, iPad
+#   scripts/run-tests.sh ui both         # UI tests, iPhone then iPad
 #   scripts/run-tests.sh unit            # unit tests, iPhone simulator
 #   scripts/run-tests.sh unit mac        # unit tests, macOS
 #   scripts/run-tests.sh all             # unit then UI, iPhone
+#   scripts/run-tests.sh all both        # the full pre-release sweep
 #   REPEAT=5 scripts/run-tests.sh ui     # repeat, keeping every bundle
 #
 set -u
 cd "$(dirname "$0")/.."
 
 TARGETS="${1:-ui}"
-DEVICE="${2:-iphone}"
+DEVICES="${2:-iphone}"
 REPEAT="${REPEAT:-1}"
 WORKERS="${WORKERS:-2}"
 
-case "$DEVICE" in
-  iphone) DESTINATION='platform=iOS Simulator,name=iPhone 17'; SIM="iPhone 17" ;;
-  ipad)   DESTINATION='platform=iOS Simulator,name=iPad Pro 11-inch (M5)'; SIM="iPad Pro 11-inch (M5)" ;;
-  mac)    DESTINATION='platform=macOS'; SIM="" ;;
-  *) print -u2 "unknown device '$DEVICE' (want: iphone, ipad, mac)"; exit 2 ;;
-esac
+# `both` is iPhone then iPad — the two destinations that between them run every
+# UI test in the target. macOS stays opt-in: it needs someone signed in at the
+# machine to grant automation permission.
+[[ "$DEVICES" == "both" ]] && DEVICES="iphone ipad"
+
+# Sets DESTINATION and SIM for one device, and rejects an unknown one before
+# any test runs rather than partway through a sweep.
+resolve_device() {
+  case "$1" in
+    iphone) DESTINATION='platform=iOS Simulator,name=iPhone 17'; SIM="iPhone 17" ;;
+    ipad)   DESTINATION='platform=iOS Simulator,name=iPad Pro 11-inch (M5)'; SIM="iPad Pro 11-inch (M5)" ;;
+    mac)    DESTINATION='platform=macOS'; SIM="" ;;
+    *) print -u2 "unknown device '$1' (want: iphone, ipad, mac, both)"; return 2 ;;
+  esac
+}
+for device in ${=DEVICES}; do resolve_device "$device" || exit 2; done
 
 RESULTS="TestResults"
 mkdir -p "$RESULTS"
@@ -54,10 +74,11 @@ mkdir -p "$RESULTS"
 # Pre-boot. xcodebuild loses the race against a cold simulator and fails the
 # runner with FBSOpenApplicationServiceErrorDomain "Application failed
 # preflight checks", which reads like a real failure and is not one.
-if [[ -n "$SIM" ]]; then
+preboot() {
+  [[ -z "$SIM" ]] && return 0
   print "booting $SIM…"
   xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1
-fi
+}
 
 # Reports what actually ran, read from the bundle rather than from stdout —
 # stdout drops the odd result line and it looks exactly like a skipped test.
@@ -96,16 +117,27 @@ run_one() { # target, parallel(yes/no), label
   return $rc
 }
 
+case "$TARGETS" in
+  ui|unit|all) ;;
+  *) print -u2 "unknown target '$TARGETS' (want: ui, unit, all)"; exit 2 ;;
+esac
+
+# Devices outermost, so a sweep boots each simulator once rather than once per
+# repeat. A failure on one device does not stop the next: the point of `both` is
+# to learn about the iPad on the same run, not to stop at the iPhone.
 overall=0
-for i in $(seq 1 "$REPEAT"); do
-  stamp="$(date +%Y%m%d-%H%M%S)-$DEVICE-$i"
-  case "$TARGETS" in
-    ui)   run_one PondscrollUITests yes "ui-$stamp" || overall=1 ;;
-    unit) run_one PondscrollTests   no  "unit-$stamp" || overall=1 ;;
-    all)  run_one PondscrollTests   no  "unit-$stamp" || overall=1
-          run_one PondscrollUITests yes "ui-$stamp"   || overall=1 ;;
-    *) print -u2 "unknown target '$TARGETS' (want: ui, unit, all)"; exit 2 ;;
-  esac
+for DEVICE in ${=DEVICES}; do
+  resolve_device "$DEVICE"
+  preboot
+  for i in $(seq 1 "$REPEAT"); do
+    stamp="$(date +%Y%m%d-%H%M%S)-$DEVICE-$i"
+    case "$TARGETS" in
+      ui)   run_one PondscrollUITests yes "ui-$stamp" || overall=1 ;;
+      unit) run_one PondscrollTests   no  "unit-$stamp" || overall=1 ;;
+      all)  run_one PondscrollTests   no  "unit-$stamp" || overall=1
+            run_one PondscrollUITests yes "ui-$stamp"   || overall=1 ;;
+    esac
+  done
 done
 
 print "\nbundles kept in $RESULTS/ — they are gitignored, delete when done with them"

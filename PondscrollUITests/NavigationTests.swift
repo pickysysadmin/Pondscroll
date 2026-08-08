@@ -17,6 +17,15 @@ import XCTest
 /// `nonisolated` for the reason `LaunchTests` documents — the project sets
 /// `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, which clashes with
 /// `XCTestCase`'s nonisolated overrides.
+///
+/// **Four of these restate a rule that `ArticleListModelTests` and
+/// `SidebarModelTests` already prove, and that is deliberate — see `#30`.** The
+/// model tests prove the rule; these prove the view is wired to it. A filter
+/// button bound to the wrong property, a row that keeps rendering after the
+/// model dropped it, a category the sidebar never re-reads — every one of those
+/// leaves the model tests green. The cost is one app launch each, and the
+/// tests carry a `Duplicated by:` line naming the unit twin so the pairing
+/// stays visible when either side changes.
 nonisolated final class NavigationTests: XCTestCase {
 
     override func setUp() {
@@ -322,6 +331,10 @@ nonisolated final class NavigationTests: XCTestCase {
     /// assertion a macOS-only failure waiting to happen — whereas "is this row
     /// still in the list" is the behaviour the plan actually specifies, and
     /// every platform reports it.
+    ///
+    /// Duplicated by: `ArticleListModelTests.stickyArticleSurvivesBeingRead` and
+    /// `openingAnotherArticleClearsTheSticky`. Those pin the rule; this pins
+    /// that Pane 2 renders what the rule produced.
     @MainActor
     func testStickyReadKeepsTheOpenedRowUntilAnotherIsOpened() {
         let app = UITest.launch(UITest.seeded)
@@ -356,6 +369,10 @@ nonisolated final class NavigationTests: XCTestCase {
 
     /// Opening an article marks it read, so it survives a filter switch to All
     /// and is gone from Unread once it stops being sticky.
+    ///
+    /// Duplicated by: `ArticleListModelTests.readFilterSelectsRows`. That sets
+    /// `readFilter` on the model directly; this one goes through the filter
+    /// control in the bar, which is the part that can come unbound.
     @MainActor
     func testReadArticleRemainsUnderTheAllFilter() {
         let app = UITest.launch(UITest.seeded)
@@ -422,6 +439,10 @@ nonisolated final class NavigationTests: XCTestCase {
     /// Pane 1 shows only what it has something unread to show, and the Pane 2
     /// filter is what governs it. `Empty Shelf` is the row to watch: it has no
     /// feeds at all, so it is hidden under the unread filter on every run.
+    ///
+    /// Duplicated by: `SidebarModelTests.unreadOnlyHidesReadRows`. That proves
+    /// the rows are filtered; this proves Pane 1 re-reads them when Pane 2's
+    /// filter changes, which is a cross-pane link no model test holds.
     @MainActor
     func testUnreadFilterHidesEmptyCategory() {
         let app = UITest.launch(UITest.seeded)
@@ -456,6 +477,10 @@ nonisolated final class NavigationTests: XCTestCase {
     /// A category with no feeds renders its empty state rather than the previous
     /// scope's rows. `Empty Shelf` exists in the fixture for the same reason the
     /// dev account has one.
+    ///
+    /// Duplicated by: `SidebarModelTests.emptyCategoryStillRenders`. That says
+    /// the row builds with a zero count; this says selecting it actually
+    /// re-scopes Pane 2 instead of leaving the previous scope's rows on screen.
     @MainActor
     func testEmptyCategoryShowsNoArticles() {
         let app = UITest.launch(UITest.seeded)
