@@ -20,3 +20,6 @@ docs/DEV_INSTANCE.md
 .env
 .env.*
 *.local.*
+
+# Test result bundles and logs from scripts/run-tests.sh
+TestResults/
