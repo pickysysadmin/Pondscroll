@@ -265,11 +265,23 @@ nonisolated final class LayoutTests: XCTestCase {
 
         // The sheet scrolls, so the button below a very long summary is reached
         // rather than lost — but it does have to be reachable.
+        // The loop stops on exactly what the assertions below demand, which it
+        // used to not: it scrolled until `isHittable` and then asserted
+        // containment as well. `isHittable` is satisfied once the button's
+        // centre is on screen, so the loop could stop with the bottom of a
+        // 119pt AX5 button still under the fold — and the assertion then failed
+        // by the 40pt that one more scroll would have fixed. It looked
+        // intermittent because the summary's length decides how far the sheet
+        // has to travel, and the model writes a different one every run.
         let sheet = app.scrollViews.firstMatch
-        for _ in 0..<20 where !regenerate.isHittable {
+        let isSettled = { regenerate.isHittable && app.frame.contains(regenerate.frame) }
+        for _ in 0..<20 where !isSettled() {
             UITest.scroll(sheet.exists ? sheet : app, towardsEnd: true)
         }
-        if !regenerate.isHittable { UITest.dumpScreenshot("summary-ax5") }
+        // Exhausting the scrolls means the button never came fully on screen,
+        // which is the AX5 layout defect this test exists to catch rather than
+        // a scroll that stopped early.
+        if !isSettled() { UITest.dumpScreenshot("summary-ax5") }
         XCTAssertTrue(
             regenerate.isHittable,
             "Regenerate can't be reached at AX5 even after scrolling to the end"
