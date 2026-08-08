@@ -69,8 +69,17 @@ nonisolated final class NavigationTests: XCTestCase {
                 UITest.openTypography("reader.typography", in: app, expecting: "reader.type.larger"),
                 "Could not open the text options"
             )
+            // Capped. Every pass costs an accessibility query and a `WKWebView`
+            // restyle, so on a loaded parallel clone an unbounded loop is how a
+            // 25-second test becomes a 78-second one. The range holds far fewer
+            // steps than this; the cap only stops a stuck `isEnabled` from
+            // spinning.
             let larger = UITest.element("reader.type.larger", in: app)
-            while larger.isEnabled { larger.tap() }
+            var enlargements = 0
+            while larger.isEnabled, enlargements < 20 {
+                larger.tap()
+                enlargements += 1
+            }
             XCTAssertTrue(
                 UITest.dismissPopover("reader.type.larger", in: app),
                 "The text options stayed up"

@@ -229,10 +229,13 @@ enum UITest {
     /// because a popover that is still up swallows the next tap and the failure
     /// surfaces as an unhittable row somewhere else entirely.
     ///
-    /// The iOS gesture lands well inside the content area rather than in a
-    /// corner: the tap is absorbed by the popover's dimming view — which is
-    /// what dismisses it — and a status-bar corner is outside that view's
-    /// hit region.
+    /// The iOS gesture addresses the dismiss region by name rather than by
+    /// coordinate. A fixed normalized point was what this used to do, and it
+    /// worked only where nothing else was drawn on top of it: over the reader
+    /// the tap landed in `reader.body`'s `WKWebView`, which took it, so the
+    /// popover stayed up. That path is only reachable when the reader's
+    /// progress meter is slow enough to miss its wait, which is why it went
+    /// unseen outside a loaded parallel clone.
     @discardableResult
     @MainActor
     static func dismissPopover(_ control: String, in app: XCUIApplication) -> Bool {
@@ -242,7 +245,18 @@ enum UITest {
             #if os(macOS)
             app.typeKey(.escape, modifierFlags: [])
             #else
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            // UIKit puts a full-screen dismiss region behind every popover, and
+            // tapping it is the only gesture that reliably closes one. The old
+            // approach — a tap at a fixed normalized point — assumed that region
+            // was the topmost thing at those coordinates. Over the reader it
+            // isn't: `reader.body` is a `WKWebView` that takes the tap instead,
+            // so the popover stayed up and every caller over the reader failed.
+            let dismissRegion = app.otherElements["PopoverDismissRegion"]
+            if dismissRegion.exists {
+                dismissRegion.tap()
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            }
             #endif
             if target.waitForNonExistence(timeout: 2) { return true }
         }
