@@ -2315,3 +2315,39 @@ the machine to grant automation permission.
 497 unit tests green on macOS — three fewer, by exactly the three that were cut — and
 `scripts/run-tests.sh ui both` green in one command: 34 passed plus 2 skipped on iPhone, 36 passed
 and **nothing skipped** on iPad.
+
+### #33 — Animate the refresh button ✅ 2026-08-11
+
+Pane 1's refresh arrow now turns while a sync is running, through SF Symbols' own Rotate effect —
+one modifier on the `Label`, no animation asset and no hand-rolled `rotationEffect`:
+
+```swift
+Label("Refresh", systemImage: "arrow.clockwise")
+    .symbolEffect(.rotate.clockwise, options: .repeat(.continuous),
+                  isActive: environment.syncState.isSyncing)
+```
+
+**Bound to the sync, not to the tap, which is a wider fix than the issue asked for.** A single turn
+fired from the button's action would animate a control that `.disabled` greys out on the very next
+frame — `syncState.isSyncing` gates both — and it would say nothing when the same refresh is started
+by pull-to-refresh or by the automatic sync, neither of which goes through that closure. Reading the
+state instead means the arrow turns for every refresh the app performs and stops when the work
+stops, rather than after a duration guessing at it. `.repeat(.continuous)` asks for the intro/body/
+outro form of the animation, so a sync that outlasts one turn does not visibly restart.
+
+**Whether `arrow.clockwise` supports Rotate at all had to be established before trusting it.** The
+effect "rotates parts of a symbol around a symbol-provided anchor point" — a symbol without such an
+anchor takes the modifier, compiles, and does nothing, and no API reports which symbols have one. A
+throwaway `NSImageView` with the effect applied, sampled through `layer.presentation()`, settles it:
+`arrow.clockwise` leaves a rotation matrix on its `RBSurfaceContentsLayer`
+(`-0.0000,-1.0000,1.0000,0.0000` — 90° through the turn), while the controls `square`,
+`text.alignleft` and `envelope` sit at identity. The check lived in the scratchpad; what it bought
+is the certainty that the shipped line is not a silent no-op.
+
+**No test was added, deliberately.** Nothing in the suite can see a symbol effect: it is drawn by
+the render server, has no accessibility surface, and leaves the button's identifier, label and
+enablement exactly as they were. A test would assert on the modifier's presence, not its behaviour.
+The evidence is the layer probe above and looking at it.
+
+497 unit tests green on macOS, and `scripts/run-tests.sh ui both` green: 34 passed plus 2 skipped on
+iPhone, 36 passed on iPad.

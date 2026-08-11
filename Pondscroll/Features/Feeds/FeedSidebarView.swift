@@ -79,6 +79,15 @@ struct FeedSidebarView: View {
                     Task { await environment.refresh(userInitiated: true) }
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
+                        // Bound to the sync itself rather than to the tap, so
+                        // pull-to-refresh spins the arrow too, and so the
+                        // motion stops when the work does instead of after a
+                        // fixed duration that guesses at it.
+                        .symbolEffect(
+                            .rotate.clockwise,
+                            options: .repeat(.continuous),
+                            isActive: environment.syncState.isSyncing
+                        )
                 }
                 .disabled(environment.syncState.isSyncing || environment.needsAccount)
                 .accessibilityIdentifier("sidebar.refresh")
