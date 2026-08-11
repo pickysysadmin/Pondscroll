@@ -2413,5 +2413,15 @@ the `Label` was still earning, and the thing `testSidebarToolbarIsLabelled` chec
 `Label("Summarize Again", systemImage: "arrow.clockwise")` is inside a menu rather than a toolbar and
 is static, so it is left alone.
 
+**Confirmed on the device, which is the only place this was ever visible.** The arrow turns on the
+iPhone, and the Mac is unchanged. `arrowTurn` was then tuned by eye across three builds — 0.6s read
+as a flick, 1.0s as slightly slow — and settled at **0.8s**. The constant drives both the animation's
+duration and the sleep between turns, so a change cannot put the two out of step.
+
+Green on `cd70625`, the commit that carries the fix: 497 unit tests on macOS, and
+`scripts/run-tests.sh ui both` at 34 passed plus 2 skipped on iPhone, 36 passed on iPad. The two
+commits after it change one `TimeInterval` literal and were built but not re-tested, deliberately —
+no assertion in the suite reads that constant.
+
 497 unit tests green on macOS, and `scripts/run-tests.sh ui both` green: 34 passed plus 2 skipped on
 iPhone, 36 passed on iPad.
