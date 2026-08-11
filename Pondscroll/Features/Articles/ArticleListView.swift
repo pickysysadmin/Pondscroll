@@ -97,11 +97,22 @@ struct ArticleListView: View {
         .navigationDestination(for: String.self) { id in
             ArticleReaderView(articleID: id, path: $path)
         }
+        // The same sync Pane 1 pulls for. Nothing here reloads the list
+        // afterwards on purpose: `refresh(userInitiated:)` moves `lastSyncedAt`
+        // when it lands, and the `task(id:)` below is already watching it.
+        .refreshable {
+            await environment.refresh(userInitiated: true)
+        }
         // Overlay first, bar second. The other order puts the empty state over
         // the bottom bar — which paints across it and, worse, takes it out of
         // the accessibility tree entirely.
         .overlay {
             emptyState
+                // The overlay covers the whole list, and an empty list is
+                // exactly when its "Pull down to sync." advice is on screen.
+                // Passing touches through is what leaves the pull reachable
+                // underneath it. Nothing in `emptyState` is interactive.
+                .allowsHitTesting(false)
         }
         .safeAreaInset(edge: .bottom) {
             bottomBar
@@ -612,7 +623,7 @@ struct ArticleListView: View {
                 ContentUnavailableView(
                     "Nothing here yet",
                     systemImage: "tray",
-                    description: Text("Pull down in the sidebar to sync.")
+                    description: Text("Pull down to sync.")
                 )
             }
         }

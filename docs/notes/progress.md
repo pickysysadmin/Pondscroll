@@ -2425,3 +2425,39 @@ no assertion in the suite reads that constant.
 
 497 unit tests green on macOS, and `scripts/run-tests.sh ui both` green: 34 passed plus 2 skipped on
 iPhone, 36 passed on iPad.
+
+### #34 — Pull to refresh in Pane 2 ✅ 2026-08-11
+
+The article list now pulls to sync, through the same call Pane 1's sidebar makes:
+
+```swift
+.refreshable {
+    await environment.refresh(userInitiated: true)
+}
+```
+
+**No reload of its own afterwards, on purpose.** `refresh(userInitiated:)` ends by moving
+`lastSyncedAt`, and `ArticleListView` already carries a `.task(id: environment.lastSyncedAt)` that
+re-reads the cache whenever it changes — which is how the list has always caught up with a sync
+started from Pane 1. Adding `await model.load()` inside the closure would run that same read twice
+per pull.
+
+**`userInitiated: true`, matching the sidebar's pull rather than the automatic sync.** The flag's
+only effect is that favicons whose host was down get another attempt; a person pulling a list down is
+asking for exactly that.
+
+**The empty-state overlay had to stop eating touches.** `emptyState` is an `.overlay` across the
+whole list, so it sits over the gesture precisely when the list is empty — which is when its own
+advice, previously "Pull down in the sidebar to sync." and now "Pull down to sync.", is on screen
+telling the reader to pull. `.allowsHitTesting(false)` passes the pull through to the `List`
+underneath. Nothing inside `emptyState` is interactive, so nothing was lost; a future
+`ContentUnavailableView` with a button in it would have to take the modifier off and put the pull
+somewhere else.
+
+**No test was added.** XCUITest has no pull-to-refresh gesture that is worth trusting here — the
+sidebar's own `.refreshable`, in since Chunk 4, has never had one either — and the modifier's
+effect is entirely a sync that `SyncEngine`'s unit tests already cover. What a UI test could assert
+is that the modifier is attached, not that a pull reaches it.
+
+497 unit tests green on macOS, and `scripts/run-tests.sh ui both` green: 34 passed plus 2 skipped on
+iPhone, 36 passed on iPad.
