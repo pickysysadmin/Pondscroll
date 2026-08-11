@@ -2379,5 +2379,39 @@ menu — and keeps the VoiceOver label `AccessibilityTests.testSidebarToolbarIsL
 and it is a half-second turn of a small glyph, not parallax; the alternative was shipping a button
 that does nothing again on exactly the setting that hid the first attempt.
 
+#### Addendum — it was `Label`, on both attempts
+
+The hand-rolled rotation turned on the Mac and stood still on iOS and iPadOS, with Reduce Motion off
+on both devices. Neither of the two explanations above was the reason, and the sync's speed had
+nothing to do with it: **UIKit bridges a toolbar `Button` whose label is a `Label` into a
+`UIBarButtonItem`**, reading the title and the symbol's name out of it and discarding every modifier
+attached to either. `rotationEffect` was one of those modifiers. So was the `symbolEffect` of the
+first attempt, which is why both failed identically and why the symbol probe — correct about
+`arrow.clockwise` — could never have caught it: nothing was wrong with the symbol or the effect, they
+just never reached the screen. AppKit hosts the same declaration as a real view, which is why the Mac
+looked right throughout and made the bug look like an iOS animation problem.
+
+**The variants were measured rather than guessed at.** A throwaway single-file SwiftUI app, one
+toolbar button per spelling, screenshotted three times a third of a turn apart on a booted simulator
+and compared by checksum of the cropped toolbar:
+
+| Toolbar button label | iOS |
+| --- | --- |
+| `Label { Text } icon: { Image.rotationEffect }` | static |
+| `Label("Refresh", systemImage:).rotationEffect` | static |
+| `Image.rotationEffect` | animates |
+| `Image.rotationEffect` inside an `HStack` | animates |
+| `Image.symbolEffect(.rotate)` | animates |
+| bare `Image` in the `ToolbarItem`, no `Button` | animates |
+
+Every spelling that keeps a `Label` is static and every one that drops it moves, which is the whole
+finding. The button is now a plain `Image` carrying `.accessibilityLabel("Refresh")` — the one thing
+the `Label` was still earning, and the thing `testSidebarToolbarIsLabelled` checks.
+
+**The rule this leaves for the rest of the app: a toolbar button that animates its icon cannot use
+`Label` on iOS.** Nothing else in Pondscroll animates a toolbar icon today. `ArticleSummarySheet`'s
+`Label("Summarize Again", systemImage: "arrow.clockwise")` is inside a menu rather than a toolbar and
+is static, so it is left alone.
+
 497 unit tests green on macOS, and `scripts/run-tests.sh ui both` green: 34 passed plus 2 skipped on
 iPhone, 36 passed on iPad.

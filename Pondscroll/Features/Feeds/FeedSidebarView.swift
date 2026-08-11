@@ -83,15 +83,25 @@ struct FeedSidebarView: View {
                     turnTheArrow()
                     Task { await environment.refresh(userInitiated: true) }
                 } label: {
-                    // The icon is rotated rather than the whole `Label` so the
-                    // title stays upright wherever it is shown — the Mac's
-                    // toolbar customisation sheet, and the iPad's overflow menu.
-                    Label {
-                        Text("Refresh")
-                    } icon: {
-                        Image(systemName: "arrow.clockwise")
-                            .rotationEffect(.degrees(arrowAngle))
-                    }
+                    // `Image` and not `Label`, which is why the first two
+                    // attempts at this animated on the Mac and stood still on
+                    // iOS. UIKit bridges a toolbar button whose label is a
+                    // `Label` into a `UIBarButtonItem`, taking the title and
+                    // the symbol's name and dropping every modifier attached
+                    // to either — the rotation among them. An `Image` is
+                    // hosted as a view and keeps them. Verified on the
+                    // simulator: of `Label {} icon: {}`, a rotated whole
+                    // `Label`, a bare `Image`, an `Image` in an `HStack` and a
+                    // `symbolEffect`, only the two `Label` spellings were
+                    // static. AppKit hosts all of them, so the Mac never
+                    // showed the difference.
+                    Image(systemName: "arrow.clockwise")
+                        .rotationEffect(.degrees(arrowAngle))
+                        // The title the `Label` used to carry. Kept explicitly
+                        // so VoiceOver still announces the button, which
+                        // `AccessibilityTests.testSidebarToolbarIsLabelled`
+                        // holds this view to.
+                        .accessibilityLabel("Refresh")
                 }
                 .disabled(environment.syncState.isSyncing || environment.needsAccount)
                 .accessibilityIdentifier("sidebar.refresh")
