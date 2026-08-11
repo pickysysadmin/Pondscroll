@@ -118,7 +118,7 @@ struct FeedSidebarView: View {
     // MARK: - Refresh animation
 
     /// One turn of the arrow, in seconds.
-    private static let arrowTurn: TimeInterval = 0.6
+    private static let arrowTurn: TimeInterval = 1.0
 
     /// Turns the refresh arrow clockwise: one full revolution at minimum, and
     /// more while the sync is still running.
