@@ -2349,5 +2349,35 @@ the render server, has no accessibility surface, and leaves the button's identif
 enablement exactly as they were. A test would assert on the modifier's presence, not its behaviour.
 The evidence is the layer probe above and looking at it.
 
+#### Addendum — the symbol effect never showed on the device, and was replaced
+
+On the phone the button greyed out and pulsed on the press and the arrow did not turn. The layer
+probe was not wrong about `arrow.clockwise` — it was answering the wrong question. Two things about
+the *shipped* arrangement can suppress the effect, and neither shows up in a probe of the symbol:
+
+- **A LAN sync can finish inside a frame.** `isActive:` was bound to `syncState.isSyncing`, so the
+  effect was installed and removed between two displays, which draws nothing.
+- **UIKit suppresses symbol effects under Reduce Motion**, silently and by design, where a plain
+  `rotationEffect` keeps animating.
+
+The arrow is now turned by hand — `rotationEffect(.degrees(arrowAngle))` on the `Label`'s icon,
+advanced 360° at a time by `turnTheArrow()` under `withAnimation(.linear(duration: 0.6))`. **The tap
+buys a whole revolution whether or not the work outlasts it**, which is what #33 asked for and what
+binding to the sync could never guarantee; the loop keeps adding whole turns while `isSyncing` holds,
+so a slow sync still reads as progress, and whole turns leave the arrow at rest where it started
+rather than at whatever angle the last byte arrived at. `.onChange(of:)` calls the same function when
+a sync starts from somewhere other than the button, and an `isArrowTurning` latch makes the second
+caller a no-op rather than a second concurrent turn. The angle is wound back with
+`truncatingRemainder` once nothing is animating, so a window left open for a week does not accumulate
+an ever-growing `Double`.
+
+**Only the icon rotates, not the `Label`.** The long-form `Label { Text } icon: { Image }` keeps the
+title upright where it is drawn as text — the Mac's toolbar customisation sheet, the iPad's overflow
+menu — and keeps the VoiceOver label `AccessibilityTests.testSidebarToolbarIsLabelled` asserts on.
+
+**Reduce Motion is deliberately not honoured here.** The rotation is the feature the issue asked for
+and it is a half-second turn of a small glyph, not parallax; the alternative was shipping a button
+that does nothing again on exactly the setting that hid the first attempt.
+
 497 unit tests green on macOS, and `scripts/run-tests.sh ui both` green: 34 passed plus 2 skipped on
 iPhone, 36 passed on iPad.

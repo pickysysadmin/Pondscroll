@@ -20,6 +20,10 @@ struct FeedSidebarView: View {
     /// ⌘, — see the toolbar below.
     @Binding var isShowingSettings: Bool
 
+    /// Where the refresh arrow is pointing. Driven by `turnTheArrow()`.
+    @State private var arrowAngle: Double = 0
+    @State private var isArrowTurning = false
+
     private var model: SidebarModel { environment.sidebar }
 
     /// Read straight off Pane 2 rather than mirrored into `SidebarModel`. One
@@ -76,22 +80,61 @@ struct FeedSidebarView: View {
             #endif
             ToolbarItem(placement: .primaryAction) {
                 Button {
+                    turnTheArrow()
                     Task { await environment.refresh(userInitiated: true) }
                 } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                        // Bound to the sync itself rather than to the tap, so
-                        // pull-to-refresh spins the arrow too, and so the
-                        // motion stops when the work does instead of after a
-                        // fixed duration that guesses at it.
-                        .symbolEffect(
-                            .rotate.clockwise,
-                            options: .repeat(.continuous),
-                            isActive: environment.syncState.isSyncing
-                        )
+                    // The icon is rotated rather than the whole `Label` so the
+                    // title stays upright wherever it is shown — the Mac's
+                    // toolbar customisation sheet, and the iPad's overflow menu.
+                    Label {
+                        Text("Refresh")
+                    } icon: {
+                        Image(systemName: "arrow.clockwise")
+                            .rotationEffect(.degrees(arrowAngle))
+                    }
                 }
                 .disabled(environment.syncState.isSyncing || environment.needsAccount)
                 .accessibilityIdentifier("sidebar.refresh")
             }
+        }
+        // Pull-to-refresh and the automatic sync never touch the button, so the
+        // arrow follows `syncState` as well as the tap. `turnTheArrow` is safe
+        // to call from both: it is a no-op while a turn is already running.
+        .onChange(of: environment.syncState.isSyncing) { _, isSyncing in
+            if isSyncing { turnTheArrow() }
+        }
+    }
+
+    // MARK: - Refresh animation
+
+    /// One turn of the arrow, in seconds.
+    private static let arrowTurn: TimeInterval = 0.6
+
+    /// Turns the refresh arrow clockwise: one full revolution at minimum, and
+    /// more while the sync is still running.
+    ///
+    /// A LAN sync can finish inside a single frame, which is why this is not
+    /// simply bound to `syncState.isSyncing`: an animation that starts and is
+    /// cancelled between two frames shows the reader nothing at all, so the tap
+    /// buys a whole revolution whether the work outlasts it or not. Whole turns
+    /// also mean the arrow always comes to rest where it started rather than
+    /// stopping at whatever angle the last byte happened to arrive at.
+    private func turnTheArrow() {
+        guard !isArrowTurning else { return }
+        isArrowTurning = true
+
+        Task { @MainActor in
+            repeat {
+                withAnimation(.linear(duration: Self.arrowTurn)) {
+                    arrowAngle += 360
+                }
+                try? await Task.sleep(for: .seconds(Self.arrowTurn))
+            } while environment.syncState.isSyncing
+
+            // Wound back to an equivalent angle now that nothing is animating,
+            // so a long-lived window cannot accumulate a large `Double`.
+            arrowAngle = arrowAngle.truncatingRemainder(dividingBy: 360)
+            isArrowTurning = false
         }
     }
 
