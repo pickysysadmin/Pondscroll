@@ -217,9 +217,14 @@ nonisolated enum ReaderDocument {
     ///
     /// The glyph is `aria-hidden` so VoiceOver reads the headline's words and
     /// nothing else; that it is a link is something VoiceOver already announces.
+    ///
+    /// A non-web link is drawn as bare words, the same as an item with no link
+    /// at all. `ArticleWebView` refuses to hand anything but `http`/`https` to
+    /// the system opener, so a `file://` or custom-scheme headline would
+    /// otherwise be a link that silently does nothing when tapped.
     private static func headline(_ title: String, url: URL?) -> String {
         let words = escaped(title)
-        guard let url else { return words }
+        guard let url, ArticleWebView.isWebURL(url) else { return words }
         let glyph = "<span class=\"reader-link\" aria-hidden=\"true\">\u{2197}</span>"
         return "<a href=\"\(escaped(url.absoluteString))\">\(words)\(glyph)</a>"
     }

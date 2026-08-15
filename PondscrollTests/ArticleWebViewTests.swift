@@ -49,6 +49,39 @@ struct ArticleWebViewTests {
         #expect(ArticleWebView.webBaseURL(nil) == nil)
     }
 
+    @Test("Only the web schemes reach the system opener")
+    func externalOpenerKeepsWebSchemes() {
+        // `openExternally` guards on this, so what it admits is what a tap on a
+        // feed-supplied link is allowed to hand to `UIApplication.open` /
+        // `NSWorkspace.open`.
+        #expect(ArticleWebView.isWebURL(URL(string: "https://example.com/a")!))
+        #expect(ArticleWebView.isWebURL(URL(string: "http://example.com/a")!))
+        #expect(ArticleWebView.isWebURL(URL(string: "HTTPS://example.com/a")!))
+    }
+
+    @Test("A feed cannot pick which app a tap launches")
+    func externalOpenerRefusesEverythingElse() {
+        // Each of these is a registered handler on one platform or the other,
+        // and `NSWorkspace.open` acts on `file://` — opening local documents in
+        // their default application and launching installed applications.
+        for candidate in [
+            "file:///Applications/",
+            "file:///Applications/Calculator.app",
+            "shortcuts://run-shortcut?name=x",
+            "tel:+15555550100",
+            "facetime://someone@example.com",
+            "mailto:someone@example.com",
+            "javascript:void(0)",
+            "data:text/html,<p>x</p>",
+            "example.com/no-scheme"
+        ] {
+            #expect(
+                ArticleWebView.isWebURL(URL(string: candidate)!) == false,
+                "\(candidate) should not reach the system opener"
+            )
+        }
+    }
+
     @MainActor
     @Test("The feed's own JavaScript does not run")
     func configurationDisablesContentJavaScript() {

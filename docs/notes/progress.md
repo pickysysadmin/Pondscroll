@@ -2514,3 +2514,45 @@ and is now gone. The headline tap and a plain `target="_blank"` still reach the 
 
 501 unit tests green on macOS — 497 plus the four new ones — 502 on the iPhone simulator, and
 `scripts/run-tests.sh ui` green on iPhone: 34 passed plus the 2 iPad-gated skips.
+
+### #36 — Feed-supplied URL handed to the system opener ✅ 2026-08-15
+
+The other half of the same audit finding. `openExternally` passed whatever URL the tapped link
+carried to `UIApplication.shared.open` / `NSWorkspace.shared.open` with no scheme check, and that URL
+came from the feed: `decodeLenientURL` is a bare `URL(string:)`, `DTOMapping` stores it on
+`Article.url`, and `ReaderDocument.headline` renders it as the `href` of the `<h1>` — the most
+tappable thing on the screen. The value is HTML-escaped, which stops attribute breakout and places no
+constraint at all on the scheme. So a feed chose which registered handler a tap invoked, with no
+confirmation of the kind a browser interposes; on macOS the sink also acts on `file://`, opening local
+documents in their default application and launching installed applications.
+
+The predicate #35 left behind is now shared rather than duplicated:
+
+```swift
+nonisolated static func isWebURL(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased() else { return false }
+    return scheme == "http" || scheme == "https"
+}
+```
+
+`webBaseURL` calls it, and `openExternally` guards on it before either platform's opener. One guard
+at the opener covers both routes the same input takes out of the document — the headline link and
+every link in the article body — rather than one check per call site.
+
+**`nonisolated`, or it doesn't compile.** `ArticleWebView`'s `UIViewRepresentable` conformance makes
+the type main-actor isolated, and `ReaderDocument` builds its markup off the main actor:
+`call to main actor-isolated static method 'isWebURL' in a synchronous nonisolated context`. The
+predicate reads nothing but its argument, so nonisolated is honest as well as necessary.
+
+**The headline falls back to bare words for a non-web link**, the same as an item with no link at
+all. With the guard in and without this, a `file://` headline would still draw as a link and do
+nothing when tapped — a promise the app can no longer keep. The audit raised it as a question; the
+existing `headlineWithoutURLIsPlain` case already established what "no usable link" looks like, so
+this is that path, not a new one.
+
+**Tests are on the predicate, not the opener.** `UIApplication.shared.open` has no seam worth
+building one for, and the guard is the whole mechanism: nine rejected candidates including both
+`file://` forms, `shortcuts://`, `tel:`, `facetime://` and a scheme-less string, plus the three
+accepted spellings. `ReaderDocumentTests` covers the headline fallback for two of them.
+
+505 unit tests green on the iPhone simulator — 502 plus the three new ones — and 504 on macOS.

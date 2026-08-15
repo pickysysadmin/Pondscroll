@@ -123,6 +123,16 @@ struct ArticleWebView {
         }
 
         private static func openExternally(_ url: URL) {
+            // A feed supplies this URL, and the system opener hands whatever it
+            // gets to whichever app registered the scheme — so a feed would be
+            // choosing which app the reader's tap launches. On macOS the sink
+            // is `NSWorkspace.open`, which acts on `file://` as well: opening
+            // local documents in their default application, and launching
+            // applications outright.
+            //
+            // One guard here covers both routes the same input takes out of the
+            // document: the headline link and every link in the article body.
+            guard ArticleWebView.isWebURL(url) else { return }
             #if canImport(UIKit)
             UIApplication.shared.open(url)
             #elseif canImport(AppKit)
@@ -142,9 +152,22 @@ struct ArticleWebView {
     /// Nil is the safe fallback: relative paths stop resolving, which is the
     /// right outcome for a link the app can't place anyway.
     static func webBaseURL(_ url: URL?) -> URL? {
-        guard let url, let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else { return nil }
+        guard let url, Self.isWebURL(url) else { return nil }
         return url
+    }
+
+    /// Whether a feed-supplied URL is one the app will act on.
+    ///
+    /// The single rule behind both the base URL and the external opener: an
+    /// article link is a web address, and every other scheme reaching either
+    /// sink is a feed naming an origin or picking an app to launch. Case is
+    /// folded because RFC 3986 makes the scheme case-insensitive and a feed is
+    /// free to spell it either way.
+    /// `nonisolated` because `ReaderDocument` builds its markup off the main
+    /// actor; the representable conformance would otherwise isolate this.
+    nonisolated static func isWebURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
     }
 
     /// Built here rather than inline in `makeWebView` so a test can assert on

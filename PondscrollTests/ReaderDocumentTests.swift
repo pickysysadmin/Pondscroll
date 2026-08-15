@@ -145,6 +145,18 @@ struct ReaderDocumentTests {
         #expect(!document.contains("<a href="))
     }
 
+    @Test("A non-web item link is drawn as words rather than a dead link")
+    func headlineWithNonWebURLIsPlain() {
+        // `decodeLenientURL` puts any scheme on `Article.url`, and the opener
+        // refuses everything but http/https — so drawing this as a link would
+        // promise a tap that does nothing.
+        for candidate in ["file:///Applications/", "shortcuts://run-shortcut?name=x"] {
+            let document = html(header: header(url: URL(string: candidate)))
+            #expect(document.contains("<h1 class=\"reader-title\">A Headline</h1>"))
+            #expect(!document.contains("<a href="))
+        }
+    }
+
     @Test("An empty title is drawn as Untitled")
     func emptyTitleFallsBack() {
         // Otherwise the headline is a tappable strip of nothing.
