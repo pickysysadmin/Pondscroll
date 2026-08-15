@@ -2461,3 +2461,56 @@ is that the modifier is attached, not that a pull reaches it.
 
 497 unit tests green on macOS, and `scripts/run-tests.sh ui both` green: 34 passed plus 2 skipped on
 iPhone, 36 passed on iPad.
+
+### #35 — Feed JavaScript in the reader web view ✅ 2026-08-15
+
+Found by a security audit run against 5d50900, and it was an inconsistency with this codebase's own
+stated policy rather than a novel idea: `LocalReadability` has disabled content JavaScript since
+Chunk 8, with a comment explaining why, and the reader web view — which renders the same untrusted
+feed HTML — never had the same line. `ItemDTO.contentHTML` reaches `loadHTMLString` verbatim, so a
+feed's `<img onload=…>` ran on opening the article.
+
+**The origin was the feed's choice too, which is what made it worth HIGH.** The second argument to
+`loadHTMLString` is the document's origin, and it was `article.url` — decoded by `decodeLenientURL`,
+which is a bare `URL(string:)` with no scheme or host restriction. So the feed authored the script
+*and* named the origin it ran in: a same-origin read of any host that authenticates by network
+position, the user's own FreshRSS host included.
+
+Both halves are closed in `ArticleWebView`:
+
+```swift
+configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+```
+
+```swift
+static func webBaseURL(_ url: URL?) -> URL? {
+    guard let url, let scheme = url.scheme?.lowercased(),
+          scheme == "http" || scheme == "https" else { return nil }
+    return url
+}
+```
+
+**The filter lives at the load, not at the call site.** The audit proposed narrowing `baseURL` where
+`ArticleReaderView` passes it in. Doing it inside `sync`, where `loadHTMLString` actually runs, means
+no future caller of `ArticleWebView` can reintroduce it — and it leaves a helper `openExternally`
+can share when #36 lands, which is the same predicate.
+
+**Nothing the app itself does is affected, which is the whole reason this is safe to turn off.**
+`allowsContentJavaScript` governs the *content's* scripting; the progress meter is a `WKUserScript`,
+the restore and the typography restyle are `evaluateJavaScript`, and `ReaderDocument.html` has no
+`<script>` of its own. Images, embeds, tables and relative-path resolution are untouched.
+
+**The configuration moved out of `makeWebView` to be testable.** `makeConfiguration(_:)` is a static
+that returns the `WKWebViewConfiguration`, so `ArticleWebViewTests` asserts the two flags without
+standing up a `WKWebView` — and asserts the progress user script is still installed alongside them,
+so widening the flag back fails a test rather than passing quietly. The scheme predicate is covered
+against `file://`, `data:`, `javascript:`, `shortcuts://` and `mailto:`, plus a capitalised `HTTPS`
+because RFC 3986 makes schemes case-insensitive and a feed may spell it either way.
+
+**#36 is partially mitigated by this, not fixed.** The chained no-tap variant — feed script calling
+`window.open` inside a real gesture, arriving with `targetFrame == nil` — needs content JavaScript
+and is now gone. The headline tap and a plain `target="_blank"` still reach the unguarded
+`openExternally`, so that issue keeps its full scope; the details are in a comment on it.
+
+501 unit tests green on macOS — 497 plus the four new ones — 502 on the iPhone simulator, and
+`scripts/run-tests.sh ui` green on iPhone: 34 passed plus the 2 iPad-gated skips.

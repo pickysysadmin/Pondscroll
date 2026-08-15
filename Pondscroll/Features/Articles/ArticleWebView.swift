@@ -31,7 +31,9 @@ struct ArticleWebView {
     /// original/extracted toggle is a second value for the same article.
     let documentID: String
     let html: String
-    /// The article's own URL, so relative image and link paths resolve.
+    /// The article's own URL, so relative image and link paths resolve. Passed
+    /// through `webBaseURL` before the load — it comes from the feed, and it
+    /// decides the document's origin.
     let baseURL: URL?
     /// Re-applied whenever it changes, without a reload. Carries the theme as
     /// well as the typography, so a light/dark switch doesn't reload either.
@@ -131,13 +133,39 @@ struct ArticleWebView {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    /// The document's base URL, narrowed to the two web schemes.
+    ///
+    /// The article's URL arrives from the feed through `decodeLenientURL`,
+    /// which is a bare `URL(string:)` — any scheme, any host. `loadHTMLString`
+    /// takes that value as the document's *origin*, so left unfiltered a feed
+    /// would name the origin its own markup loads and links resolve against.
+    /// Nil is the safe fallback: relative paths stop resolving, which is the
+    /// right outcome for a link the app can't place anyway.
+    static func webBaseURL(_ url: URL?) -> URL? {
+        guard let url, let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return nil }
+        return url
+    }
+
+    /// Built here rather than inline in `makeWebView` so a test can assert on
+    /// the security-relevant flags without standing up a `WKWebView`.
     @MainActor
-    private func makeWebView(_ coordinator: Coordinator) -> WKWebView {
+    static func makeConfiguration(_ coordinator: Coordinator) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         // Feed bodies pull images and embeds from third-party hosts. Nothing
         // they set needs to outlive the read, and the same choice is made for
         // Chunk 8's extraction web view.
         configuration.websiteDataStore = .nonPersistent()
+        // Feed HTML is untrusted markup, and its own scripting has no business
+        // running — the same rule `LocalReadability` applies to the same
+        // content. Without this the feed both authors the script and, through
+        // the base URL, picks the origin it runs in.
+        //
+        // *Content* JavaScript only: the progress user script, the restore and
+        // the typography restyle all run through `WKUserScript` /
+        // `evaluateJavaScript` and are unaffected, as are images, embeds,
+        // tables and relative-path resolution.
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         #if canImport(UIKit)
         configuration.allowsInlineMediaPlayback = true
         #endif
@@ -161,7 +189,12 @@ struct ArticleWebView {
         )
         configuration.userContentController.add(coordinator, name: ReaderDocument.progressHandler)
 
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        return configuration
+    }
+
+    @MainActor
+    private func makeWebView(_ coordinator: Coordinator) -> WKWebView {
+        let webView = WKWebView(frame: .zero, configuration: Self.makeConfiguration(coordinator))
         webView.navigationDelegate = coordinator
         // Off deliberately: a horizontal swipe belongs to the navigation stack's
         // left-edge pop, not to WebKit's history.
@@ -207,7 +240,7 @@ struct ArticleWebView {
             // `.atDocumentEnd`, so nothing races.
             let onProgress = onProgress
             Task { onProgress(nil) }
-            webView.loadHTMLString(html, baseURL: baseURL)
+            webView.loadHTMLString(html, baseURL: Self.webBaseURL(baseURL))
             return
         }
 
