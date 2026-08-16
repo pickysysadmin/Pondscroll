@@ -270,6 +270,88 @@ struct ArticleReaderModelTests {
         #expect(harness.model.extractionFailure != nil)
     }
 
+    // MARK: - The cached reading estimate
+
+    /// The cache exists because the progress meter re-runs the reader's `body`
+    /// once per animation frame, so every one of these is a case where a stale
+    /// answer would be shown rather than merely a slow one.
+
+    @Test("Repeated reads of the estimate agree with a fresh scan")
+    func estimateIsStableAcrossReads() async throws {
+        let harness = try harness()
+        let id = try await seed(harness.store, 1)
+        await harness.model.open(id)
+
+        let fresh = ReadingEstimate.of(html: harness.model.bodyHTML, speed: 250)
+        // Stands in for the per-frame re-entry from `body`.
+        for _ in 0..<5 {
+            #expect(harness.model.estimate(speed: 250) == fresh)
+        }
+    }
+
+    @Test("Switching to the extraction re-counts rather than reusing the stub's estimate")
+    func estimateFollowsTheFullTextToggle() async throws {
+        let harness = try harness()
+        // The default fake extraction is *shorter* than the stub, which would
+        // pass a broken cache by accident.
+        harness.extractor.result = .success(
+            ExtractedArticle(
+                html: String(repeating: "<p>a paragraph of the real article</p>", count: 20),
+                title: "Extracted",
+                byline: "Someone"
+            )
+        )
+        let id = try await seedWithURL(harness.store, 1)
+        await harness.model.open(id)
+
+        let stub = harness.model.estimate(speed: 250)
+        await harness.model.extract(using: .local)
+        let extracted = harness.model.estimate(speed: 250)
+
+        #expect(extracted == ReadingEstimate.of(html: harness.model.bodyHTML, speed: 250))
+        #expect(extracted.words > stub.words)
+
+        // And back — the original's count must not stay stuck on the longer one.
+        await harness.model.toggleFullText()
+        #expect(harness.model.estimate(speed: 250) == stub)
+    }
+
+    @Test("Moving to another article re-counts")
+    func estimateFollowsTheArticle() async throws {
+        let harness = try harness()
+        let first = try await seed(harness.store, 1)
+        try await harness.store.upsert([
+            Sample.item(id: Sample.itemID(2), body: "<p>a rather longer body than the other one</p>")
+        ])
+
+        await harness.model.open(first)
+        let one = harness.model.estimate(speed: 250)
+        await harness.model.open(Sample.itemID(2))
+        let two = harness.model.estimate(speed: 250)
+
+        #expect(two.words > one.words)
+        #expect(two == ReadingEstimate.of(html: harness.model.bodyHTML, speed: 250))
+    }
+
+    /// Words-per-minute is a setting the reader can change without the document
+    /// changing, so it has to be part of the cache key.
+    @Test("Changing the reading speed re-counts")
+    func estimateFollowsTheSpeed() async throws {
+        let harness = try harness()
+        let id = try await seed(harness.store, 1)
+        try await harness.store.upsert([
+            Sample.item(id: id, body: String(repeating: "<p>word word word</p>", count: 400))
+        ])
+        await harness.model.open(id)
+
+        let slow = harness.model.estimate(speed: 100)
+        let fast = harness.model.estimate(speed: 500)
+
+        #expect(slow.words == fast.words)
+        #expect(slow.minutes > fast.minutes)
+        #expect(fast == ReadingEstimate.of(html: harness.model.bodyHTML, speed: 500))
+    }
+
     // MARK: - Reading progress
 
     /// `nil` is what the meter hides on, and the two ways a document says

@@ -210,11 +210,15 @@ struct ArticleReaderView: View {
             .joined(separator: " · ")
     }
 
-    /// Measured from the same `bodyHTML` the document below is built from, in the
-    /// same pass — so a word count in the header costs no extra reload, and the
-    /// full-text toggle's longer text is recounted for free.
+    /// Measured from the same `bodyHTML` the document below is built from — so a
+    /// word count in the header costs no extra reload, and the full-text
+    /// toggle's longer text is recounted for free.
+    ///
+    /// The scan itself lives on the model, cached per document, because `body`
+    /// re-runs once per animation frame while the progress meter is moving. See
+    /// `ArticleReaderModel.estimate(speed:)`.
     private var estimate: ReadingEstimate {
-        ReadingEstimate.of(html: model.bodyHTML, speed: settings.wordsPerMinute)
+        model.estimate(speed: settings.wordsPerMinute)
     }
 
     private var sourceName: String {
@@ -311,7 +315,10 @@ struct ArticleReaderView: View {
     /// The meter's thickness, shared by both placements so they can't drift
     /// apart — the top one's inset height is this, and the bottom one's strip is
     /// this, and a reader who moves the setting should see the same line move.
-    private static let progressMeterHeight: CGFloat = 3
+    ///
+    /// `fileprivate` because the two meters that use it are their own `View`s
+    /// now rather than computed properties here — see `TopProgressMeter`.
+    fileprivate static let progressMeterHeight: CGFloat = 3
 
     /// Where the meter is drawn, or that it isn't — Issue 31.
     ///
@@ -322,104 +329,25 @@ struct ArticleReaderView: View {
         settings.progressPlacement
     }
 
-    /// How far through the article the reader is, drawn full width under the
-    /// toolbar.
+    /// The placement gate only — the fraction itself is read one level down.
     ///
-    /// **None of the bottom meter's geometry applies.** That one is inset to
-    /// clear a glass capsule's curve; this is a band across the whole window
-    /// with no outline to fit inside, so it is a plain leading-aligned fill.
-    ///
-    /// It carries the same accessibility representation, and the two placements
-    /// are exclusive — `reader.progress` is on one element or on none.
+    /// **Nothing here may touch `model.scrollProgress`.** The setting changes
+    /// when a reader visits Settings; the fraction changes once per animation
+    /// frame while a finger is moving, and reading it at this level would put
+    /// that dependency on the whole of `body`. See `TopProgressMeter`.
     @ViewBuilder
     private var topProgressMeter: some View {
-        if progressPlacement == .top, let progress = model.scrollProgress {
-            GeometryReader { proxy in
-                Palette.accent
-                    .frame(width: proxy.size.width * progress)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(height: Self.progressMeterHeight)
-            // The inset region sits outside the body's own background, so
-            // without this the unfilled part of the track is whatever the window
-            // is rather than the page the article is on.
-            .background(Palette.background)
-            .accessibilityRepresentation {
-                ProgressView(value: progress)
-                    .accessibilityLabel("Reading progress")
-                    .accessibilityIdentifier("reader.progress")
-            }
+        if progressPlacement == .top {
+            TopProgressMeter(model: model)
         }
     }
 
-    /// How far through the article the reader is, drawn along the bottom inside
-    /// edge of the glass capsule.
-    ///
-    /// The placement this shipped as, and the one that costs no vertical space
-    /// at all — the bar is already on screen, and this uses 3pt of it that were
-    /// doing nothing. It stopped being the default in Issue 31 for a reason no
-    /// amount of geometry fixes: nobody is looking down here while reading.
-    ///
-    /// **The inset is computed from the capsule, not chosen.** A flat 8pt was
-    /// the first shape and the ends overran the bubble: this low down the
-    /// outline is already curving inwards, so a line that clears the sides at
-    /// the bar's mid-height still pokes out past them here. The inset that fits
-    /// depends on the corner radius, which is half the bar's height, which moves
-    /// with Dynamic Type — any literal is right at one text size and wrong at
-    /// the rest. `halfWidthLost` is that curve solved at the line's own bottom
-    /// edge, which is the widest point it has to fit.
-    ///
-    /// Masking the overlay with the bar's `Capsule` also fits, and was tried:
-    /// it makes the overlay cover the whole bar, and an accessibility element
-    /// that size shadows every button under it in the tree — the UI test failed
-    /// on `reader.bar.read` being unreachable. Staying a 3pt strip avoids the
-    /// problem rather than working around it. Clipping the *bar* is out for a
-    /// different reason: that puts a clip on a glass effect, which renders from
-    /// what is behind it.
-    ///
-    /// Nothing animates: scroll already arrives at frame rate, and an implicit
-    /// animation on top of that only adds lag between the thumb and the line.
+    /// The placement gate only — as with `topProgressMeter`, the per-frame
+    /// fraction is read inside `BottomProgressMeter` and not here.
     @ViewBuilder
     private var progressMeter: some View {
-        if progressPlacement == .bottom, let progress = model.scrollProgress {
-            GeometryReader { proxy in
-                let radius = proxy.size.height / 2
-                // How far the outline has closed in by the time it reaches the
-                // line's bottom edge, from the circle the capsule's end is.
-                let dy = max(0, radius - Spacing.tight)
-                let halfWidthLost = radius - (radius * radius - dy * dy).squareRoot()
-                // A point of daylight, so the line sits *in* the bubble rather
-                // than touching its outline.
-                let inset = halfWidthLost + 1
-                let available = max(0, proxy.size.width - inset * 2)
-
-                Palette.accent
-                    .frame(width: available * progress, height: Self.progressMeterHeight)
-                    .clipShape(.capsule)
-                    .frame(width: available, height: Self.progressMeterHeight, alignment: .leading)
-                    // Read out as a progress indicator rather than as a bare
-                    // element: where you are in a long article is worth
-                    // announcing, and this is decoration to everything else.
-                    //
-                    // **`.accessibilityRepresentation`, not
-                    // `.accessibilityValue` on the drawing itself.** That was
-                    // the first shape, and on macOS it produced an `Other` with
-                    // the label attached and no value at all — AppKit has no
-                    // `AXValue` to put it in. A real `ProgressView` carries the
-                    // fraction on both platforms because both map it to a
-                    // progress indicator, and none of it is ever drawn.
-                    .accessibilityRepresentation {
-                        ProgressView(value: progress)
-                            .accessibilityLabel("Reading progress")
-                            .accessibilityIdentifier("reader.progress")
-                    }
-                    .padding(.horizontal, inset)
-                    .padding(.bottom, Spacing.tight)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            }
-            // The bar's buttons are underneath: the meter reports, it never
-            // takes a tap.
-            .allowsHitTesting(false)
+        if progressPlacement == .bottom {
+            BottomProgressMeter(model: model)
         }
     }
 
@@ -638,5 +566,128 @@ struct ArticleReaderView: View {
     private func toggleRead() async {
         await model.toggleRead()
         await environment.sidebar.load()
+    }
+}
+
+
+// MARK: - The meters
+
+/// How far through the article the reader is, drawn full width under the
+/// toolbar.
+///
+/// **Its own `View` so that `scrollProgress` invalidates only this.** The
+/// script behind the reader reports a fraction once per `requestAnimationFrame`
+/// while a finger is moving; read from a computed property of
+/// `ArticleReaderView`, that dependency lands on the enclosing `body` and every
+/// frame re-runs the whole thing — which is how Issue 39's per-frame re-scan of
+/// the article body happened. Keeping the read down here means anything
+/// expensive that later lands in the reader's `body` is out of the frame loop
+/// by construction, rather than by remembering.
+///
+/// **None of the bottom meter's geometry applies.** That one is inset to clear
+/// a glass capsule's curve; this is a band across the whole window with no
+/// outline to fit inside, so it is a plain leading-aligned fill.
+///
+/// It carries the same accessibility representation, and the two placements are
+/// exclusive — `reader.progress` is on one element or on none.
+private struct TopProgressMeter: View {
+
+    let model: ArticleReaderModel
+
+    var body: some View {
+        if let progress = model.scrollProgress {
+            GeometryReader { proxy in
+                Palette.accent
+                    .frame(width: proxy.size.width * progress)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: ArticleReaderView.progressMeterHeight)
+            // The inset region sits outside the body's own background, so
+            // without this the unfilled part of the track is whatever the window
+            // is rather than the page the article is on.
+            .background(Palette.background)
+            .accessibilityRepresentation {
+                ProgressView(value: progress)
+                    .accessibilityLabel("Reading progress")
+                    .accessibilityIdentifier("reader.progress")
+            }
+        }
+    }
+}
+
+/// How far through the article the reader is, drawn along the bottom inside
+/// edge of the glass capsule.
+///
+/// Its own `View` for the same reason as `TopProgressMeter`.
+///
+/// The placement this shipped as, and the one that costs no vertical space at
+/// all — the bar is already on screen, and this uses 3pt of it that were doing
+/// nothing. It stopped being the default in Issue 31 for a reason no amount of
+/// geometry fixes: nobody is looking down here while reading.
+///
+/// **The inset is computed from the capsule, not chosen.** A flat 8pt was the
+/// first shape and the ends overran the bubble: this low down the outline is
+/// already curving inwards, so a line that clears the sides at the bar's
+/// mid-height still pokes out past them here. The inset that fits depends on
+/// the corner radius, which is half the bar's height, which moves with Dynamic
+/// Type — any literal is right at one text size and wrong at the rest.
+/// `halfWidthLost` is that curve solved at the line's own bottom edge, which is
+/// the widest point it has to fit.
+///
+/// Masking the overlay with the bar's `Capsule` also fits, and was tried: it
+/// makes the overlay cover the whole bar, and an accessibility element that
+/// size shadows every button under it in the tree — the UI test failed on
+/// `reader.bar.read` being unreachable. Staying a 3pt strip avoids the problem
+/// rather than working around it. Clipping the *bar* is out for a different
+/// reason: that puts a clip on a glass effect, which renders from what is
+/// behind it.
+///
+/// Nothing animates: scroll already arrives at frame rate, and an implicit
+/// animation on top of that only adds lag between the thumb and the line.
+private struct BottomProgressMeter: View {
+
+    let model: ArticleReaderModel
+
+    var body: some View {
+        if let progress = model.scrollProgress {
+            GeometryReader { proxy in
+                let radius = proxy.size.height / 2
+                // How far the outline has closed in by the time it reaches the
+                // line's bottom edge, from the circle the capsule's end is.
+                let dy = max(0, radius - Spacing.tight)
+                let halfWidthLost = radius - (radius * radius - dy * dy).squareRoot()
+                // A point of daylight, so the line sits *in* the bubble rather
+                // than touching its outline.
+                let inset = halfWidthLost + 1
+                let available = max(0, proxy.size.width - inset * 2)
+
+                Palette.accent
+                    .frame(width: available * progress, height: ArticleReaderView.progressMeterHeight)
+                    .clipShape(.capsule)
+                    .frame(width: available, height: ArticleReaderView.progressMeterHeight, alignment: .leading)
+                    // Read out as a progress indicator rather than as a bare
+                    // element: where you are in a long article is worth
+                    // announcing, and this is decoration to everything else.
+                    //
+                    // **`.accessibilityRepresentation`, not
+                    // `.accessibilityValue` on the drawing itself.** That was
+                    // the first shape, and on macOS it produced an `Other` with
+                    // the label attached and no value at all — AppKit has no
+                    // `AXValue` to put it in. A real `ProgressView` carries the
+                    // fraction on both platforms because both map it to a
+                    // progress indicator, and none of it is ever drawn.
+                    .accessibilityRepresentation {
+                        ProgressView(value: progress)
+                            .accessibilityLabel("Reading progress")
+                            .accessibilityIdentifier("reader.progress")
+                    }
+                    .padding(.horizontal, inset)
+                    .padding(.bottom, Spacing.tight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
+            // The bar's buttons are underneath: the meter reports, it never
+            // takes a tap.
+            .allowsHitTesting(false)
+        }
     }
 }

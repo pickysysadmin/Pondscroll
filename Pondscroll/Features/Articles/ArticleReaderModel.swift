@@ -204,6 +204,39 @@ final class ArticleReaderModel {
         return isShowingExtracted ? "\(article.id)|extracted" : "\(article.id)|original"
     }
 
+    /// The reading estimate for the body on screen, computed once per document.
+    ///
+    /// **The cache is the point, not an optimisation.** `ArticleReaderView`
+    /// reaches this from `body` (via the byline), and the progress meter's
+    /// per-frame writes to `scrollProgress` re-run that `body` — so a plain
+    /// recompute re-scans the whole feed-supplied article on every animation
+    /// frame while a finger is moving. Measured at ~230 ms a frame for a
+    /// one-megabyte body against a 16.7 ms budget, and `contentHTML` arrives
+    /// from the feed with no size cap at all.
+    ///
+    /// Keyed on `documentID` rather than the HTML string for the same reason
+    /// the web view is: the string changes with every font-size tap, while the
+    /// original/extracted toggle — the one body change that matters here — is
+    /// exactly what `documentID` already distinguishes. `speed` is part of the
+    /// key because the reader can change words-per-minute without the document
+    /// changing.
+    ///
+    /// `@ObservationIgnored` is required, not tidiness: writing an observed
+    /// property from inside a `body` evaluation would invalidate the view that
+    /// is mid-evaluation and spin.
+    @ObservationIgnored
+    private var cachedEstimate: (documentID: String, speed: Int, value: ReadingEstimate)?
+
+    func estimate(speed: Int) -> ReadingEstimate {
+        let id = documentID
+        if let cachedEstimate, cachedEstimate.documentID == id, cachedEstimate.speed == speed {
+            return cachedEstimate.value
+        }
+        let value = ReadingEstimate.of(html: bodyHTML, speed: speed)
+        cachedEstimate = (id, speed, value)
+        return value
+    }
+
     var hasExtraction: Bool { article?.extractedHTML != nil }
 
     /// Local first, then whatever remote services Settings has usable.
