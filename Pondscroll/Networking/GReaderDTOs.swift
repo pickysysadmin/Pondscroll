@@ -188,9 +188,29 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
     /// `crawlTimeMsec` as a date, or `nil` if the server omitted it. FreshRSS
     /// always sends it; callers still need a fallback for servers that don't —
     /// see `Article.init(_:)`.
+    ///
+    /// Implausible values are rejected rather than stored. The newest crawl time
+    /// in a scope becomes the Mark All Read cutoff, so a single far-future or
+    /// non-finite row would win that comparison for the whole scope and reach
+    /// `GReaderClient.markAllAsRead`, where an out-of-range `Int64` conversion
+    /// traps — a crash `PendingOperationQueue`'s durability then replays on
+    /// every launch.
     var crawledAt: Date? {
-        guard let crawlTimeMsec, let msec = Double(crawlTimeMsec), msec > 0 else { return nil }
+        guard let crawlTimeMsec, let msec = Double(crawlTimeMsec),
+              msec.isFinite, msec > 0, msec < Self.latestPlausibleMsec else { return nil }
         return Date(timeIntervalSince1970: msec / 1000)
+    }
+
+    /// Year 2200 in milliseconds: past any real crawl time, and well inside the
+    /// range `Int64(seconds * 1_000_000_000)` can represent (which runs out in
+    /// 2262).
+    private static let latestPlausibleMsec = 7_258_118_400_000.0
+
+    /// `seconds` pinned to a sane epoch range — non-finite becomes the epoch,
+    /// and anything outside 1970...2200 is clamped to the nearest bound.
+    private static func plausibleSeconds(_ seconds: Double) -> Double {
+        guard seconds.isFinite else { return 0 }
+        return min(max(seconds, 0), latestPlausibleMsec / 1000)
     }
 
     /// Body HTML, preferring `content` where a server sends both.
@@ -217,9 +237,12 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
         id = try container.decode(String.self, forKey: .id)
         title = try container.decodeIfPresent(String.self, forKey: .title)
         author = try container.decodeIfPresent(String.self, forKey: .author)
-        // Seconds since epoch, as a JSON number.
+        // Seconds since epoch, as a JSON number. Clamped rather than trusted: it
+        // is non-optional, so there is nothing to fall back to, and a non-finite
+        // or absurd value would poison every sort, grouping and retention
+        // comparison it takes part in.
         let published = try container.decode(Double.self, forKey: .published)
-        publishedAt = Date(timeIntervalSince1970: published)
+        publishedAt = Date(timeIntervalSince1970: Self.plausibleSeconds(published))
         crawlTimeMsec = try container.decodeIfPresent(String.self, forKey: .crawlTimeMsec)
         origin = try container.decode(ItemOriginDTO.self, forKey: .origin)
         categories = try container.decodeIfPresent([String].self, forKey: .categories) ?? []

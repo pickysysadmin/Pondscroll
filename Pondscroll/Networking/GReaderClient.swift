@@ -306,7 +306,7 @@ actor GReaderClient: GReaderAPI {
             // Whole seconds: `ot` is a Unix timestamp, and a fractional one is
             // not something every GReader server parses.
             if let newerThan {
-                query.append(("ot", String(Int(newerThan.timeIntervalSince1970))))
+                query.append(("ot", String(newerThan.epochUnits(perSecond: 1))))
             }
             return self.endpoint.get("stream/items/ids", query: query)
         }
@@ -394,7 +394,7 @@ actor GReaderClient: GReaderAPI {
     /// they were actually looking at; `PendingOperationQueue` is the one that
     /// works it out.
     func markAllAsRead(in stream: StreamID, olderThan date: Date) async throws {
-        let nanoseconds = Int64((date.timeIntervalSince1970 * 1_000_000_000).rounded())
+        let nanoseconds = date.epochUnits(perSecond: 1_000_000_000)
         _ = try await authenticatedData(needsEditToken: true) { token in
             self.endpoint.post(
                 "mark-all-as-read",
@@ -402,5 +402,30 @@ actor GReaderClient: GReaderAPI {
                 editToken: token
             )
         }
+    }
+}
+
+private extension Date {
+    /// The epoch offset scaled by `unitsPerSecond` and rounded **down**,
+    /// saturating instead of trapping.
+    ///
+    /// Down, because both callers pass a bound: rounding a sync lower bound up
+    /// skips the items in the fraction of a second it crosses, and rounding a
+    /// Mark All Read cutoff up marks articles the user never saw.
+    ///
+    /// Sync bounds and the Mark All Read cutoff are both derived from
+    /// server-supplied timestamps, and `Int64(_:)` traps rather than throwing on
+    /// an out-of-range or non-finite value — a crash no `catch` upstream can
+    /// contain, and one the durable operation queue would replay on every
+    /// launch. `ItemDTO.crawledAt` rejects implausible timestamps on the way in;
+    /// this covers rows already stored before it did.
+    nonisolated func epochUnits(perSecond unitsPerSecond: Double) -> Int64 {
+        let scaled = (timeIntervalSince1970 * unitsPerSecond).rounded(.down)
+        guard !scaled.isNaN else { return 0 }
+        // 2^63, exactly representable as a `Double` and one past `Int64.max`.
+        let overflow = 9_223_372_036_854_775_808.0
+        guard scaled < overflow else { return .max }
+        guard scaled > -overflow else { return .min }
+        return Int64(scaled)
     }
 }

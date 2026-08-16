@@ -491,6 +491,25 @@ struct GReaderClientTests {
         #expect(request.bodyString.contains("T="))
     }
 
+    @Test(
+        "A far-future or non-finite cutoff saturates instead of trapping",
+        arguments: [Date(timeIntervalSince1970: 1e18), Date(timeIntervalSince1970: .infinity)]
+    )
+    func markAllAsReadSaturatesOutOfRangeCutoff(_ cutoff: Date) async throws {
+        // The cutoff comes from a server-supplied crawl time. `Int64(_:)` traps
+        // rather than throwing past 2262-04-11, and the durable operation queue
+        // replays that crash on every launch — so this must not trap.
+        installRoutes(["mark-all-as-read": .ok("OK")])
+        let client = try makeClient()
+
+        try await client.markAllAsRead(in: .category("Category,2"), olderThan: cutoff)
+
+        let request = try #require(
+            StubURLProtocol.requests.last { $0.path.hasSuffix("mark-all-as-read") }
+        )
+        #expect(request.bodyString.contains("ts=\(Int64.max)"))
+    }
+
     @Test("A missing edit token blocks the mutation")
     func missingEditTokenThrows() async throws {
         StubURLProtocol.install { request in

@@ -201,6 +201,61 @@ struct GReaderDTOTests {
         #expect(items[0].crawledAt == nil)
     }
 
+    @Test(
+        "An implausible crawlTimeMsec is rejected rather than stored",
+        arguments: [
+            // Year 57583. Passed the old `msec > 0` guard, became the newest
+            // crawl time in its scope, and so became the Mark All Read cutoff.
+            "1755000000000000",
+            "inf",
+            "Infinity",
+            "1e400",
+            "nan",
+            "-1",
+        ]
+    )
+    func implausibleCrawlTimeIsNil(_ msec: String) throws {
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000001","published":1,
+        "crawlTimeMsec":"\(msec)","origin":{"streamId":"feed/1"}}]}
+        """.utf8)
+        let items = try decoder.decode(ItemsDTO.self, from: json).items
+        #expect(items[0].crawledAt == nil)
+    }
+
+    @Test("The last crawl time before the Int64 nanosecond range still decodes")
+    func lastSafeCrawlTimeDecodes() throws {
+        // Year 2199. The cap is year 2200; `Int64(seconds * 1e9)` runs out in
+        // 2262, so the accepted range stays well inside it.
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000001","published":1,
+        "crawlTimeMsec":"7226582400000","origin":{"streamId":"feed/1"}}]}
+        """.utf8)
+        let items = try decoder.decode(ItemsDTO.self, from: json).items
+        #expect(items[0].crawledAt == Date(timeIntervalSince1970: 7_226_582_400))
+    }
+
+    @Test(
+        "An implausible published is clamped, not carried into sorting",
+        arguments: [
+            // Year 9999, and 1e17 seconds. `JSONDecoder` rejects a non-finite
+            // JSON number itself, so absurd-but-finite is what actually arrives.
+            (published: "253402300800", expected: 7_258_118_400.0),
+            (published: "1e17", expected: 7_258_118_400.0),
+            (published: "-1", expected: 0.0),
+            (published: "-1e17", expected: 0.0),
+        ]
+    )
+    func implausiblePublishedIsClamped(_ published: String, _ expected: Double) throws {
+        // `publishedAt` is non-optional, so there is nothing to fall back to.
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000001",
+        "published":\(published),"origin":{"streamId":"feed/1"}}]}
+        """.utf8)
+        let items = try decoder.decode(ItemsDTO.self, from: json).items
+        #expect(items[0].publishedAt == Date(timeIntervalSince1970: expected))
+    }
+
     @Test("FreshRSS puts the body in summary, not content")
     func bodyComesFromSummary() throws {
         // GReader's own spec uses `content`; FreshRSS only ever sends `summary`.
