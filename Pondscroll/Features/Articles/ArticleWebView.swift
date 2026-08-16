@@ -57,6 +57,20 @@ struct ArticleWebView {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var loadedDocumentID: String?
+        /// The base URL the current document was loaded with, so the navigation
+        /// policy can tell that document apart from one a feed sent the reader
+        /// to. Nil for an article the app couldn't place, which loads as
+        /// `about:blank`.
+        var loadedBaseURL: URL?
+        /// Set beside `loadHTMLString` and cleared by the first main-frame
+        /// navigation that matches it, so the allowance covers the app's own
+        /// load and nothing after it.
+        ///
+        /// Matching on the URL alone would not do: the base URL comes from the
+        /// feed, so a feed that links an article to its own address could have
+        /// the reader load the live page in place — the same substitution the
+        /// policy exists to prevent, spelled with a URL the policy recognises.
+        var awaitingDocumentLoad = false
         /// The most recent script, re-applied on `didFinish` in case typography
         /// changed while the document was still parsing — `setProperty` before
         /// `documentElement` exists does nothing.
@@ -96,15 +110,28 @@ struct ArticleWebView {
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction
         ) async -> WKNavigationActionPolicy {
-            // The first load is `loadHTMLString`, which arrives as `.other`.
-            // Anything the reader taps leaves the article, and following it
-            // in place would strand the user in a browser with no address bar
-            // and an X button that pops to the list.
-            let isOutbound = navigationAction.navigationType == .linkActivated
-                || navigationAction.targetFrame == nil
-            guard isOutbound, let url = navigationAction.request.url else { return .allow }
-            Self.openExternally(url)
-            return .cancel
+            // A nil target frame is a new window rather than a subframe, and
+            // that leaves the article as surely as a main-frame navigation
+            // does — a `target="_blank"` link is the ordinary way to get one.
+            switch ArticleWebView.route(
+                to: navigationAction.request.url,
+                tappedLink: navigationAction.navigationType == .linkActivated
+                    || navigationAction.targetFrame == nil,
+                isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
+                base: loadedBaseURL,
+                awaitingDocumentLoad: awaitingDocumentLoad
+            ) {
+            case .allow:
+                return .allow
+            case .allowDocumentLoad:
+                awaitingDocumentLoad = false
+                return .allow
+            case .openExternally(let url):
+                Self.openExternally(url)
+                return .cancel
+            case .block:
+                return .cancel
+            }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -168,6 +195,77 @@ struct ArticleWebView {
     nonisolated static func isWebURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
         return scheme == "http" || scheme == "https"
+    }
+
+    /// What the reader does with a navigation WebKit is asking about.
+    enum Route: Equatable {
+        /// Not the reader's business — a subframe.
+        case allow
+        /// The `loadHTMLString` the reader itself started.
+        case allowDocumentLoad
+        /// A tapped link, which leaves for the browser.
+        case openExternally(URL)
+        /// A navigation nobody asked for: cancelled, and nothing opened.
+        case block
+    }
+
+    /// Where a navigation goes: in place, or out to the browser.
+    ///
+    /// Separate from the delegate method so a test can assert the policy
+    /// without a `WKNavigationAction` to stand up or a browser to launch.
+    ///
+    /// **The rule is an allow-list on purpose.** Testing instead for the
+    /// navigation types known to be outbound — `.linkActivated` and a nil
+    /// target frame — was too narrow: a `<meta http-equiv="refresh">` in the
+    /// feed's own markup arrives as `.other` on the main frame, so a feed could
+    /// replace the article with a page of its choosing, inside a reader that
+    /// shows no address bar and still names the feed above it. A form on that
+    /// page then submitted as `.formSubmitted`, which the same gap allowed.
+    /// Naming the one navigation that may stay covers those two, client-side
+    /// redirects, and whatever navigation type WebKit adds next.
+    ///
+    /// That one navigation is matched on the *resolved* URL, because that is
+    /// what WebKit asks about: `loadHTMLString` against a base of
+    /// `https://example.com` navigates to `https://example.com/`, and
+    /// cancelling a document's own load would leave the reader blank. A nil
+    /// base — an article link `webBaseURL` won't place — loads `about:blank`.
+    /// It is also matched only while a load is outstanding, since the base URL
+    /// is itself the feed's to choose.
+    ///
+    /// **Only a tap leaves for the browser.** Handing every cancelled
+    /// navigation to `openExternally` would trade a page the feed opens inside
+    /// the reader for one it opens in Safari, unprompted, the moment an article
+    /// is scrolled past. What the reader didn't ask for simply doesn't happen.
+    nonisolated static func route(
+        to url: URL?,
+        tappedLink: Bool,
+        isMainFrame: Bool,
+        base: URL?,
+        awaitingDocumentLoad: Bool
+    ) -> Route {
+        // A subframe is the feed's business: an `<iframe>` is markup, not a
+        // navigation away from the article.
+        guard isMainFrame else { return .allow }
+        // Nothing to route and nothing to open. WebKit does not navigate the
+        // main frame to a request with no URL.
+        guard let url else { return .allow }
+        if awaitingDocumentLoad, isLoadedDocument(url, base: base) { return .allowDocumentLoad }
+        return tappedLink ? .openExternally(url) : .block
+    }
+
+    private nonisolated static func isLoadedDocument(_ url: URL, base: URL?) -> Bool {
+        guard let base else { return url.absoluteString == "about:blank" }
+        return resolvedForm(url) == resolvedForm(base)
+    }
+
+    /// A URL in the form WebKit navigates to, which spells the empty path of a
+    /// bare-host address `/`.
+    private nonisolated static func resolvedForm(_ url: URL) -> String {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: true) else {
+            return url.absoluteString
+        }
+        if components.path.isEmpty { components.path = "/" }
+        return components.url?.absoluteString ?? url.absoluteString
     }
 
     /// Built here rather than inline in `makeWebView` so a test can assert on
@@ -263,7 +361,13 @@ struct ArticleWebView {
             // `.atDocumentEnd`, so nothing races.
             let onProgress = onProgress
             Task { onProgress(nil) }
-            webView.loadHTMLString(html, baseURL: Self.webBaseURL(baseURL))
+            // Recorded beside the load, because the navigation policy allows
+            // exactly this document to happen in place and sends every other
+            // main-frame navigation out to the browser.
+            let documentBase = Self.webBaseURL(baseURL)
+            coordinator.loadedBaseURL = documentBase
+            coordinator.awaitingDocumentLoad = true
+            webView.loadHTMLString(html, baseURL: documentBase)
             return
         }
 

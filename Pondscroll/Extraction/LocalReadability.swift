@@ -221,6 +221,9 @@ private final class LoadObserver: NSObject, WKNavigationDelegate {
 
     private var continuation: CheckedContinuation<Void, any Error>?
     private var outcome: Result<Void, any Error>?
+    /// Spent by the `loadHTMLString` this observer was made for, so the
+    /// navigation policy can tell that load from one the page asked for.
+    private var awaitingDocumentLoad = true
 
     /// Resolves on the first of: load finished, load failed, or the timeout.
     func wait(for timeout: Duration) async throws {
@@ -276,6 +279,15 @@ private final class LoadObserver: NSObject, WKNavigationDelegate {
     /// is allowed is the main-frame `loadHTMLString` that starts it. A page that
     /// tries to navigate elsewhere — a meta refresh, a subframe — is refused
     /// rather than followed.
+    ///
+    /// **Counted, not typed.** Matching `.other` on the main frame described
+    /// the starting load but also described a `<meta http-equiv="refresh">` in
+    /// the feed's markup, which arrives the same way — so the extractor would
+    /// have fetched the page that refresh named and handed Readability *its*
+    /// text as the article. The subresource blocker doesn't cover it: a
+    /// top-level document is not a subresource. One allowance, spent by the
+    /// load this observer was made for, is the rule that says what was meant.
+    ///
     /// The `async` form, matching Chunk 6's finding: WebKit annotates the
     /// completion-handler block `WK_SWIFT_UI_ACTOR`, and a signature that
     /// doesn't match it exactly compiles and is then never called.
@@ -283,8 +295,11 @@ private final class LoadObserver: NSObject, WKNavigationDelegate {
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction
     ) async -> WKNavigationActionPolicy {
-        navigationAction.navigationType == .other && navigationAction.targetFrame?.isMainFrame == true
-            ? .allow
-            : .cancel
+        guard awaitingDocumentLoad,
+              navigationAction.navigationType == .other,
+              navigationAction.targetFrame?.isMainFrame == true
+        else { return .cancel }
+        awaitingDocumentLoad = false
+        return .allow
     }
 }

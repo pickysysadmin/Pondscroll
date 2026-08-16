@@ -82,6 +82,133 @@ struct ArticleWebViewTests {
         }
     }
 
+    @Test("The document the reader loaded is the one navigation that stays")
+    func routeAllowsTheDocumentLoad() {
+        let base = URL(string: "https://feed.example/article")!
+        #expect(
+            ArticleWebView.route(
+                to: base,
+                tappedLink: false,
+                isMainFrame: true,
+                base: base,
+                awaitingDocumentLoad: true
+            ) == .allowDocumentLoad
+        )
+        // `loadHTMLString` against a bare host navigates to the same address
+        // with a `/` path, so an exact string match would cancel the reader's
+        // own load and leave it blank.
+        #expect(
+            ArticleWebView.route(
+                to: URL(string: "https://feed.example/"),
+                tappedLink: false,
+                isMainFrame: true,
+                base: URL(string: "https://feed.example"),
+                awaitingDocumentLoad: true
+            ) == .allowDocumentLoad
+        )
+        // An article link `webBaseURL` refused loads with no base at all.
+        #expect(
+            ArticleWebView.route(
+                to: URL(string: "about:blank"),
+                tappedLink: false,
+                isMainFrame: true,
+                base: nil,
+                awaitingDocumentLoad: true
+            ) == .allowDocumentLoad
+        )
+    }
+
+    @Test("A feed cannot navigate the reader to a page of its choosing")
+    func routeBlocksEveryOtherMainFrameNavigation() {
+        // A `<meta http-equiv="refresh">` in the body arrives as `.other` on
+        // the main frame, and a form on the page it reached as `.formSubmitted`
+        // — neither is a tapped link, and the old policy cancelled only tapped
+        // links. Nothing about the navigation *type* is trusted here: anything
+        // that is not the loaded document is cancelled, and a page the reader
+        // never asked for isn't opened in the browser either.
+        let base = URL(string: "https://feed.example/article")!
+        let phishing = URL(string: "https://attacker.example/session-expired")!
+        #expect(
+            ArticleWebView.route(
+                to: phishing,
+                tappedLink: false,
+                isMainFrame: true,
+                base: base,
+                awaitingDocumentLoad: false
+            ) == .block
+        )
+        // Still blocked while the document's own load is outstanding.
+        #expect(
+            ArticleWebView.route(
+                to: phishing,
+                tappedLink: false,
+                isMainFrame: true,
+                base: base,
+                awaitingDocumentLoad: true
+            ) == .block
+        )
+        // And with no base URL, where `about:blank` is the loaded document.
+        #expect(
+            ArticleWebView.route(
+                to: phishing,
+                tappedLink: false,
+                isMainFrame: true,
+                base: nil,
+                awaitingDocumentLoad: true
+            ) == .block
+        )
+    }
+
+    @Test("A tapped link still leaves for the browser")
+    func routeOpensTappedLinksExternally() {
+        // The reader has no address bar and an X that pops to the list, so a
+        // link in the body belongs in the browser — including the `_blank`
+        // kind, which arrives with no target frame at all.
+        let link = URL(string: "https://example.com/linked")!
+        #expect(
+            ArticleWebView.route(
+                to: link,
+                tappedLink: true,
+                isMainFrame: true,
+                base: URL(string: "https://feed.example/article"),
+                awaitingDocumentLoad: false
+            ) == .openExternally(link)
+        )
+    }
+
+    @Test("The base URL admits the load that used it, once")
+    func routeAdmitsTheDocumentLoadOnlyOnce() {
+        // The base URL is the feed's own item link, so a feed could point an
+        // article at its own address and then send the reader there — loading
+        // the live page in place, which is the substitution this policy exists
+        // to stop. The allowance is spent by the load that used it.
+        let base = URL(string: "https://feed.example/article")!
+        #expect(
+            ArticleWebView.route(
+                to: base,
+                tappedLink: false,
+                isMainFrame: true,
+                base: base,
+                awaitingDocumentLoad: false
+            ) == .block
+        )
+    }
+
+    @Test("Subframes are left to the feed's markup")
+    func routeLeavesSubframesAlone() {
+        // An `<iframe>` is part of the article, not a navigation away from it,
+        // and cancelling it would break embeds the article legitimately has.
+        #expect(
+            ArticleWebView.route(
+                to: URL(string: "https://player.example/embed"),
+                tappedLink: false,
+                isMainFrame: false,
+                base: URL(string: "https://feed.example/article"),
+                awaitingDocumentLoad: false
+            ) == .allow
+        )
+    }
+
     @MainActor
     @Test("The feed's own JavaScript does not run")
     func configurationDisablesContentJavaScript() {
