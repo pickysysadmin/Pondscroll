@@ -205,7 +205,7 @@ struct ArticleReaderView: View {
     /// link has no words to count.
     private var byline: String {
         let author = model.article?.author?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return [author?.isEmpty == false ? author : nil, estimate.displayText]
+        return [author?.isEmpty == false ? author : nil, estimate?.displayText]
             .compactMap { $0 }
             .joined(separator: " · ")
     }
@@ -214,10 +214,13 @@ struct ArticleReaderView: View {
     /// word count in the header costs no extra reload, and the full-text
     /// toggle's longer text is recounted for free.
     ///
-    /// The scan itself lives on the model, cached per document, because `body`
-    /// re-runs once per animation frame while the progress meter is moving. See
-    /// `ArticleReaderModel.estimate(speed:)`.
-    private var estimate: ReadingEstimate {
+    /// The scan itself lives on the model, which runs it off the main actor and
+    /// keeps the count beside the body it counted. Nil until an article is
+    /// loaded — the reader draws nothing at all then — and a rate change
+    /// re-derives from the stored count rather than re-reading the article,
+    /// which is what makes this safe to reach from `body`. The progress meter
+    /// re-runs `body` once per animation frame. See `ArticleReaderModel.wordCount`.
+    private var estimate: ReadingEstimate? {
         model.estimate(speed: settings.wordsPerMinute)
     }
 

@@ -56,24 +56,52 @@ nonisolated struct ReadingEstimate: Equatable, Sendable {
     /// Zero when there are no words. Never zero otherwise — see `of`.
     let minutes: Int
 
-    /// Builds the estimate for one article body.
+    /// Builds the estimate from a count that has already been taken.
+    ///
+    /// **Split from the scan because the two halves cost nothing alike.**
+    /// Counting is linear in the document — hundreds of milliseconds for a body
+    /// carrying inline base64 images — and is what `ArticleReaderModel` runs off
+    /// the main actor. The arithmetic here is free, so a words-per-minute change
+    /// re-derives from the stored count instead of re-reading the article.
     ///
     /// **Minutes round up, with a floor of one.** A 40-word link post is not a
     /// "0 min read", and truncation would call a 1,200-word article four minutes
     /// at 250 wpm when it is nearer five. Ceiling is also what the WordPress
     /// plugin the issue names does.
-    static func of(html: String, speed: Int) -> ReadingEstimate {
-        let words = ArticlePlainText.from(html)
-            .split(whereSeparator: \.isWhitespace)
-            .count
-        guard words > 0 else { return ReadingEstimate(words: 0, minutes: 0) }
-
+    init(words: Int, speed: Int) {
+        guard words > 0 else {
+            self.init(words: 0, minutes: 0)
+            return
+        }
         // Clamped again here rather than trusted. `AppSettings` cannot hold an
-        // out-of-range rate, but this is a `static` anyone can call, and a zero
-        // reaching the division below would trap.
+        // out-of-range rate, but this is an initialiser anyone can call, and a
+        // zero reaching the division below would trap.
         let rate = ReadingSpeed.clamped(speed)
         let minutes = (words + rate - 1) / rate
-        return ReadingEstimate(words: words, minutes: max(1, minutes))
+        self.init(words: words, minutes: max(1, minutes))
+    }
+
+    /// The memberwise initialiser, kept private so every estimate goes through
+    /// the rounding rule above rather than around it.
+    private init(words: Int, minutes: Int) {
+        self.words = words
+        self.minutes = minutes
+    }
+
+    /// How many words a body holds.
+    ///
+    /// **The expensive half, and the reason it is callable on its own.** The
+    /// reader scans once per document off the main actor and keeps the number;
+    /// see `ArticleReaderModel.wordCount`.
+    static func wordCount(of html: String) -> Int {
+        ArticlePlainText.from(html)
+            .split(whereSeparator: \.isWhitespace)
+            .count
+    }
+
+    /// Scan and arithmetic together, for callers holding only the HTML.
+    static func of(html: String, speed: Int) -> ReadingEstimate {
+        ReadingEstimate(words: wordCount(of: html), speed: speed)
     }
 
     /// `1,234 words · 5 min read`, or nil when there is nothing to report.

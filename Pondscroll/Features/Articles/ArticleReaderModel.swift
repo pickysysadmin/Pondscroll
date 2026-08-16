@@ -108,6 +108,7 @@ final class ArticleReaderModel {
             guard let stored = try await articles.article(id: id) else {
                 guard token == loadToken else { return }
                 article = nil
+                wordCount = nil
                 failure = "That article is no longer in the cache."
                 restoreProgress = nil
                 progressArticleID = nil
@@ -121,8 +122,17 @@ final class ArticleReaderModel {
                 snapshot = try await articles.article(id: id) ?? snapshot
             }
 
+            // Counted before the article is published, not after. The byline is
+            // baked into the document (`ReaderDocument.Header`), so a count that
+            // landed later would change the header and reload a document already
+            // being rendered — re-requesting every image in it. The reader shows
+            // nothing during this scan, which is what it was showing anyway
+            // while the store was being read.
+            let words = await Self.countWords(in: snapshot.extractedHTML ?? snapshot.contentHTML)
+
             guard token == loadToken else { return }
             article = snapshot
+            wordCount = words
             failure = nil
             isShowingExtracted = snapshot.extractedHTML != nil
             // Set on every open, not only on a change of article: backing out to
@@ -204,37 +214,46 @@ final class ArticleReaderModel {
         return isShowingExtracted ? "\(article.id)|extracted" : "\(article.id)|original"
     }
 
-    /// The reading estimate for the body on screen, computed once per document.
+    /// How many words the body on screen holds, or nil when there is no article.
     ///
-    /// **The cache is the point, not an optimisation.** `ArticleReaderView`
-    /// reaches this from `body` (via the byline), and the progress meter's
-    /// per-frame writes to `scrollProgress` re-run that `body` — so a plain
-    /// recompute re-scans the whole feed-supplied article on every animation
-    /// frame while a finger is moving. Measured at ~230 ms a frame for a
-    /// one-megabyte body against a 16.7 ms budget, and `contentHTML` arrives
-    /// from the feed with no size cap at all.
+    /// **Set in the same main-actor turn as the body it counts**, by `open(_:)`,
+    /// `show(extracted:)` and `extract(using:)` — the three places `bodyHTML`
+    /// changes. That is what makes it impossible for this to describe a document
+    /// other than the one on screen, and why it needs no key of its own.
     ///
-    /// Keyed on `documentID` rather than the HTML string for the same reason
-    /// the web view is: the string changes with every font-size tap, while the
-    /// original/extracted toggle — the one body change that matters here — is
-    /// exactly what `documentID` already distinguishes. `speed` is part of the
-    /// key because the reader can change words-per-minute without the document
-    /// changing.
-    ///
-    /// `@ObservationIgnored` is required, not tidiness: writing an observed
-    /// property from inside a `body` evaluation would invalidate the view that
-    /// is mid-evaluation and spin.
-    @ObservationIgnored
-    private var cachedEstimate: (documentID: String, speed: Int, value: ReadingEstimate)?
+    /// The scan behind it is linear in the whole feed-supplied body, which
+    /// arrives with no size cap: 57 ms for a heavy long-form article and a few
+    /// hundred for one carrying inline base64 images. So it runs off the main
+    /// actor — see `countWords(in:)` — and each of those three callers waits for
+    /// it before publishing the new body.
+    private(set) var wordCount: Int?
 
-    func estimate(speed: Int) -> ReadingEstimate {
-        let id = documentID
-        if let cachedEstimate, cachedEstimate.documentID == id, cachedEstimate.speed == speed {
-            return cachedEstimate.value
-        }
-        let value = ReadingEstimate.of(html: bodyHTML, speed: speed)
-        cachedEstimate = (id, speed, value)
-        return value
+    /// The reading estimate for the body on screen, or nil before an article is
+    /// loaded.
+    ///
+    /// Cheap enough to call from `body`, which matters: the progress meter's
+    /// per-frame writes to `scrollProgress` re-run the reader's `body`, so this
+    /// is reached once per animation frame while a finger is moving. It is an
+    /// integer division over a count already taken; the scan that count came
+    /// from happened once, off-actor, when the body was set.
+    ///
+    /// `speed` is a parameter rather than state because words-per-minute lives
+    /// in `AppSettings`, which this model has no handle on — and a change to it
+    /// does not need one, since it costs nothing to re-derive.
+    func estimate(speed: Int) -> ReadingEstimate? {
+        wordCount.map { ReadingEstimate(words: $0, speed: speed) }
+    }
+
+    /// Counts one body without blocking the main actor.
+    ///
+    /// `Task.detached` rather than a `nonisolated` async method: this module
+    /// builds with approachable concurrency, under which a nonisolated async
+    /// function runs on its *caller's* executor — so from here it would run the
+    /// scan on the main actor, which is the whole thing being avoided.
+    private static func countWords(in html: String) async -> Int {
+        await Task.detached(priority: .userInitiated) {
+            ReadingEstimate.wordCount(of: html)
+        }.value
     }
 
     var hasExtraction: Bool { article?.extractedHTML != nil }
@@ -253,14 +272,30 @@ final class ArticleReaderModel {
         // scrolled to the old body's position in the new one.
         restoreProgress = nil
         if isShowingExtracted {
-            isShowingExtracted = false
-            extractionFailure = nil
+            await show(extracted: false)
         } else if hasExtraction {
-            isShowingExtracted = true
-            extractionFailure = nil
+            await show(extracted: true)
         } else {
             await extract(using: extractor.defaultSource)
         }
+    }
+
+    /// Swaps which of the two bodies is on screen.
+    ///
+    /// The count is taken before the swap for the reason `open(_:)` gives: the
+    /// byline is part of the document, so counting afterwards would cost a
+    /// second reload of a body that has just been loaded.
+    private func show(extracted: Bool) async {
+        guard let current = article else { return }
+        let words = await Self.countWords(
+            in: extracted ? current.extractedHTML ?? "" : current.contentHTML
+        )
+        // A long body can be counted for longer than it takes the reader to move
+        // on to another article.
+        guard article?.id == current.id else { return }
+        wordCount = words
+        isShowingExtracted = extracted
+        extractionFailure = nil
     }
 
     /// Runs one extractor and caches what it returns.
@@ -289,7 +324,13 @@ final class ArticleReaderModel {
             try await articles.setExtractedHTML(extracted.html, id: current.id)
             // The reader may have moved on to another article while this ran.
             guard article?.id == current.id else { return }
-            article = try await articles.article(id: current.id) ?? current
+            let refreshed = try await articles.article(id: current.id) ?? current
+            let words = await Self.countWords(
+                in: refreshed.extractedHTML ?? refreshed.contentHTML
+            )
+            guard article?.id == current.id else { return }
+            article = refreshed
+            wordCount = words
             isShowingExtracted = true
         } catch {
             guard article?.id == current.id else { return }
@@ -299,6 +340,10 @@ final class ArticleReaderModel {
 
     /// The bottom bar's read/unread dot. Same queue as everything else, so
     /// marking an article unread in the reader survives the next sync.
+    ///
+    /// Re-reading the snapshot here leaves `wordCount` alone deliberately: read
+    /// state is the only thing that changed, and re-counting an unchanged body
+    /// would put a scan on the path of a button tap.
     func toggleRead() async {
         guard let article else { return }
         do {

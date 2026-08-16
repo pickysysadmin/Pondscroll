@@ -111,6 +111,33 @@ struct ReadingEstimateTests {
         #expect(ReadingEstimate.of(html: words(100), speed: -5).minutes == 100)
     }
 
+    // MARK: - Counting apart from rounding
+
+    /// The reader scans once, off the main actor, and keeps the number — so the
+    /// two halves have to agree with the one-shot `of` for every rate, or a
+    /// words-per-minute change would show a different estimate than opening the
+    /// same article again does.
+    @Test("A stored count re-derives exactly what a fresh scan would")
+    func countAndRateComposeIntoTheSameEstimate() {
+        let html = words(1_000)
+        let count = ReadingEstimate.wordCount(of: html)
+
+        #expect(count == 1_000)
+        for speed in [1, 100, 250, 999, 0, -5] {
+            #expect(ReadingEstimate(words: count, speed: speed)
+                == ReadingEstimate.of(html: html, speed: speed))
+        }
+    }
+
+    @Test("A zero count is zero minutes at any rate")
+    func zeroCountIsNotAOneMinuteRead() {
+        // The floor of one minute applies to articles, not to a feed item that
+        // is a title and a link — that one has to contribute no byline at all.
+        let estimate = ReadingEstimate(words: 0, speed: 250)
+        #expect(estimate.minutes == 0)
+        #expect(estimate.displayText == nil)
+    }
+
     // MARK: - Support
 
     private func words(_ count: Int) -> String {
