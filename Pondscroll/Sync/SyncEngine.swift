@@ -103,9 +103,17 @@ actor SyncEngine {
         report.pendingOperations = push.remaining
         report.pushFailure = push.failure
 
+        // Checked between the stages, not only at the network awaits. Each
+        // stage commits to the store, so a sync that is cancelled mid-way — by
+        // a sign-out, which is about to delete everything — has to stop before
+        // the next write, not merely before the next request.
+        try Task.checkCancellation()
         try await pullFeedTree()
+        try Task.checkCancellation()
         let pull = try await pullUnreadIDs(into: &report)
+        try Task.checkCancellation()
         try await fetchMissingBodies(for: pull.ids, into: &report)
+        try Task.checkCancellation()
         try await reconcile(serverUnread: pull, into: &report)
 
         // Between reconcile and prune, and both halves of that matter.
@@ -118,8 +126,10 @@ actor SyncEngine {
         //
         // Before prune, so a backfill that has drifted outside the window is
         // cleared in the same sync rather than sitting there until the next one.
+        try Task.checkCancellation()
         try await backfillReadArticles(now: now, into: &report)
 
+        try Task.checkCancellation()
         try await pruner?.prune(now: now)
 
         return report

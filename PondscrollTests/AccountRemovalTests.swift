@@ -31,7 +31,7 @@ nonisolated final class InMemoryCredentialStore: CredentialStoring, @unchecked S
     }
 }
 
-@Suite("Removing an account clears the cache")
+@Suite("Removing an account clears the cache", .serialized)
 struct AccountRemovalTests {
 
     private static let account = GReaderCredentials(
@@ -124,16 +124,75 @@ struct AccountRemovalTests {
         #expect(AppEnvironment.isDifferentAccount(other, from: Self.account))
     }
 
-    @Test("The first sign-in has no cache to clear")
-    func firstSignInIsNotAnAccountChange() {
-        #expect(!AppEnvironment.isDifferentAccount(Self.account, from: nil))
+    @Test("Signing in with nothing to compare against is an account change")
+    func signingInWithNoExistingCredentialIsAnAccountChange() {
+        // The answer that matters after a *sign-out*, where the credential is
+        // gone but the cache may not be. Saying "same account" there is what
+        // lets one server's articles end up under another server's feed, and
+        // the schema cannot tell them apart afterwards. A first launch purges
+        // an empty store, which costs nothing.
+        #expect(AppEnvironment.isDifferentAccount(Self.account, from: nil))
+    }
+
+    @Test("Signing out stops a sync that is already in flight")
+    @MainActor
+    func signOutStopsAnInFlightSync() async throws {
+        // The running sync holds its own reference to the engine and the store,
+        // so nilling them out does not stop it. Left alone it finishes against
+        // the removed account's server and writes everything back *after* the
+        // purge — cache restored, last-synced stamp and all.
+        let gate = FirstRequestGate()
+        let payload = Self.everyEmptyPayload
+        StubURLProtocol.install { request in
+            gate.holdFirst()
+            if request.path.contains("ClientLogin") { return .ok("Auth=stub-token") }
+            if request.path.hasSuffix("/token") { return .ok("stub-edit-token") }
+            return .ok(payload)
+        }
+        defer { StubURLProtocol.reset() }
+
+        let (environment, defaults) = makeEnvironment(
+            credentials: Self.account,
+            session: StubURLProtocol.makeSession()
+        )
+        try await Self.seed(environment.store)
+
+        let refresh = Task { @MainActor in await environment.refresh(userInitiated: false) }
+        // Polled rather than waited on: a semaphore here would block the main
+        // actor the sync itself needs to get as far as the request.
+        try await gate.waitForArrival()
+
+        async let signOut: Void = environment.signOut()
+        // Cancellation is cooperative and the sync cannot observe it while it
+        // is parked on the transport, so the request has to be let go.
+        try await Task.sleep(for: .milliseconds(20))
+        gate.release()
+        await signOut
+        await refresh.value
+
+        #expect(environment.needsAccount)
+        #expect(environment.credentials == nil)
+        #expect(try await environment.store.feeds().isEmpty)
+        #expect(try await environment.store.pendingOperations().isEmpty)
+        #expect(environment.sidebar.totalUnread == 0)
+        // The tell that the sync wrote back after the purge: an app claiming to
+        // have synced an account it no longer has.
+        #expect(environment.lastSyncedAt == nil)
+        #expect(defaults.object(forKey: "ca.fizi.Pondscroll.lastSyncedAt") == nil)
     }
 
     // MARK: Environment
 
+    /// One body for every sync endpoint: each decoder reads the single key it
+    /// wants and ignores the rest, so the whole run can be served from here.
+    private static let everyEmptyPayload = """
+        {"tags": [], "subscriptions": [], "itemRefs": [], "items": []}
+        """
+
     @MainActor
     private func makeEnvironment(
-        credentials: GReaderCredentials?
+        credentials: GReaderCredentials?,
+        session: URLSession = .shared
     ) -> (AppEnvironment, UserDefaults) {
         let suite = "ca.fizi.Pondscroll.accountRemovalTests"
         let defaults = UserDefaults(suiteName: suite)!
@@ -142,6 +201,7 @@ struct AccountRemovalTests {
             credentialStore: InMemoryCredentialStore(credentials),
             defaults: defaults,
             inMemory: true,
+            session: session,
             serviceKeys: InMemoryServiceKeyStore(),
             summarizer: FakeSummarizer()
         )
@@ -221,4 +281,45 @@ struct AccountRemovalTests {
         #expect(environment.settings.retentionPolicy == .oneWeek)
         #expect(environment.settings.theme == .dark)
     }
+}
+
+
+/// Parks the first request a sync makes until the test lets it go, so a
+/// sign-out can be issued with the sync genuinely mid-flight.
+///
+/// The hold happens on a `URLSession` loader thread, which is why it is a
+/// semaphore; the test side polls instead, because blocking the main actor
+/// would keep the sync from ever reaching the request.
+nonisolated final class FirstRequestGate: @unchecked Sendable {
+
+    private let released = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var claimed = false
+    private var arrived = false
+
+    func holdFirst() {
+        let isFirst = lock.withLock {
+            defer { claimed = true }
+            return !claimed
+        }
+        guard isFirst else { return }
+        lock.withLock { arrived = true }
+        released.wait()
+    }
+
+    /// Fails rather than hanging the run if the sync never gets that far.
+    func waitForArrival(timeout: Duration = .seconds(5)) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !lock.withLock({ arrived }) {
+            guard ContinuousClock.now < deadline else {
+                release()
+                throw GateTimeout()
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func release() { released.signal() }
+
+    struct GateTimeout: Error {}
 }

@@ -113,6 +113,9 @@ final class AppEnvironment {
     let startupFailure: String?
 
     private let credentialStore: any CredentialStoring
+    /// Held so the sync client is built on the same transport as everything
+    /// else. A test that gates HTTP has to be able to gate the sync too.
+    private let session: URLSession
     private let defaults: UserDefaults
     /// Nil in the test host and under UI testing, where the process must not
     /// touch the developer's real iCloud account.
@@ -121,6 +124,9 @@ final class AppEnvironment {
 
     private(set) var credentials: GReaderCredentials?
     private(set) var syncEngine: SyncEngine?
+    /// The sync currently in flight, if any. Held so that it can be cancelled
+    /// *and waited for* — see `stopSync`.
+    private var syncTask: Task<Void, Never>?
     private(set) var syncState: SyncState = .idle
     private(set) var lastSyncedAt: Date?
     /// Bumped every time the cache is emptied. `RootView` watches it and pops
@@ -168,6 +174,8 @@ final class AppEnvironment {
         self.credentialStore = credentialStore
             ?? ((uiTesting || Self.isHostingTests)
                 ? EphemeralCredentialStore() : KeychainCredentialStore())
+
+        self.session = session
 
         let resolvedDefaults: UserDefaults
         if let defaults {
@@ -404,7 +412,7 @@ final class AppEnvironment {
         let isDifferentAccount = Self.isDifferentAccount(candidate, from: credentials)
 
         do {
-            let client = try GReaderClient(credentials: candidate)
+            let client = try GReaderClient(credentials: candidate, session: session)
             try await client.authenticate()
             try credentialStore.save(candidate)
         } catch {
@@ -416,6 +424,7 @@ final class AppEnvironment {
         // `purgeCachedData`. Purged after the login succeeded, so a typo in the
         // address can't cost the cache the working account still needs.
         if isDifferentAccount {
+            await stopSync()
             await purgeCachedData()
         }
 
@@ -431,11 +440,18 @@ final class AppEnvironment {
     /// a rotated API password for the same account must keep the cache — those
     /// are the same articles on the same server, and re-downloading them would
     /// be the price of a password change.
+    ///
+    /// With no existing credential the answer is *different*, which is what
+    /// makes this safe after a sign-out.
     nonisolated static func isDifferentAccount(
         _ candidate: GReaderCredentials,
         from existing: GReaderCredentials?
     ) -> Bool {
-        guard let existing else { return false }
+        // Nothing to compare against — a sign-out, or a first launch. Whatever
+        // is in the store cannot belong to this candidate, and the schema has
+        // no account scoping to sort it out after the fact, so purging is the
+        // only answer that can't silently merge two accounts into one.
+        guard let existing else { return true }
         return existing.serverURL != candidate.serverURL
             || existing.username != candidate.username
     }
@@ -447,11 +463,17 @@ final class AppEnvironment {
     /// the user's own subscriptions to other services, and wiping settings would
     /// also push the defaults out over iCloud to every other device.
     ///
-    /// The Keychain item goes first. If the purge somehow fails, the app is left
+    /// The in-flight sync is stopped first, and waited for. It holds its own
+    /// reference to the engine and the store, so clearing them here would not
+    /// keep it from writing the removed account's articles back *after* the
+    /// purge — restoring the cache, and the last-synced stamp with it.
+    ///
+    /// The Keychain item goes next. If the purge somehow fails, the app is left
     /// with no account and a stale cache the sign-in sheet is in front of, which
     /// is recoverable; the reverse — an account whose cache was deleted from
     /// under it — reads as a sync that lost everything.
     func signOut() async {
+        await stopSync()
         try? credentialStore.clear()
         credentials = nil
         syncEngine = nil
@@ -493,7 +515,8 @@ final class AppEnvironment {
     /// All four sync objects share the one store, which is the whole point of
     /// doing this in a single place.
     private func adopt(_ credentials: GReaderCredentials) {
-        guard let client = try? GReaderClient(credentials: credentials) else { return }
+        guard let client = try? GReaderClient(credentials: credentials, session: session)
+        else { return }
         self.credentials = credentials
         self.syncEngine = SyncEngine(
             api: client,
@@ -511,13 +534,38 @@ final class AppEnvironment {
     /// The sidebar is reloaded whether or not the sync succeeded: a failed pull
     /// still leaves the cache readable, and a push that went through before the
     /// pull failed has already changed the counts.
+    /// A second caller joins the run already in flight rather than starting an
+    /// interleaved one: two pull-to-refreshes are two writers against one store.
     func refresh(userInitiated: Bool) async {
+        if let syncTask { return await syncTask.value }
+        let task = Task { await self.performRefresh(userInitiated: userInitiated) }
+        syncTask = task
+        await task.value
+        // Only if it is still ours — a sign-out may have cleared it and a later
+        // refresh may already have claimed the slot.
+        if syncTask == task { syncTask = nil }
+    }
+
+    /// Cancels the sync in flight and waits for it to actually stop.
+    ///
+    /// Awaiting the value is the point: a purge has to know the other writer has
+    /// stopped, not merely been asked to. Cancellation is cooperative, so the
+    /// task is still running — and still holding the store — until it returns.
+    private func stopSync() async {
+        guard let task = syncTask else { return }
+        task.cancel()
+        await task.value
+        syncTask = nil
+    }
+
+    private func performRefresh(userInitiated: Bool) async {
         if userInitiated {
             // A user pulling to refresh is entitled to another go at an icon
             // whose host was down. An automatic refresh isn't.
             await favicons.retryFailures()
         }
         await sync()
+        guard !Task.isCancelled else { return }
         await sidebar.load()
         await loadMissingIcons()
     }
@@ -541,6 +589,9 @@ final class AppEnvironment {
             lastSyncedAt = .now
             defaults.set(lastSyncedAt, forKey: Self.lastSyncDefaultsKey)
             syncState = SyncState.afterSuccessfulPull(report)
+        } catch is CancellationError {
+            // Sign-out or a new sign-in stopped us; it owns `syncState` and the
+            // store from here, and the account this ran against may be gone.
         } catch {
             syncState = .failed(error.localizedDescription)
         }
