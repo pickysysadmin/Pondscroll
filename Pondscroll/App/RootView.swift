@@ -126,7 +126,17 @@ struct RootView: View {
         // `columnVisibility` entirely, which is the right answer there: the
         // stack already shows one pane at a time.
         .onChange(of: path) { _, path in
-            withAnimation { columnVisibility = path.isEmpty ? .all : .detailOnly }
+            // Delayed coming back, immediate going away. Closing the reader
+            // pops Pane 3 and reveals Pane 1 on the same frame, and the two are
+            // driven by different clocks — `UISplitViewController` animates the
+            // column on its own curve while SwiftUI animates the pop on this one
+            // — so on an iPad, where the column is wide enough to notice, Pane 1
+            // arrived in a single jump partway through the pop. Waiting for the
+            // pop to settle leaves one animation on screen at a time. Opening
+            // needs no delay: nothing else is moving when the reader appears.
+            withAnimation(.smooth(duration: 0.3).delay(path.isEmpty ? 0.25 : 0)) {
+                columnVisibility = path.isEmpty ? .all : .detailOnly
+            }
             // Written from `path` for the same reason the column visibility is:
             // every route into and out of the reader moves it, the next-article
             // button included, and none of them is a single tap to hang this on.
