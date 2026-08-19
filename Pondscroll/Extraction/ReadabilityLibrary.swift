@@ -104,6 +104,13 @@ nonisolated struct JSDelivrReadabilityCatalogue: ReadabilityCataloguing {
     func latestRelease() async throws -> ReadabilityRelease {
         let package: PackageMetadata = try await get(Self.packageMetadataURL)
         let version = package.tags.latest
+        // Checked before it is interpolated into either URL, not only before it
+        // becomes a directory name: `URL(string:)` is happy to build a path with
+        // `..` in it, and the install would then write under a name the library
+        // cannot read back.
+        guard ReadabilityLibrary.isValidVersion(version) else {
+            throw ReadabilityUpdateError.malformedCatalogue("bad version \"\(version)\"")
+        }
 
         guard let versionURL = URL(
             string: "https://data.jsdelivr.com/v1/packages/npm/@mozilla/readability@\(version)"
@@ -306,8 +313,32 @@ actor ReadabilityLibrary {
     // MARK: Storage
 
     private func scriptURL(forVersion version: String) -> URL? {
-        root?.appendingPathComponent(version, isDirectory: true)
+        // The version is a *path component*, and it does not come from here: it
+        // is read back out of `manifest.json` on disk, or handed over by the
+        // catalogue. `appendingPathComponent` resolves what it is given, so an
+        // unchecked one names any file on the container — both which script is
+        // injected and where an install writes.
+        guard Self.isValidVersion(version) else { return nil }
+        return root?.appendingPathComponent(version, isDirectory: true)
             .appendingPathComponent(Self.scriptFileName)
+    }
+
+    /// Whether a version string is one this will build a path out of.
+    ///
+    /// Leading character has to be alphanumeric, which is the part that does the
+    /// work: the obvious `^[0-9A-Za-z.+-]+$` matches `..` — every character in
+    /// it is in the set — so a charset alone still traverses. Nothing legitimate
+    /// starts with a dot, a plus or a dash, and a semver tag like `0.6.0` or
+    /// `1.0.0-rc.1+build.2` passes as it is.
+    nonisolated static func isValidVersion(_ version: String) -> Bool {
+        guard let first = version.first, first.isASCII, first.isLetter || first.isNumber else {
+            return false
+        }
+        return version.allSatisfy { character in
+            guard character.isASCII else { return false }
+            return character.isLetter || character.isNumber
+                || character == "." || character == "+" || character == "-"
+        }
     }
 
     private func writeManifest() {
@@ -325,7 +356,14 @@ actor ReadabilityLibrary {
               let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else {
             return Manifest()
         }
-        return manifest
+        // Dropped here as well as at the path-building site, so a version that
+        // could never be loaded also never reaches `status` — otherwise the
+        // Settings row reports whatever string is in the file as the running
+        // engine, and rollback offers to move to it.
+        return Manifest(
+            active: manifest.active.flatMap { isValidVersion($0) ? $0 : nil },
+            previous: manifest.previous.flatMap { isValidVersion($0) ? $0 : nil }
+        )
     }
 
     private static func defaultDirectory() -> URL? {

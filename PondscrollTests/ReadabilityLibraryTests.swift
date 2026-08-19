@@ -242,6 +242,64 @@ struct ReadabilityLibraryTests {
         #expect(try await second.script() == Self.script)
     }
 
+    @Test("A version that isn't one is not built into a path", arguments: [
+        "../../../../tmp/evil",
+        "..",
+        ".",
+        ".ssh",
+        "0.6.0/../../evil",
+        "0.6.0 ",
+        "",
+        "-rf",
+        "+0.6.0",
+    ])
+    func refusesTraversingVersion(_ version: String) {
+        // `..` is the one worth spelling out: every character in it is in the
+        // obvious `[0-9A-Za-z.+-]` set, so a charset check alone still walks out
+        // of the directory. The first character has to be alphanumeric.
+        #expect(!ReadabilityLibrary.isValidVersion(version))
+    }
+
+    @Test("Real version strings still pass", arguments: [
+        "0.6.0", "1.0.0-rc.1+build.2", "10.0.0", "2024.1.0-beta",
+    ])
+    func acceptsPublishedVersions(_ version: String) {
+        #expect(ReadabilityLibrary.isValidVersion(version))
+    }
+
+    /// Anything able to write the container can write `manifest.json`, and the
+    /// name in it chooses which file is read and injected as JavaScript.
+    @Test("A manifest naming a traversing version serves bundled instead")
+    func traversingManifestFallsBackToBundled() async throws {
+        let directory = scratchDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // A readable script really does sit at the traversal target, so a
+        // fallback here cannot be an accident of the file being absent.
+        let planted = directory.deletingLastPathComponent()
+            .appendingPathComponent("planted", isDirectory: true)
+        try FileManager.default.createDirectory(at: planted, withIntermediateDirectories: true)
+        try "window.stolen = 1\n".write(
+            to: planted.appendingPathComponent("Readability.js"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let escape = "../planted"
+        try #"{"active":"\#(escape)"}"#.write(
+            to: directory.appendingPathComponent("manifest.json"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let library = library(catalogue: FakeReadabilityCatalogue(release("99.0.0")),
+                              directory: directory)
+
+        #expect(try await library.script().contains("function Readability"))
+        // And it is not reported as the running engine either: the Settings row
+        // would otherwise name the attacker's string, and rollback would offer
+        // to move to it.
+        #expect(await library.status.activeVersion == nil)
+    }
+
     /// The floor's other job: a downloaded version that vanishes underneath the
     /// app degrades to bundled rather than breaking extraction.
     @Test("A missing installed file falls back to the bundled copy")

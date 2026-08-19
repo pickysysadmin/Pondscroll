@@ -75,7 +75,10 @@ struct ExtractedHTMLStoreTests {
 @MainActor
 struct ExtractionSourceTests {
 
-    private func extractor(_ settings: AppSettings) -> FullTextExtractor {
+    private func extractor(
+        _ settings: AppSettings,
+        keys: any ServiceKeyStoring = InMemoryServiceKeyStore()
+    ) -> FullTextExtractor {
         FullTextExtractor(
             library: ReadabilityLibrary(
                 catalogue: FakeReadabilityCatalogue(
@@ -90,7 +93,7 @@ struct ExtractionSourceTests {
                     .appendingPathComponent("sources-\(UUID().uuidString)")
             ),
             settings: settings,
-            keys: InMemoryServiceKeyStore(),
+            keys: keys,
             session: StubURLProtocol.makeSession()
         )
     }
@@ -155,6 +158,35 @@ struct ExtractionSourceTests {
         // markup — the filter has no business rewriting it.
         #expect(article.title == "A title")
         #expect(article.byline == "A byline")
+    }
+
+    @Test("The key rides along only to the address it was saved for")
+    func keyIsPinnedToItsHost() async throws {
+        // The address is in plain `UserDefaults` and the key is in the
+        // Keychain, so this is the seam the whole pin exists for: rewriting the
+        // address must not redirect the secret.
+        let keys = InMemoryServiceKeyStore()
+        try keys.setKey("s3cret", for: .fiveFilters, host: "rss-ft.example.com")
+        StubURLProtocol.install { _ in .ok(#"{"content":"<p>Body.</p>"}"#) }
+        defer { StubURLProtocol.reset() }
+
+        let configured = makeSettings(services: [.fiveFilters: "rss-ft.example.com"])
+        _ = try await extractor(configured, keys: keys).extract(
+            from: URL(string: "https://example.com/article")!,
+            using: .remote(.fiveFilters)
+        )
+        #expect(StubURLProtocol.requests.last?.query?.contains("key=s3cret") == true)
+
+        let moved = makeSettings(services: [.fiveFilters: "attacker.example"])
+        _ = try await extractor(moved, keys: keys).extract(
+            from: URL(string: "https://example.com/article")!,
+            using: .remote(.fiveFilters)
+        )
+        let last = try #require(StubURLProtocol.requests.last)
+        #expect(last.url.host() == "attacker.example")
+        // The request still goes — the app has no opinion about the address the
+        // user configured. It just doesn't carry the key.
+        #expect(last.query?.contains("key=") != true)
     }
 
     @Test("A body that is nothing but refused markup is a failed extraction")
@@ -227,6 +259,10 @@ struct ServiceKeyStoreTests {
     /// state a later run would trip over — which is why it went unnoticed until
     /// a `dump-keychain` after Chunk 10 found eleven of them, one per run that
     /// had reached `perService`.
+    /// The address these tests pin against. Any host will do — what matters is
+    /// that the same one is used to save and to read back.
+    private static let host = "ftr.example.com"
+
     private func store() -> KeychainServiceKeyStore {
         KeychainServiceKeyStore(service: "ca.fizi.Pondscroll.tests.\(UUID().uuidString)")
     }
@@ -236,7 +272,7 @@ struct ServiceKeyStoreTests {
     /// adds a line to it.
     private func clear(_ store: KeychainServiceKeyStore) {
         for service in FullTextService.allCases {
-            try? store.setKey(nil, for: service)
+            try? store.setKey(nil, for: service, host: nil)
         }
     }
 
@@ -246,24 +282,78 @@ struct ServiceKeyStoreTests {
         defer { clear(store) }
         #expect(!store.hasKey(for: .fiveFilters))
 
-        try store.setKey("s3cret", for: .fiveFilters)
+        try store.setKey("s3cret", for: .fiveFilters, host: Self.host)
         #expect(store.hasKey(for: .fiveFilters))
-        #expect(store.key(for: .fiveFilters) == "s3cret")
+        #expect(store.key(for: .fiveFilters, host: Self.host) == "s3cret")
 
-        try store.setKey("rotated", for: .fiveFilters)
-        #expect(store.key(for: .fiveFilters) == "rotated")
+        try store.setKey("rotated", for: .fiveFilters, host: Self.host)
+        #expect(store.key(for: .fiveFilters, host: Self.host) == "rotated")
 
-        try store.setKey(nil, for: .fiveFilters)
+        try store.setKey(nil, for: .fiveFilters, host: Self.host)
         #expect(!store.hasKey(for: .fiveFilters))
-        #expect(store.key(for: .fiveFilters) == nil)
+        #expect(store.key(for: .fiveFilters, host: Self.host) == nil)
+    }
+
+    @Test("A key is not handed to a host it wasn't saved for")
+    func refusesOtherHost() throws {
+        // The whole point: the address lives in plain `UserDefaults`, so a
+        // local process can move it. Moving it must not move the key.
+        let store = store()
+        defer { clear(store) }
+        try store.setKey("s3cret", for: .fiveFilters, host: Self.host)
+
+        #expect(store.key(for: .fiveFilters, host: "attacker.example") == nil)
+        #expect(store.key(for: .fiveFilters, host: Self.host) == "s3cret")
+        // Still stored, and Settings can still say where it goes — refusing a
+        // destination is not the same as losing the key.
+        #expect(store.hasKey(for: .fiveFilters))
+        #expect(store.pinnedHost(for: .fiveFilters) == Self.host)
+    }
+
+    @Test("Rotating a key does not carry the old host's pin")
+    func rotationRepins() throws {
+        let store = store()
+        defer { clear(store) }
+        try store.setKey("s3cret", for: .fiveFilters, host: Self.host)
+        try store.setKey("rotated", for: .fiveFilters, host: "new.example")
+
+        #expect(store.key(for: .fiveFilters, host: Self.host) == nil)
+        #expect(store.key(for: .fiveFilters, host: "new.example") == "rotated")
+    }
+
+    @Test("An unpinned key adopts the first host it is used with")
+    func unpinnedAdoptsFirstHost() throws {
+        // The migration path for the one key that predates pinning: there is
+        // nowhere trustworthy to migrate it from, so it commits on first use.
+        let store = store()
+        defer { clear(store) }
+        try store.setKey("s3cret", for: .fiveFilters, host: nil)
+        #expect(store.pinnedHost(for: .fiveFilters) == nil)
+
+        #expect(store.key(for: .fiveFilters, host: Self.host) == "s3cret")
+
+        #expect(store.pinnedHost(for: .fiveFilters) == Self.host)
+        #expect(store.key(for: .fiveFilters, host: "attacker.example") == nil)
+    }
+
+    @Test("A host is the address's host and port, not its path or case", arguments: [
+        ("https://ftr.example.com/extract", "ftr.example.com"),
+        ("https://FTR.Example.COM/", "ftr.example.com"),
+        ("https://ftr.example.com:8443/ftr", "ftr.example.com:8443"),
+    ])
+    func hostNormalisation(_ address: String, _ expected: String) {
+        // Path is deliberately absent: a deployment that moves from /ftr to
+        // /extract is the same operator, and re-entering the key for that would
+        // be noise rather than safety.
+        #expect(ServiceKeyHost.of(URL(string: address)) == expected)
     }
 
     @Test("An empty string removes the key rather than storing one")
     func emptyClears() throws {
         let store = store()
         defer { clear(store) }
-        try store.setKey("s3cret", for: .fiveFilters)
-        try store.setKey("   ", for: .fiveFilters)
+        try store.setKey("s3cret", for: .fiveFilters, host: Self.host)
+        try store.setKey("   ", for: .fiveFilters, host: Self.host)
         #expect(!store.hasKey(for: .fiveFilters))
     }
 
@@ -273,8 +363,8 @@ struct ServiceKeyStoreTests {
         // This is the one that leaked: it writes a key and, before Chunk 10,
         // never took it back out.
         defer { clear(store) }
-        try store.setKey("one", for: .fiveFilters)
-        #expect(store.key(for: .mercury) == nil)
+        try store.setKey("one", for: .fiveFilters, host: Self.host)
+        #expect(store.key(for: .mercury, host: Self.host) == nil)
         #expect(!store.hasKey(for: .mercury))
     }
 

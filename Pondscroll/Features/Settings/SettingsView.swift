@@ -34,6 +34,9 @@ struct SettingsView: View {
     /// enter the view layer at all.
     @State private var apiKeyDraft = ""
     @State private var hasStoredKey = false
+    /// The host the stored key is pinned to, or nil when there is no key or it
+    /// has yet to adopt one.
+    @State private var keyHost: String?
     @State private var keyError: String?
 
     /// The typed reading rate, kept out of the model until it parses — the same
@@ -514,6 +517,13 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settings.service.fiveFilters.keyError")
         }
 
+        if let keyDestinationNote {
+            Text(keyDestinationNote)
+                .font(Typography.syncStatus)
+                .foregroundStyle(Palette.secondaryText)
+                .accessibilityIdentifier("settings.service.fiveFilters.keyHost")
+        }
+
         if !apiKeyDraft.isEmpty {
             Button("Save Key") { saveAPIKey() }
                 .accessibilityIdentifier("settings.service.fiveFilters.keySave")
@@ -527,16 +537,41 @@ struct SettingsView: View {
 
     private func saveAPIKey(clearing: Bool = false) {
         do {
+            // Pinned to the address configured right now. Saving a key is the
+            // one moment the user has said where it belongs, so it is also the
+            // only moment the app can record that without asking.
             try environment.serviceKeys.setKey(
                 clearing ? nil : apiKeyDraft,
-                for: .fiveFilters
+                for: .fiveFilters,
+                host: ServiceKeyHost.of(settings.setting(for: .fiveFilters).url)
             )
             apiKeyDraft = ""
             keyError = nil
-            hasStoredKey = environment.serviceKeys.hasKey(for: .fiveFilters)
+            reloadKeyState()
         } catch {
             keyError = error.localizedDescription
         }
+    }
+
+    private func reloadKeyState() {
+        hasStoredKey = environment.serviceKeys.hasKey(for: .fiveFilters)
+        keyHost = environment.serviceKeys.pinnedHost(for: .fiveFilters)
+    }
+
+    /// What the key row says underneath the field.
+    ///
+    /// The mismatch case is the one that has to be legible: the key is not sent
+    /// to an address it wasn't saved for, so without this the user would see
+    /// Full-Text RSS refuse the request and have no way to tell why.
+    private var keyDestinationNote: String? {
+        guard hasStoredKey else { return nil }
+        guard let keyHost else {
+            return "The stored key will be pinned to this address the first time it is used."
+        }
+        let configured = ServiceKeyHost.of(settings.setting(for: .fiveFilters).url)
+        guard configured != keyHost else { return "The stored key is sent only to \(keyHost)." }
+        return "The stored key is pinned to \(keyHost) and will not be sent to this address. "
+            + "Save it again to move it."
     }
 
     private func hasPendingDraft(_ service: FullTextService) -> Bool {
@@ -562,8 +597,8 @@ struct SettingsView: View {
             serviceDrafts[service] = settings.setting(for: service).urlString
         }
         wordsPerMinuteDraft = String(settings.wordsPerMinute)
-        // Existence only. The key itself is never fetched here.
-        hasStoredKey = environment.serviceKeys.hasKey(for: .fiveFilters)
+        // Existence and destination only. The key itself is never fetched here.
+        reloadKeyState()
     }
 
     // MARK: - AI

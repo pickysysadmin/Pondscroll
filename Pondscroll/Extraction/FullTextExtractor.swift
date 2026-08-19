@@ -109,7 +109,16 @@ final class FullTextExtractor: FullTextExtracting {
             // Full-Text RSS is the only one that accepts a key;
             // `RemoteExtractionService.init` drops one passed to Mercury, and
             // this doesn't read the Keychain for it at all.
-            let apiKey = service == .fiveFilters ? keys.key(for: service) : nil
+            //
+            // The key is asked for by destination, not just by service. The
+            // address lives in plain `UserDefaults` while the key is in the
+            // Keychain, so without the host the app would send the key to
+            // whatever a local process wrote there — the store returns nil when
+            // the pin doesn't match, and Full-Text RSS answers an unkeyed
+            // request with its own error rather than the app inventing one.
+            let apiKey = service == .fiveFilters
+                ? keys.key(for: service, host: ServiceKeyHost.of(baseURL) ?? "")
+                : nil
             let remote = try RemoteExtractionService(
                 service: service,
                 baseURL: baseURL,

@@ -281,7 +281,7 @@ struct AccountRemovalTests {
         // A Five Filters key is a subscription to another service entirely, and
         // has nothing to do with which FreshRSS account is signed in.
         let (environment, _) = makeEnvironment(credentials: Self.account)
-        try environment.serviceKeys.setKey("secret", for: .fiveFilters)
+        try environment.serviceKeys.setKey("secret", for: .fiveFilters, host: "ftr.example.com")
 
         await environment.signOut()
 

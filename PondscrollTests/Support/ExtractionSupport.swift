@@ -65,13 +65,21 @@ nonisolated final class FakeReadabilityCatalogue: ReadabilityCataloguing, @unche
 nonisolated final class InMemoryServiceKeyStore: ServiceKeyStoring, @unchecked Sendable {
 
     private let lock = NSLock()
-    nonisolated(unsafe) private var keys: [FullTextService: String] = [:]
+    nonisolated(unsafe) private var keys: [FullTextService: Entry] = [:]
     nonisolated(unsafe) private(set) var readCount = 0
 
-    func key(for service: FullTextService) -> String? {
+    /// Same host-pinning rule as the Keychain store, including adopting the
+    /// first host an unpinned key is used with — a fake that answered every
+    /// host would let a wiring test pass while the real store returns nil.
+    func key(for service: FullTextService, host: String) -> String? {
         lock.withLock {
             readCount += 1
-            return keys[service]
+            guard let stored = keys[service] else { return nil }
+            guard let pinned = stored.host else {
+                keys[service]?.host = host
+                return stored.key
+            }
+            return pinned == host ? stored.key : nil
         }
     }
 
@@ -79,15 +87,20 @@ nonisolated final class InMemoryServiceKeyStore: ServiceKeyStoring, @unchecked S
         lock.withLock { keys[service] != nil }
     }
 
-    func setKey(_ key: String?, for service: FullTextService) throws {
+    func pinnedHost(for service: FullTextService) -> String? {
+        lock.withLock { keys[service]?.host }
+    }
+
+    func setKey(_ key: String?, for service: FullTextService, host: String?) throws {
         let trimmed = key?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         lock.withLock {
-            if trimmed.isEmpty {
-                keys[service] = nil
-            } else {
-                keys[service] = trimmed
-            }
+            keys[service] = trimmed.isEmpty ? nil : Entry(key: trimmed, host: host)
         }
+    }
+
+    private struct Entry {
+        var key: String
+        var host: String?
     }
 }
 
