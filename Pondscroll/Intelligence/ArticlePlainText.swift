@@ -163,10 +163,44 @@ nonisolated enum ArticlePlainText {
     /// lines go rather than collapsing to one because a `<div><p>` pair emits
     /// two breaks for one boundary — paragraph *separation* is what the model
     /// needs, and one newline carries it.
+    ///
+    /// **One streaming pass, deliberately.** The obvious spelling of this —
+    /// split, map, filter, join — holds three intermediate collections live at
+    /// once, and `omittingEmptySubsequences: false` means every newline in the
+    /// input materialises a `Substring` of its own. Measured at ~65x the input:
+    /// 32 MB of `<p></p>` peaked at 2.1 GB, over jetsam's limit on every
+    /// shipping iPhone, and a feed chooses that input. Issue #42 has the
+    /// numbers. This spelling allocates the output and nothing else.
+    ///
+    /// The two flags are what keep it output-identical to the old one:
+    /// `lineHasContent` is why a blank line emits no break and why leading
+    /// whitespace on a line doesn't become a space, and `pendingSpace` defers a
+    /// separator until something arrives that needs separating, which is what
+    /// drops trailing whitespace.
     private static func collapse(_ text: String) -> String {
-        text.split(separator: "\n", omittingEmptySubsequences: false)
-            .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n")
+        var out = ""
+        out.reserveCapacity(text.count)
+
+        var pendingSpace = false
+        var lineHasContent = false
+
+        for character in text {
+            if character == "\n" {
+                if lineHasContent { out.append("\n") }
+                lineHasContent = false
+                pendingSpace = false
+            } else if character.isWhitespace {
+                pendingSpace = lineHasContent
+            } else {
+                if pendingSpace { out.append(" ") }
+                out.append(character)
+                pendingSpace = false
+                lineHasContent = true
+            }
+        }
+
+        // The last line's break has nothing after it to separate.
+        if out.hasSuffix("\n") { out.removeLast() }
+        return out
     }
 }

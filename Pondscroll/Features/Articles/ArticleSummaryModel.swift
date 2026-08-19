@@ -117,13 +117,23 @@ final class ArticleSummaryModel {
 
         articleID = article.id
         availability = summarizer.availability
-        text = ArticlePlainText.forSummary(title: article.title, html: html)
         summary = article.aiSummary ?? ""
         isCached = article.aiSummary != nil
         phase = isCached ? .finished : .idle
         lengthCheck = nil
 
-        guard availability.isAvailable, !text.isEmpty else { return }
+        // The scan is the expensive half of `prepare` and it runs on the main
+        // actor, so a device that can't summarize must not pay for it: the
+        // button is hidden there and nothing reads `text`. Clearing rather than
+        // leaving the previous article's is what keeps that second half true.
+        // Same class as #39 and #40, and the third step of #42.
+        guard availability.isAvailable else {
+            text = ""
+            return
+        }
+
+        text = ArticlePlainText.forSummary(title: article.title, html: html)
+        guard !text.isEmpty else { return }
         let check = await summarizer.measure(text: text, instructions: settings.aiSystemPrompt)
         guard token == prepareToken else { return }
         lengthCheck = check

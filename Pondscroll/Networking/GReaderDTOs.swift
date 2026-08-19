@@ -214,7 +214,28 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
     }
 
     /// Body HTML, preferring `content` where a server sends both.
-    var contentHTML: String { content?.content ?? summary?.content ?? "" }
+    ///
+    /// **Bounded, and this is the only place it can be.** Everything downstream
+    /// walks the body end to end — the reader's word count, the summarizer's
+    /// scan, the store's search predicate — and the feed publisher chooses its
+    /// length. Both mappings go through this property, so one cap covers what is
+    /// persisted and what is displayed.
+    ///
+    /// A megabyte is two orders of magnitude past the longest article any of the
+    /// dev instance's feeds has ever sent, and still far past what the
+    /// summarizer can act on (~3072 tokens, ~12 KB), so the bound cannot change
+    /// an answer the app gives. Issue #42 is the case it closes.
+    var contentHTML: String {
+        let body = content?.content ?? summary?.content ?? ""
+        // A native string knows its UTF-8 count without walking itself, and that
+        // count is never below the character count — so the ordinary article
+        // returns here having been measured rather than scanned.
+        guard body.utf8.count > Self.maximumContentCharacters else { return body }
+        return String(body.prefix(Self.maximumContentCharacters))
+    }
+
+    /// The cap on `contentHTML`, in characters.
+    static let maximumContentCharacters = 1_000_000
 
     /// The article's own address. `alternate` is what every reader uses;
     /// `canonical` is the fallback FreshRSS also fills in.

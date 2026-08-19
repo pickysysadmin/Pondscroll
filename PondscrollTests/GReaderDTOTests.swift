@@ -275,6 +275,39 @@ struct GReaderDTOTests {
         #expect(items[0].contentHTML == "full")
     }
 
+    /// The body is the one field on this DTO whose size a feed publisher picks,
+    /// and everything downstream walks it end to end. #42 is what an unbounded
+    /// one cost; the cap is defence in depth behind the `collapse` rewrite.
+    @Test("A body larger than any real article is cut to the cap")
+    func oversizedBodyIsCapped() throws {
+        let body = String(repeating: "a", count: ItemDTO.maximumContentCharacters + 5_000)
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000001","published":1,
+        "origin":{"streamId":"feed/1"},"content":{"content":"\(body)"}}]}
+        """.utf8)
+        let items = try decoder.decode(ItemsDTO.self, from: json).items
+
+        #expect(items[0].contentHTML.count == ItemDTO.maximumContentCharacters)
+    }
+
+    /// The ordinary article must come back byte-identical, cap or no cap — the
+    /// bound exists to stop an attack, not to trim anyone's reading.
+    @Test("A body under the cap is returned whole")
+    func ordinaryBodyIsUntouched() throws {
+        let items = try decoder.decode(ItemsDTO.self, from: Fixture.data("contents")).items
+        let longest = try #require(items.map(\.contentHTML).max(by: { $0.count < $1.count }))
+
+        #expect(longest.count < ItemDTO.maximumContentCharacters)
+        // Multi-byte characters must not be counted as if they were bytes: a cap
+        // measured in UTF-8 would cut a body this one keeps.
+        let emoji = String(repeating: "🙂", count: 400_000)
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000002","published":1,
+        "origin":{"streamId":"feed/1"},"content":{"content":"\(emoji)"}}]}
+        """.utf8)
+        #expect(try decoder.decode(ItemsDTO.self, from: json).items[0].contentHTML == emoji)
+    }
+
     @Test("Read state is carried in the categories array")
     func readStateComesFromCategories() throws {
         let items = try decoder.decode(ItemsDTO.self, from: Fixture.data("contents")).items

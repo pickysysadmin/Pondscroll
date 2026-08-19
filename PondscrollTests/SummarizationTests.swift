@@ -215,4 +215,71 @@ struct ArticlePlainTextTests {
         #expect(ArticlePlainText.forSummary(title: "Headline", html: "<p>  </p>") == "Headline")
         #expect(ArticlePlainText.forSummary(title: "", html: "").isEmpty)
     }
+
+    // MARK: Adversarial input
+
+    /// The whitespace rules at the edges, rather than in the middle.
+    ///
+    /// Every other input in this suite is a well-formed fragment under a hundred
+    /// bytes, which is how #42 lived here: this is a hand-rolled scanner over a
+    /// string whose length *and shape* a feed publisher picks. These are the
+    /// cases the streaming rewrite was checked against, and they pin the rules
+    /// the two flags in `collapse` encode.
+    @Test("The whitespace rules hold on input a publisher chose")
+    func handlesAdversarialWhitespace() {
+        // A CRLF is one Swift `Character`, not two, so it is a whitespace run
+        // rather than a line break — the same answer the split-based version
+        // gave, and worth pinning because it is not the obvious one.
+        #expect(ArticlePlainText.from("<p>a\r\nb</p>") == "a b")
+        // Non-breaking space is whitespace to `isWhitespace`, entity or literal.
+        #expect(ArticlePlainText.from("<p>a\u{00A0}b</p>") == "a b")
+        #expect(ArticlePlainText.from("<p>a&nbsp;&nbsp;b</p>") == "a b")
+        // A combining mark is part of its character and never a separator.
+        #expect(ArticlePlainText.from("<p>e\u{0301}  e\u{0301}</p>") == "e\u{0301} e\u{0301}")
+        // Tabs and vertical tabs collapse like any other run.
+        #expect(ArticlePlainText.from("<p>a\t\t\u{000B}b</p>") == "a b")
+        // Nothing but boundaries: no text, and no newlines standing in for it.
+        #expect(ArticlePlainText.from("<div>\n\n \t \n</div>").isEmpty)
+        #expect(ArticlePlainText.from("<p></p><p></p>").isEmpty)
+        // Empty blocks around real text leave no leading or trailing break.
+        #expect(ArticlePlainText.from("<p></p><p>Only.</p><p></p>") == "Only.")
+        // Whitespace-only lines between paragraphs are lines that go entirely.
+        #expect(ArticlePlainText.from("<p>One.</p>   \n \t \n<p>Two.</p>") == "One.\nTwo.")
+    }
+
+    /// The shape of #42: one ordinary paragraph, then megabytes of markup that
+    /// renders as nothing. About 47 KB on the wire gzipped.
+    ///
+    /// The output is what is asserted; the cost of producing it is what the test
+    /// is for. The split-based `collapse` materialised a `Substring` per newline
+    /// and held three collections live at once — around 500 MB on this input,
+    /// and 2.1 GB on 32 MB of it, past jetsam's limit on every shipping iPhone.
+    /// No memory assertion is needed to catch that: put the old spelling back
+    /// and this test kills the test runner outright, which is exactly what it
+    /// did to the app.
+    ///
+    /// Eight megabytes rather than the thirty-two the issue measured, because
+    /// this has to run beside 500 other tests in one process.
+    @Test("Megabytes of empty markup don't amplify")
+    func hugeWhitespaceBodyStaysBounded() {
+        let html = "<p>One real sentence.</p>" + String(repeating: "<p></p>", count: 1_200_000)
+        #expect(html.utf8.count > 8_000_000)
+
+        #expect(ArticlePlainText.from(html) == "One real sentence.")
+    }
+
+    /// The other half of the same input: real words, no markup, so the scanner
+    /// walks all of it and the output is as large as the input.
+    @Test("A body that is all words is still linear")
+    func hugeTextBodyStaysLinear() {
+        let paragraph = String(repeating: "word ", count: 200)
+        let html = String(repeating: "<p>\(paragraph)</p>", count: 4_000)
+
+        let text = ArticlePlainText.from(html)
+
+        #expect(text.contains("word word"))
+        // 4,000 paragraphs, one line each, each trimmed of its trailing space.
+        #expect(text.split(separator: "\n").count == 4_000)
+        #expect(!text.hasSuffix(" "))
+    }
 }

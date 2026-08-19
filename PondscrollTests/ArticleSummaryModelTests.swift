@@ -130,6 +130,28 @@ struct ArticleSummaryModelTests {
         #expect(harness.model.isButtonVisible)
     }
 
+    /// The scan is the expensive half of `prepare` and it runs on the main
+    /// actor. On a simulator, an Intel Mac or a pre-A17 iPhone it can never
+    /// produce anything, so `prepare` returns before it — and clears the text it
+    /// is no longer standing behind, rather than leaving the previous article's.
+    /// Same class as #39 and #40; the third step of #42.
+    @Test("An unavailable model skips the scan and keeps no stale text")
+    func unavailableModelDoesNotScan() async throws {
+        let harness = try harness()
+        let article = try await seed(harness.store)
+
+        await harness.model.prepare(article: article, html: article.contentHTML)
+        // Available: the body was scanned, so the button has something to act on.
+        #expect(!harness.model.isButtonDisabled)
+
+        harness.summarizer.availability = .deviceNotEligible
+        await harness.model.prepare(article: article, html: article.contentHTML)
+
+        // Nothing was scanned this time, and the previous scan didn't survive.
+        #expect(harness.model.isButtonDisabled)
+        #expect(harness.model.lengthCheck == nil)
+    }
+
     /// `modelNotReady` resolves on its own and Apple Intelligence can be
     /// switched off in System Settings while Pondscroll is open beside it, so
     /// the answer from launch is not good enough.
