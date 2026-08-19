@@ -178,6 +178,38 @@ struct ArticlePlainTextTests {
         #expect(ArticlePlainText.from(html) == "Body.\nEnd.")
     }
 
+    /// A comment renders as nothing in WKWebView, so anything that survives
+    /// this is text the model reads and the reader cannot see in the article.
+    @Test("A comment is dropped whole, contents and all")
+    func dropsComments() {
+        #expect(ArticlePlainText.from("<!-- <p>hidden</p> -->visible") == "visible")
+        // The `>` that used to end it early — the whole reason a comment needs
+        // its own state rather than being scanned as a tag.
+        #expect(ArticlePlainText.from("<p>a</p><!-- b > c -->") == "a")
+        #expect(ArticlePlainText.from("<!---->kept") == "kept")
+    }
+
+    @Test("An empty comment ends where a browser ends it")
+    func handlesAbruptlyClosedComment() {
+        // `<!-->` is a complete comment per the parsing spec, not the start of
+        // one. Reading it as unterminated would swallow the article.
+        #expect(ArticlePlainText.from("<!-->text") == "text")
+    }
+
+    @Test("A doctype is still just a tag")
+    func doctypeIsNotAComment() {
+        // `<!` alone must not arm the comment state: only `<!--` does.
+        #expect(ArticlePlainText.from("<!DOCTYPE html><p>Body.</p>") == "Body.")
+    }
+
+    @Test("An unterminated comment takes the rest with it")
+    func unterminatedCommentSwallowsRemainder() {
+        // Same rule as an unterminated `<script>`, and the same rule a browser
+        // applies: everything after the opener is comment until proven
+        // otherwise, and nothing proves otherwise here.
+        #expect(ArticlePlainText.from("<p>Before.</p><!-- after") == "Before.")
+    }
+
     @Test("A > inside an attribute doesn't end the tag early")
     func handlesQuotedAngleBrackets() {
         #expect(ArticlePlainText.from("<p title=\"a > b\">Text.</p>") == "Text.")

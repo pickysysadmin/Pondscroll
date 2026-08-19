@@ -87,6 +87,9 @@ nonisolated struct FaviconLoaderTests {
 
     @Test("An oversized body is not cached")
     func rejectsOversizedBody() async throws {
+        // No `Content-Length`, so the declared-length check below cannot be
+        // what rejects this one: the cap has to be enforced against the bytes
+        // as they arrive.
         defer { StubURLProtocol.reset() }
         let store = try makeTestStore()
         try await store.replaceFeeds(from: [Sample.subscription(id: "feed/2")])
@@ -96,6 +99,29 @@ nonisolated struct FaviconLoaderTests {
         let wrote = await makeLoader(store).fetchMissing(for: try await store.feeds())
 
         #expect(!wrote)
+    }
+
+    @Test("A body that declares itself oversized is refused before it is read")
+    func rejectsOversizedContentLength() async throws {
+        // The body here is a perfectly good PNG and would be cached on its own
+        // merits; the only thing wrong with this exchange is the length it
+        // announces. Caching it would mean the header was never consulted.
+        defer { StubURLProtocol.reset() }
+        let store = try makeTestStore()
+        try await store.replaceFeeds(from: [Sample.subscription(id: "feed/2")])
+        StubURLProtocol.install { _ in
+            StubExchange(
+                status: 200,
+                body: Self.png,
+                headers: ["Content-Length": "\(FaviconLoader.maxBytes + 1)"]
+            )
+        }
+
+        let wrote = await makeLoader(store).fetchMissing(for: try await store.feeds())
+
+        #expect(!wrote)
+        let feed = try #require(try await store.feeds().first)
+        #expect(feed.iconData == nil)
     }
 
     @Test("A failed download isn't retried on the next pass")

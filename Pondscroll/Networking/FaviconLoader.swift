@@ -93,11 +93,17 @@ actor FaviconLoader {
         defer { inFlight.remove(snapshot.id) }
 
         do {
-            let (data, response) = try await session.data(from: url)
+            let (bytes, response) = try await session.bytes(from: url)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            // A declared length over the cap is refused before any of the body
+            // is read. Only a hint: a server may lie, and an unknown length is
+            // `-1`, which passes here — `collect` is what enforces the cap.
             guard (200..<300).contains(status),
-                  data.count <= Self.maxBytes,
-                  Self.looksLikeImage(data) else {
+                  response.expectedContentLength <= Int64(Self.maxBytes) else {
+                failed.insert(snapshot.id)
+                return false
+            }
+            guard let data = try await collect(bytes) else {
                 failed.insert(snapshot.id)
                 return false
             }
@@ -109,7 +115,61 @@ actor FaviconLoader {
         }
     }
 
+    /// Reads the body, or nil if it isn't an icon this will cache.
+    ///
+    /// `session.data(from:)` was the obvious spelling and the wrong one: it
+    /// buffers the whole body and *then* the caller compares against the cap,
+    /// so a 200 MiB answer to a favicon request is fully resident in memory
+    /// before anything rejects it. The cap has to be applied while reading, not
+    /// after. The actor holds one download at a time, so this is the only
+    /// buffer live.
+    ///
+    /// The signature check runs as soon as four bytes exist rather than at the
+    /// end. Four is the longest signature `looksLikeImage` knows, so a prefix
+    /// that fails then fails on the complete body too — the same verdict, taken
+    /// after four bytes instead of after however many the server chooses to
+    /// send. That is the common case rather than an exotic one: an HTML error
+    /// page returned with a 200 is what the sniff exists to catch.
+    private func collect(_ bytes: URLSession.AsyncBytes) async throws -> Data? {
+        // `[UInt8]` rather than `Data`: appending a byte at a time is the
+        // access pattern here, and the array's amortised growth is cheaper.
+        var buffer: [UInt8] = []
+        var sniffed = false
+
+        for try await byte in bytes {
+            buffer.append(byte)
+            if buffer.count > Self.maxBytes { return nil }
+            if !sniffed, buffer.count >= Self.longestSignature {
+                guard Self.looksLikeImage(Data(buffer)) else { return nil }
+                sniffed = true
+            }
+        }
+
+        // A body shorter than the longest signature never reached the check
+        // above — a two-byte BMP header is a real, if useless, image.
+        let data = Data(buffer)
+        return Self.looksLikeImage(data) ? data : nil
+    }
+
     // MARK: - Sniffing
+
+    /// The raster signatures worth recognising.
+    ///
+    /// SVG is deliberately absent. Neither `UIImage` nor `NSImage` decodes it,
+    /// so accepting one would cache bytes that can never render.
+    private static let signatures: [[UInt8]] = [
+        [0x89, 0x50, 0x4E, 0x47],  // PNG
+        [0xFF, 0xD8, 0xFF],        // JPEG
+        [0x47, 0x49, 0x46, 0x38],  // GIF8
+        [0x00, 0x00, 0x01, 0x00],  // ICO
+        [0x42, 0x4D],              // BMP
+        [0x52, 0x49, 0x46, 0x46],  // RIFF, i.e. WebP
+    ]
+
+    /// How many bytes `collect` has to hold before a failed sniff is final.
+    /// Derived rather than written down, so adding a longer signature can't
+    /// leave the early check reading too few bytes to recognise it.
+    private static let longestSignature = signatures.map(\.count).max() ?? 0
 
     /// Whether the bytes start with a known raster image signature.
     ///
@@ -117,19 +177,8 @@ actor FaviconLoader {
     /// an HTML error page still returns 200, and caching that body would leave
     /// the feed permanently iconless *and* permanently considered fetched —
     /// `iconData != nil` is the only "already downloaded" signal there is.
-    ///
-    /// SVG is deliberately absent. Neither `UIImage` nor `NSImage` decodes it,
-    /// so accepting one would cache bytes that can never render.
     nonisolated static func looksLikeImage(_ data: Data) -> Bool {
-        let signatures: [[UInt8]] = [
-            [0x89, 0x50, 0x4E, 0x47],  // PNG
-            [0xFF, 0xD8, 0xFF],        // JPEG
-            [0x47, 0x49, 0x46, 0x38],  // GIF8
-            [0x00, 0x00, 0x01, 0x00],  // ICO
-            [0x42, 0x4D],              // BMP
-            [0x52, 0x49, 0x46, 0x46],  // RIFF, i.e. WebP
-        ]
-        return signatures.contains { signature in
+        signatures.contains { signature in
             data.count >= signature.count
                 && Array(data.prefix(signature.count)) == signature
         }

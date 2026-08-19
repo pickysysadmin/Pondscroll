@@ -24,6 +24,12 @@ nonisolated enum ArticlePlainText {
     /// Tags never nest inside an attribute value in practice, so a scanner that
     /// tracks quoting inside a tag is enough — this doesn't need a parser and
     /// isn't trying to be one.
+    ///
+    /// Comments are dropped whole, which is a correctness point rather than a
+    /// tidying one. Treating `<!--` as an ordinary tag ends it at the first
+    /// `>`, so `<!-- <p>hidden</p> -->` emitted "hidden" and a trailing `-->`
+    /// into the text: WebKit renders a comment as nothing, so that is text the
+    /// model reads and the reader cannot see by looking at the article.
     static func from(_ html: String) -> String {
         // Script and style go first, whole. Their contents are code, and code
         // contains `<` — `var x = 1 < 2;` reads as the start of a tag to any
@@ -35,11 +41,29 @@ nonisolated enum ArticlePlainText {
         text.reserveCapacity(markup.count)
 
         var insideTag = false
+        var insideComment = false
+        // How many `-` have arrived in a row, so the closing `-->` can be
+        // recognised without looking ahead. Entering a comment sets it to the
+        // two dashes that opened it, which is what makes the empty `<!-->` end
+        // where a browser ends it rather than swallowing the article.
+        var dashRun = 0
         var quote: Character?
         var tagName = ""
         var isReadingTagName = false
 
         for character in markup {
+            if insideComment {
+                if character == "-" {
+                    dashRun += 1
+                } else if character == ">" && dashRun >= 2 {
+                    insideComment = false
+                    dashRun = 0
+                } else {
+                    dashRun = 0
+                }
+                continue
+            }
+
             if insideTag {
                 if let open = quote {
                     if character == open { quote = nil }
@@ -53,6 +77,15 @@ nonisolated enum ArticlePlainText {
                         isReadingTagName = false
                     } else {
                         tagName.append(character)
+                        // The name is how the opener is spotted: `<`, `!`, `-`,
+                        // `-` is a comment and nothing else is. Quoting stops
+                        // applying at that point — a comment has no attributes,
+                        // and an apostrophe inside one is prose.
+                        if tagName == "!--" {
+                            insideTag = false
+                            insideComment = true
+                            dashRun = 2
+                        }
                     }
                 }
                 continue
