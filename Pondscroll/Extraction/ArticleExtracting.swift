@@ -33,13 +33,20 @@ nonisolated enum ExtractionError: Error, Equatable {
     /// Same transport rule as everywhere else: `https` only, no exceptions and
     /// no upgrade-in-place.
     case insecureScheme(String)
+    /// The same rule, broken by the *article's* link rather than by a service
+    /// address the user typed. A separate case because it needs a separate
+    /// sentence: someone who tapped Full Text on an article never entered an
+    /// address and would have no idea what "that service address" refers to.
+    case insecureArticleLink(String)
     /// The URL names this device or the network around it. A feed's article
     /// link is arbitrary attacker-supplied text, so it is checked before the
     /// fetch and again at every redirect — see `PrivateNetworkGuard`.
     case privateAddress(String)
     /// A redirect pointed somewhere `PrivateNetworkGuard` refuses, so the chain
-    /// was stopped rather than followed.
-    case blockedRedirect
+    /// was stopped rather than followed. Carries the host it refused: without
+    /// it the reader can only say a redirect was blocked, which is no help to
+    /// anyone trying to work out whether it was a real attack or their own NAS.
+    case blockedRedirect(String)
     /// The article has no link to fetch — some feed items don't.
     case noArticleURL
     case httpFailure(status: Int)
@@ -60,10 +67,16 @@ extension ExtractionError: LocalizedError {
         switch self {
         case .insecureScheme(let scheme):
             "That service address must start with https:// (got \(scheme)://)."
+        case .insecureArticleLink(let scheme):
+            "This article's link isn't secure (\(scheme)://), so Pondscroll didn't fetch it."
         case .privateAddress(let host):
-            "That link points at a private or local address (\(host)), so Pondscroll didn't fetch it."
-        case .blockedRedirect:
-            "That page redirected to a private or local address, so Pondscroll stopped."
+            host.isEmpty
+                ? "That link has no server name in it, so Pondscroll didn't fetch it."
+                : "That link points at a private or local address (\(host)), so Pondscroll didn't fetch it."
+        case .blockedRedirect(let host):
+            host.isEmpty
+                ? "That page redirected to a private or local address, so Pondscroll stopped."
+                : "That page redirected to a private or local address (\(host)), so Pondscroll stopped."
         case .noArticleURL:
             "This article has no link to fetch the full text from."
         case .httpFailure(let status):

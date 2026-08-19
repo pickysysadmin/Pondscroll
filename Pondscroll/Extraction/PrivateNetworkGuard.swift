@@ -38,7 +38,7 @@ nonisolated enum PrivateNetworkGuard {
     /// *resolves* to `127.0.0.1` looks perfectly ordinary here.
     static func validateWithoutResolving(_ url: URL) throws {
         guard url.scheme?.lowercased() == "https" else {
-            throw ExtractionError.insecureScheme(url.scheme ?? "")
+            throw ExtractionError.insecureArticleLink(url.scheme ?? "")
         }
         guard let host = url.host(percentEncoded: false), !host.isEmpty else {
             throw ExtractionError.privateAddress("")
@@ -244,8 +244,26 @@ nonisolated enum PrivateNetworkGuard {
 /// all — so the caller sees a `3xx` where it expected a `2xx`. Since a redirect
 /// that *was* allowed is followed and never surfaces, any `3xx` reaching the
 /// caller means this refused it, which is what
-/// ``ExtractionError/blockedRedirect`` is for.
+/// ``ExtractionError/blockedRedirect(_:)`` is for.
+///
+/// **One instance per fetch**, because ``refusedHost`` is about that fetch. A
+/// delegate method cannot throw, so the host it turned down is left here for
+/// the caller to pick up and put in the message the reader shows — otherwise
+/// all the user learns is that *something* was blocked, which is no help in
+/// telling a real attack from their own NAS.
 nonisolated final class PublicHostRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+
+    private let lock = NSLock()
+    private var refused: String?
+
+    /// The host of the first hop this refused, or `nil` if it refused none.
+    ///
+    /// Written on `URLSession`'s delegate queue and read by the caller once
+    /// `data(for:delegate:)` has returned, which orders the two — the lock is
+    /// what makes that safe to say rather than merely true in practice.
+    var refusedHost: String? {
+        lock.withLock { refused }
+    }
 
     /// **The completion-handler spelling, not the `async` one.** Swift imports
     /// this selector as an `async` method too, and that form reads better — but
@@ -267,6 +285,12 @@ nonisolated final class PublicHostRedirectPolicy: NSObject, URLSessionTaskDelega
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         guard let url = request.url, PrivateNetworkGuard.allows(url) else {
+            // The first refusal is the one worth reporting: it is the hop the
+            // chain actually died on, and a later one would only describe
+            // wherever a retry wandered to next.
+            lock.withLock {
+                if refused == nil { refused = request.url?.host() ?? "" }
+            }
             completionHandler(nil)
             return
         }

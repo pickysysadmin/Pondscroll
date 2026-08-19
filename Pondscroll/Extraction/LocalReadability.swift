@@ -67,7 +67,10 @@ final class LocalReadabilityExtractor {
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await session.data(for: request, delegate: Self.redirectPolicy)
+        // A fresh policy per fetch: it records the hop it refused, and that is
+        // about this fetch rather than about the extractor.
+        let redirectPolicy = PublicHostRedirectPolicy()
+        let (data, response) = try await session.data(for: request, delegate: redirectPolicy)
         // `guard`, not `if let`: a response that isn't an `HTTPURLResponse` —
         // which a `data:` redirect target produces — would otherwise skip the
         // status check entirely and have its body treated as the article.
@@ -78,7 +81,7 @@ final class LocalReadabilityExtractor {
         // back the redirect itself. A redirect it allowed was followed and never
         // arrives here, so a 3xx at this point is one that was refused.
         guard !(300..<400).contains(http.statusCode) else {
-            throw ExtractionError.blockedRedirect
+            throw ExtractionError.blockedRedirect(redirectPolicy.refusedHost ?? "")
         }
         guard (200..<300).contains(http.statusCode) else {
             throw ExtractionError.httpFailure(status: http.statusCode)
@@ -100,9 +103,6 @@ final class LocalReadabilityExtractor {
         if let text = String(data: data, encoding: .isoLatin1) { return text }
         throw ExtractionError.malformedResponse("the page's text couldn't be decoded")
     }
-
-    /// Stateless, so one instance serves every extraction.
-    private static let redirectPolicy = PublicHostRedirectPolicy()
 
     private static let userAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "

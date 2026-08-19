@@ -161,9 +161,12 @@ struct RemoteExtractionServiceTests {
         }
     }
 
+    /// A different case from the one above, and deliberately so: this is the
+    /// feed's link rather than an address the user typed into Settings, and the
+    /// two need different sentences.
     @Test("An http article URL is refused too")
     func refusesInsecureArticle() async throws {
-        await #expect(throws: ExtractionError.insecureScheme("http")) {
+        await #expect(throws: ExtractionError.insecureArticleLink("http")) {
             try await service(.mercury).extract(from: URL(string: "http://example.com/a")!)
         }
     }

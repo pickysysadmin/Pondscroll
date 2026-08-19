@@ -47,8 +47,10 @@ nonisolated struct RemoteExtractionService: ArticleExtracting {
     }
 
     func extract(from url: URL) async throws -> ExtractedArticle {
+        // `insecureArticleLink`, not `insecureScheme`: this is the feed's link,
+        // not the address in Settings, and the two need different sentences.
         guard url.scheme?.lowercased() == "https" else {
-            throw ExtractionError.insecureScheme(url.scheme ?? "")
+            throw ExtractionError.insecureArticleLink(url.scheme ?? "")
         }
 
         let (data, response) = try await session.data(for: try request(for: url))

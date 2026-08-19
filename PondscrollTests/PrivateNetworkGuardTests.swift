@@ -125,7 +125,7 @@ struct PrivateNetworkGuardTests {
 
     @Test("The transport rule still applies, and names the scheme it got")
     func cleartextIsRefused() throws {
-        #expect(throws: ExtractionError.insecureScheme("http")) {
+        #expect(throws: ExtractionError.insecureArticleLink("http")) {
             try PrivateNetworkGuard.validateWithoutResolving(try url("http://example.com/post"))
         }
     }
@@ -228,9 +228,10 @@ struct PrivateNetworkGuardTests {
 
         let session = StubURLProtocol.makeSession()
         defer { session.invalidateAndCancel() }
+        let policy = PublicHostRedirectPolicy()
         let (_, response) = try await session.data(
             for: URLRequest(url: try url("https://evil.example/post")),
-            delegate: PublicHostRedirectPolicy()
+            delegate: policy
         )
 
         // The chain stopped at the redirect instead of following it, so what
@@ -238,6 +239,8 @@ struct PrivateNetworkGuardTests {
         let http = try #require(response as? HTTPURLResponse)
         #expect(http.statusCode == 302)
         #expect(!StubURLProtocol.requests.contains { $0.url.host() == "127.0.0.1" })
+        // And the policy kept the host, so the reader can say which one.
+        #expect(policy.refusedHost == "127.0.0.1")
     }
 
     @Test("A redirect the policy allows is followed to its target", .serialized)
@@ -252,15 +255,17 @@ struct PrivateNetworkGuardTests {
 
         let session = StubURLProtocol.makeSession()
         defer { session.invalidateAndCancel() }
+        let policy = PublicHostRedirectPolicy()
         let (data, response) = try await session.data(
             for: URLRequest(url: try url("https://example.com/post")),
-            delegate: PublicHostRedirectPolicy()
+            delegate: policy
         )
 
         let http = try #require(response as? HTTPURLResponse)
         #expect(http.statusCode == 200)
         #expect(String(decoding: data, as: UTF8.self).contains("the article"))
         #expect(StubURLProtocol.requests.contains { $0.url == canonical })
+        #expect(policy.refusedHost == nil, "nothing was refused, so nothing to report")
     }
 
     // MARK: - What the reader shows
@@ -277,9 +282,22 @@ struct PrivateNetworkGuardTests {
         #expect(blocked.contains("private or local address"))
         #expect(!blocked.contains("couldn't be completed"))
 
-        let redirected = ExtractionError.blockedRedirect.localizedDescription
+        let redirected = ExtractionError.blockedRedirect("192.168.1.1").localizedDescription
+        #expect(redirected.contains("192.168.1.1"), "the user should be told where it went")
         #expect(redirected.contains("redirected"))
         #expect(!redirected.contains("couldn't be completed"))
+
+        // The article's own link and a service address the user typed are
+        // different mistakes and must not share a sentence — "that service
+        // address" means nothing to someone who only tapped Full Text.
+        let link = ExtractionError.insecureArticleLink("http").localizedDescription
+        #expect(link.contains("article"))
+        #expect(!link.contains("service address"))
+        #expect(ExtractionError.insecureScheme("http").localizedDescription.contains("service address"))
+
+        // A refusal with nothing useful to name still has to read as a sentence.
+        #expect(!ExtractionError.blockedRedirect("").localizedDescription.contains("()"))
+        #expect(!ExtractionError.privateAddress("").localizedDescription.contains("()"))
     }
 
     // MARK: - The extractor
@@ -303,7 +321,7 @@ struct PrivateNetworkGuardTests {
             library: ReadabilityLibrary(session: StubURLProtocol.makeSession()),
             session: StubURLProtocol.makeSession()
         )
-        await #expect(throws: ExtractionError.insecureScheme("http")) {
+        await #expect(throws: ExtractionError.insecureArticleLink("http")) {
             try await extractor.extract(from: try url("http://example.com/post"))
         }
     }
