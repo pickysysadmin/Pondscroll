@@ -332,6 +332,90 @@ struct GReaderClientTests {
         #expect(idRequests[1].query?.contains("n=2") == true)
     }
 
+    @Test("Unparseable ids with a rotating cursor end paging instead of spinning")
+    func unparseableIDsTerminatePaging() async throws {
+        // The page is structurally valid and decodes cleanly; every id is one
+        // `ItemIdentifier.canonical` refuses. `ids.count` never moves, so a
+        // ceiling denominated in accepted ids can never be reached — the loop
+        // has to notice the lack of progress instead.
+        let page = LockedCounter()
+        StubURLProtocol.install { request in
+            if request.path.hasSuffix("accounts/ClientLogin") {
+                return .ok(Fixture.data("client-login", extension: "txt"))
+            }
+            // A fresh cursor each time, so the repeated-continuation guard
+            // never fires.
+            let cursor = page.next()
+            return .ok(#"{"itemRefs":[{"id":"not-a-number"}],"continuation":"c\#(cursor)"}"#)
+        }
+        let client = try makeClient()
+
+        let pull = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 3)
+
+        #expect(pull.ids.isEmpty)
+        #expect(pull.discardedIDs == 1)
+        // The server still claims more, so the list is incomplete — which is
+        // what keeps read-by-absence from marking the whole cache read.
+        #expect(pull.isTruncated)
+        let idRequests = StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }
+        #expect(idRequests.count == 1)
+    }
+
+    @Test("A page that mixes parseable and unparseable ids keeps paging")
+    func partiallyParseablePageIsProgress() async throws {
+        // One usable id is progress, so this must not trip the stall guard —
+        // servers do send ids in forms this client doesn't store.
+        let page = LockedCounter()
+        StubURLProtocol.install { request in
+            if request.path.hasSuffix("accounts/ClientLogin") {
+                return .ok(Fixture.data("client-login", extension: "txt"))
+            }
+            let index = page.next()
+            let refs = #"{"id":"not-a-number"},{"id":"\#(1000 + index)"}"#
+            return index < 2
+                ? .ok(#"{"itemRefs":[\#(refs)],"continuation":"c\#(index)"}"#)
+                : .ok(#"{"itemRefs":[\#(refs)]}"#)
+        }
+        let client = try makeClient()
+
+        let pull = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 3)
+
+        #expect(pull.ids.count == 3)
+        #expect(pull.discardedIDs == 3)
+        #expect(!pull.isTruncated)
+        let idRequests = StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }
+        #expect(idRequests.count == 3)
+    }
+
+    @Test("Paging is bounded by requests, not only by accepted ids")
+    func pagingIsBoundedByRequestCount() async throws {
+        // Every page yields exactly one accepted id out of a full page's worth,
+        // so the ceiling is 20 pulls away while each request still costs a
+        // round trip. `maximum / pageSize + 2` is what stops it.
+        let page = LockedCounter()
+        StubURLProtocol.install { request in
+            if request.path.hasSuffix("accounts/ClientLogin") {
+                return .ok(Fixture.data("client-login", extension: "txt"))
+            }
+            let index = page.next()
+            return .ok(#"{"itemRefs":[{"id":"\#(2000 + index)"}],"continuation":"c\#(index)"}"#)
+        }
+        let client = try makeClient()
+
+        let pull = try await client.allItemIDs(
+            in: .readingList,
+            excluding: .read,
+            pageSize: 5,
+            maximum: 20
+        )
+
+        // 20 / 5 + 2.
+        let idRequests = StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }
+        #expect(idRequests.count == 6)
+        #expect(pull.ids.count == 6)
+        #expect(pull.isTruncated)
+    }
+
     @Test("Ids are always requested newest-first")
     func idsRequestSendsNewestFirstRanking() async throws {
         installRoutes(["stream/items/ids": .ok(Fixture.data("ids-empty"))])

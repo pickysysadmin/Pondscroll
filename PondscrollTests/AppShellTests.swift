@@ -104,6 +104,39 @@ struct AppShellTests {
         #expect(message.contains(String(GReaderClient.maxUnreadIDs)))
     }
 
+    @Test("Ids the client couldn't read are surfaced")
+    func discardedIDsAreSurfaced() {
+        var report = SyncReport()
+        report.discardedIDs = 4
+        let message = SyncState.afterSuccessfulPull(report).message ?? ""
+        #expect(message.contains("4 article ids"))
+    }
+
+    @Test("One unreadable id reads in the singular")
+    func singleDiscardedIDIsSingular() {
+        var report = SyncReport()
+        report.discardedIDs = 1
+        #expect(SyncState.afterSuccessfulPull(report).message?.contains("1 article id ") == true)
+    }
+
+    @Test("Unreadable ids outrank truncation")
+    func discardedIDsOutrankTruncation() {
+        // Discarded ids are usually *why* the pull stopped early, so the
+        // ceiling message would send the user looking in the wrong place.
+        var report = SyncReport()
+        report.discardedIDs = 2
+        report.isTruncated = true
+        #expect(SyncState.afterSuccessfulPull(report).message?.contains("couldn't read") == true)
+    }
+
+    @Test("A refused push outranks unreadable ids")
+    func pushFailureOutranksDiscardedIDs() {
+        var report = SyncReport()
+        report.pushFailure = "nope"
+        report.discardedIDs = 2
+        #expect(SyncState.afterSuccessfulPull(report).message?.contains("nope") == true)
+    }
+
     @Test("A refused push outranks truncation")
     func pushFailureOutranksTruncation() {
         // Only one line fits, and a change the server refused is the one the

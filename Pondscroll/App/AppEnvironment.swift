@@ -39,6 +39,13 @@ nonisolated enum SyncState: Equatable {
             let noun = count == 1 ? "change" : "changes"
             return .warning("\(count) \(noun) still to send — \(failure)")
         }
+        // Ahead of truncation: a discarded id is why a pull may have stopped
+        // early, and "only the newest N were checked" would misdescribe it.
+        if report.discardedIDs > 0 {
+            let count = report.discardedIDs
+            let noun = count == 1 ? "article id" : "article ids"
+            return .warning("Your server sent \(count) \(noun) Pondscroll couldn't read.")
+        }
         if report.isTruncated {
             return .warning(
                 "Only the newest \(GReaderClient.maxUnreadIDs) unread articles were checked."

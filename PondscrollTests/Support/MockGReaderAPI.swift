@@ -144,7 +144,11 @@ nonisolated final class MockGReaderAPI: GReaderAPI, @unchecked Sendable {
         let capped = Array(canonical.prefix(maximum))
         return ItemIDList(
             ids: capped,
-            isTruncated: isTruncatedResult || capped.count < canonical.count
+            isTruncated: isTruncatedResult || capped.count < canonical.count,
+            // An id the canonicalizer refuses is dropped here exactly as the
+            // real client drops it, so a test can hand one over and watch it
+            // reach the report.
+            discardedIDs: source.count - canonical.count
         )
     }
 

@@ -261,6 +261,21 @@ struct SyncEngineTests {
         )))
     }
 
+    @Test("Ids the client can't parse are counted into the report")
+    func discardedIDsAreReported() async throws {
+        // Otherwise an interop mismatch is invisible: the articles just never
+        // show up, with nothing anywhere saying why.
+        let rig = try Rig()
+        let good = Sample.itemID(1)
+        rig.api.unreadIDsResult = [good, "not-a-number", ""]
+        rig.api.contentsResult = [good: Sample.item(id: good)]
+
+        let report = try await rig.engine.sync()
+
+        #expect(report.discardedIDs == 2)
+        #expect(report.serverUnreadCount == 1)
+    }
+
     @Test("A truncated pull does not mark anything read by absence")
     func truncationSuppressesTheAbsenceDiff() async throws {
         let rig = try Rig(maxUnreadIDs: 1)

@@ -16,9 +16,21 @@ nonisolated struct ItemIDList: Sendable, Equatable {
     /// every ids request sends `r=n`.
     let ids: [String]
 
-    /// True when paging stopped at the caller's ceiling rather than at the end
-    /// of the stream, so the oldest ids in the stream are missing.
+    /// True when paging stopped short of the end of the stream — at the
+    /// caller's ceiling, or because the server stopped handing back ids this
+    /// client can parse — so ids the stream holds are missing from `ids`.
     let isTruncated: Bool
+
+    /// Ids the server sent that `ItemIdentifier.canonical` refused. Non-zero is
+    /// an interop mismatch worth telling the user about: the ids are dropped,
+    /// and enough of them stops the pull.
+    let discardedIDs: Int
+
+    init(ids: [String], isTruncated: Bool, discardedIDs: Int = 0) {
+        self.ids = ids
+        self.isTruncated = isTruncated
+        self.discardedIDs = discardedIDs
+    }
 
     static let empty = ItemIDList(ids: [], isTruncated: false)
 }
@@ -321,9 +333,19 @@ actor GReaderClient: GReaderAPI {
         newerThan: Date? = nil
     ) async throws -> ItemIDList {
         var ids: [String] = []
+        var discarded = 0
         var continuation: String?
 
-        while ids.count < maximum {
+        // `maximum` is denominated in accepted ids, but the cost is incurred per
+        // request: a page whose ids `canonical` all refuse decodes cleanly,
+        // contributes nothing, and leaves `ids.count` exactly where it was. Cap
+        // the requests as well, so the loop is bounded by something the server
+        // can't hold still.
+        var requests = 0
+        let maxRequests = maximum / max(1, pageSize) + 2
+
+        while ids.count < maximum, requests < maxRequests {
+            requests += 1
             let page = try await itemIDs(
                 in: stream,
                 excluding: excluding,
@@ -333,20 +355,35 @@ actor GReaderClient: GReaderAPI {
                 continuation: continuation,
                 newerThan: newerThan
             )
-            ids.append(contentsOf: page.canonicalIDs)
+            let accepted = page.canonicalIDs
+            ids.append(contentsOf: accepted)
+            discarded += page.itemRefs.count - accepted.count
 
             // A server that echoes the same continuation forever would otherwise
             // spin here; treat a repeat as the end of the stream.
             guard let next = page.continuation, next != continuation, !page.itemRefs.isEmpty else {
-                return ItemIDList(ids: ids, isTruncated: false)
+                return ItemIDList(ids: ids, isTruncated: false, discardedIDs: discarded)
+            }
+
+            // A page that claims a fresh cursor but yields no id this client can
+            // parse is not progress — following it buys another request at the
+            // same price. Stop, and call the list incomplete: the server still
+            // says there's more, so read-by-absence must not run against it.
+            guard !accepted.isEmpty else {
+                return ItemIDList(ids: ids, isTruncated: true, discardedIDs: discarded)
             }
             continuation = next
         }
 
-        // Fell out at the ceiling with a continuation still in hand, so the
-        // stream has more. Say so rather than passing off a partial list as
-        // complete — the sync engine changes what it does with it.
-        return ItemIDList(ids: Array(ids.prefix(maximum)), isTruncated: true)
+        // Fell out at the ceiling — or at the request cap — with a continuation
+        // still in hand, so the stream has more. Say so rather than passing off
+        // a partial list as complete: the sync engine changes what it does
+        // with it.
+        return ItemIDList(
+            ids: Array(ids.prefix(maximum)),
+            isTruncated: true,
+            discardedIDs: discarded
+        )
     }
 
     func contents(ids: [String]) async throws -> [ItemDTO] {

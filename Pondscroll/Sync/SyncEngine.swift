@@ -20,6 +20,10 @@ nonisolated struct SyncReport: Sendable, Equatable {
     /// `maxUnreadIDs` rather than the whole unread set, and read-by-absence is
     /// suppressed for the sync — see `reconcile`.
     var isTruncated = false
+    /// Unread ids the server sent that this client couldn't parse. Non-zero
+    /// means an interop mismatch: those articles never arrive, and enough of
+    /// them cuts the pull short.
+    var discardedIDs = 0
 
     /// Article bodies fetched and written, the read backfill included.
     var fetchedArticles = 0
@@ -165,6 +169,7 @@ actor SyncEngine {
         )
         report.serverUnreadCount = pull.ids.count
         report.isTruncated = pull.isTruncated
+        report.discardedIDs = pull.discardedIDs
         return pull
     }
 
