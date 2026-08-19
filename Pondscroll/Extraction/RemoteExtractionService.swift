@@ -52,7 +52,12 @@ nonisolated struct RemoteExtractionService: ArticleExtracting {
         }
 
         let (data, response) = try await session.data(for: try request(for: url))
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        // `guard`, not `if let`: a response that isn't an `HTTPURLResponse` would
+        // otherwise skip the status check and go straight to the decoder.
+        guard let http = response as? HTTPURLResponse else {
+            throw ExtractionError.malformedResponse("the service didn't answer with HTTP")
+        }
+        guard (200..<300).contains(http.statusCode) else {
             throw ExtractionError.httpFailure(status: http.statusCode)
         }
 

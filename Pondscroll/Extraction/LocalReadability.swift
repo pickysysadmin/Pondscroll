@@ -46,10 +46,11 @@ final class LocalReadabilityExtractor {
         self.session = session
     }
 
+    /// The `https` rule and the private-address rule are both applied here, and
+    /// then again by `PublicHostRedirectPolicy` on every hop — the URL comes
+    /// from the feed, so the only URL this has actually vetted is the first one.
     func extract(from url: URL) async throws -> ExtractedArticle {
-        guard url.scheme?.lowercased() == "https" else {
-            throw ExtractionError.insecureScheme(url.scheme ?? "")
-        }
+        try await PrivateNetworkGuard.validate(url)
 
         let script = try await library.script()
         let html = try await fetchPage(url)
@@ -66,15 +67,27 @@ final class LocalReadabilityExtractor {
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        let (data, response) = try await session.data(for: request, delegate: Self.redirectPolicy)
+        // `guard`, not `if let`: a response that isn't an `HTTPURLResponse` —
+        // which a `data:` redirect target produces — would otherwise skip the
+        // status check entirely and have its body treated as the article.
+        guard let http = response as? HTTPURLResponse else {
+            throw ExtractionError.malformedResponse("the server didn't answer with HTTP")
+        }
+        // The redirect policy refuses a hop by stopping the chain, which hands
+        // back the redirect itself. A redirect it allowed was followed and never
+        // arrives here, so a 3xx at this point is one that was refused.
+        guard !(300..<400).contains(http.statusCode) else {
+            throw ExtractionError.blockedRedirect
+        }
+        guard (200..<300).contains(http.statusCode) else {
             throw ExtractionError.httpFailure(status: http.statusCode)
         }
 
         // The declared encoding first, then UTF-8, then Latin-1 — which cannot
         // fail and is what a browser falls back to. Decoding a Windows-1252 page
         // as UTF-8 loses every accented character in it.
-        if let name = (response as? HTTPURLResponse)?.textEncodingName {
+        if let name = http.textEncodingName {
             let encoding = CFStringConvertEncodingToNSStringEncoding(
                 CFStringConvertIANACharSetNameToEncoding(name as CFString)
             )
@@ -87,6 +100,9 @@ final class LocalReadabilityExtractor {
         if let text = String(data: data, encoding: .isoLatin1) { return text }
         throw ExtractionError.malformedResponse("the page's text couldn't be decoded")
     }
+
+    /// Stateless, so one instance serves every extraction.
+    private static let redirectPolicy = PublicHostRedirectPolicy()
 
     private static let userAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "

@@ -10,11 +10,24 @@ nonisolated struct StubExchange: Sendable {
     var status: Int = 200
     var body: Data = Data()
     var headers: [String: String] = [:]
+    /// Where this exchange redirects to, if it does. `URLSession` does not
+    /// follow a `Location` header a `URLProtocol` merely returns — the protocol
+    /// has to announce the redirect itself — so this is what drives the
+    /// session's redirect handling, and with it any task delegate's
+    /// `willPerformHTTPRedirection`.
+    var redirect: URL?
 
     static func ok(_ body: Data) -> StubExchange { StubExchange(status: 200, body: body) }
     static func ok(_ text: String) -> StubExchange { .ok(Data(text.utf8)) }
     static func status(_ code: Int, _ text: String = "") -> StubExchange {
         StubExchange(status: code, body: Data(text.utf8))
+    }
+    static func redirect(to target: URL, status: Int = 302) -> StubExchange {
+        StubExchange(
+            status: status,
+            headers: ["Location": target.absoluteString],
+            redirect: target
+        )
     }
 }
 
@@ -113,6 +126,23 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
             httpVersion: "HTTP/1.1",
             headerFields: exchange.headers
         )!
+        // A redirect is announced rather than returned: `URLSession` does not act
+        // on a `Location` header a protocol merely hands back. The session then
+        // asks its task delegate whether to follow it — which is the branch
+        // `PublicHostRedirectPolicy` exists to take.
+        //
+        // The response is delivered afterwards either way, and that is not
+        // belt-and-braces. A delegate that *refuses* the hop leaves the session
+        // needing something to complete the task with, and a protocol that
+        // announced a redirect and then said nothing more hangs until the
+        // request times out. When the hop is allowed instead, the session has
+        // already torn this load down and the extra callbacks go nowhere.
+        if let target = exchange.redirect {
+            var followUp = URLRequest(url: target)
+            followUp.httpMethod = "GET"
+            client?.urlProtocol(self, wasRedirectedTo: followUp, redirectResponse: response)
+        }
+
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: exchange.body)
         client?.urlProtocolDidFinishLoading(self)

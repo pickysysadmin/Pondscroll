@@ -33,6 +33,13 @@ nonisolated enum ExtractionError: Error, Equatable {
     /// Same transport rule as everywhere else: `https` only, no exceptions and
     /// no upgrade-in-place.
     case insecureScheme(String)
+    /// The URL names this device or the network around it. A feed's article
+    /// link is arbitrary attacker-supplied text, so it is checked before the
+    /// fetch and again at every redirect — see `PrivateNetworkGuard`.
+    case privateAddress(String)
+    /// A redirect pointed somewhere `PrivateNetworkGuard` refuses, so the chain
+    /// was stopped rather than followed.
+    case blockedRedirect
     /// The article has no link to fetch — some feed items don't.
     case noArticleURL
     case httpFailure(status: Int)
@@ -53,6 +60,10 @@ extension ExtractionError: LocalizedError {
         switch self {
         case .insecureScheme(let scheme):
             "That service address must start with https:// (got \(scheme)://)."
+        case .privateAddress(let host):
+            "That link points at a private or local address (\(host)), so Pondscroll didn't fetch it."
+        case .blockedRedirect:
+            "That page redirected to a private or local address, so Pondscroll stopped."
         case .noArticleURL:
             "This article has no link to fetch the full text from."
         case .httpFailure(let status):

@@ -129,7 +129,12 @@ nonisolated struct JSDelivrReadabilityCatalogue: ReadabilityCataloguing {
 
     private func get<T: Decodable>(_ url: URL) async throws -> T {
         let (data, response) = try await session.data(from: url)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        // `guard`, not `if let`: a response that isn't an `HTTPURLResponse` would
+        // otherwise skip the status check and go straight to the decoder.
+        guard let http = response as? HTTPURLResponse else {
+            throw ReadabilityUpdateError.malformedCatalogue("the catalogue didn't answer with HTTP")
+        }
+        guard (200..<300).contains(http.statusCode) else {
             throw ReadabilityUpdateError.httpFailure(status: http.statusCode)
         }
         do {
@@ -250,7 +255,13 @@ actor ReadabilityLibrary {
     /// target exactly as they were.
     func install(_ release: ReadabilityRelease) async throws {
         let (data, response) = try await session.data(from: release.scriptURL)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+        // `guard`, not `if let`: the digest check below would catch a substituted
+        // body anyway, but a non-HTTP response should not reach it having skipped
+        // the status check.
+        guard let http = response as? HTTPURLResponse else {
+            throw ReadabilityUpdateError.malformedCatalogue("the download didn't answer with HTTP")
+        }
+        guard (200..<300).contains(http.statusCode) else {
             throw ReadabilityUpdateError.httpFailure(status: http.statusCode)
         }
 
