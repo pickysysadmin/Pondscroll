@@ -74,7 +74,29 @@ final class FullTextExtractor: FullTextExtracting {
         return availableSources.contains(stored) ? stored : .local
     }
 
+    /// Every extraction leaves through here, and every extraction is filtered
+    /// on the way out.
+    ///
+    /// The remote services are the reason — their output is the one body source
+    /// the app had no filter of its own for, and a self-hosted instance
+    /// sanitizes to its operator's taste. The local case goes through the same
+    /// call anyway rather than being trusted for running Readability: one rule
+    /// at one seam is a property the app can state, and the next extractor
+    /// added here inherits it without anyone having to remember.
     func extract(from url: URL, using source: ExtractionSource) async throws -> ExtractedArticle {
+        let extracted = try await fetch(from: url, using: source)
+        let sanitized = ExtractedArticle(
+            html: HTMLSanitizer.sanitize(extracted.html),
+            title: extracted.title,
+            byline: extracted.byline
+        )
+        // A body that was *only* markup the filter refuses is an empty reader,
+        // and the two extractors already agree that empty is a failure.
+        guard !sanitized.isEmpty else { throw ExtractionError.noArticleFound }
+        return sanitized
+    }
+
+    private func fetch(from url: URL, using source: ExtractionSource) async throws -> ExtractedArticle {
         switch source {
         case .local:
             return try await local.extract(from: url)
