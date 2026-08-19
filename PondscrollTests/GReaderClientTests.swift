@@ -157,6 +157,49 @@ struct GReaderClientTests {
         #expect(StubURLProtocol.requests.count == 4)
     }
 
+    @Test("A 401 after a redirect blames the address, not the account")
+    func redirectedUnauthorizedIsReportedAsSuch() async throws {
+        // A FreshRSS that 302s inside itself — a moved path, a trailing slash,
+        // a canonical host — hard-fails sync, because CFNetwork strips
+        // `Authorization` on every hop and the redirected request arrives
+        // unauthenticated. What the user used to see was "the session expired
+        // and could not be renewed", which is a sentence about their password.
+        let hops = LockedCounter()
+        StubURLProtocol.install { request in
+            if request.path.hasSuffix("accounts/ClientLogin") {
+                return .ok(Fixture.data("client-login", extension: "txt"))
+            }
+            // The hop lands on the moved path and *that* answers 401, which is
+            // what the header being stripped looks like from here.
+            return hops.next() == 0
+                ? .redirect(to: URL(string: "https://rss.example.com/moved/subscription/list")!)
+                : .status(401, "Unauthorized!")
+        }
+        let client = try makeClient()
+
+        await #expect(throws: GReaderError.redirectedAndUnauthorized(host: "rss.example.com")) {
+            _ = try await client.subscriptions()
+        }
+        // And it stops there. Re-fetching the tokens cannot fix a header that
+        // the next hop will strip again, so there is no second attempt.
+        #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("ClientLogin") }.count == 1)
+    }
+
+    @Test("A 401 with no redirect still re-authenticates rather than blaming the address")
+    func plainUnauthorizedIsUnchanged() async throws {
+        // The guard above must not swallow the ordinary expired-session path.
+        StubURLProtocol.install { request in
+            request.path.hasSuffix("accounts/ClientLogin")
+                ? .ok(Fixture.data("client-login", extension: "txt"))
+                : .status(401, "Unauthorized!")
+        }
+        let client = try makeClient()
+
+        await #expect(throws: GReaderError.unauthorized) {
+            _ = try await client.subscriptions()
+        }
+    }
+
     @Test("A 403 carrying a bad-token header refreshes the tokens and retries")
     func badTokenHeaderTriggersRefresh() async throws {
         // FreshRSS answers 401 for a stale edit token — verified against the dev

@@ -222,11 +222,24 @@ actor GReaderClient: GReaderAPI {
             var request = try build(edit)
             request.setValue("GoogleLogin auth=\(auth)", forHTTPHeaderField: "Authorization")
 
-            let (data, response) = try await session.data(for: request)
+            // The recorder only watches. Following the hop is `URLSession`'s
+            // decision and re-attaching the header is deliberately not this
+            // client's — see `RedirectRecorder`.
+            let recorder = RedirectRecorder()
+            let (data, response) = try await session.data(for: request, delegate: recorder)
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0
 
             if Self.signalsStaleToken(status: status, response: http) {
+                // A hop is a complete explanation for this 401, and re-fetching
+                // the tokens cannot help: CFNetwork strips `Authorization` on
+                // every redirect, so the retry arrives unauthenticated too and
+                // the user is told their account was rejected. Reported as the
+                // server-configuration problem it is, before the retry that
+                // would bury it.
+                if let host = recorder.redirectedTo {
+                    throw GReaderError.redirectedAndUnauthorized(host: host)
+                }
                 guard !hasRetried else { throw GReaderError.unauthorized }
                 hasRetried = true
                 authToken = nil
@@ -464,5 +477,57 @@ private extension Date {
         guard scaled < overflow else { return .max }
         guard scaled > -overflow else { return .min }
         return Int64(scaled)
+    }
+}
+
+/// Notes whether a task was redirected, for the sake of the error message.
+///
+/// CFNetwork strips `Authorization` on every redirect — cross-host *and*
+/// same-host, verified dynamically — which is why a sync token cannot leak that
+/// way, and also why a FreshRSS that 302s inside itself (a trailing slash, a
+/// moved path, a canonical host) hard-fails: the redirected request arrives
+/// unauthenticated, the 401 clears both tokens, and the retry arrives
+/// unauthenticated too. What the user saw was `unauthorized`, which blames
+/// their credentials for the server's configuration.
+///
+/// **Deliberately does not re-attach the header.** Putting credentials back on
+/// a hop is exactly what CFNetwork strips them to prevent, and getting the
+/// match wrong — a host suffix rather than an exact host, a scheme downgrade —
+/// hands the sync token to whoever controls the redirect. The address the user
+/// typed is the thing to fix, and this makes the app say so.
+///
+/// **One instance per request**, like `PublicHostRedirectPolicy`: the hop it
+/// records is that request's.
+nonisolated final class RedirectRecorder: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+
+    private let lock = NSLock()
+    private var target: String?
+
+    /// The host of the first hop, or nil when there was none. Written on
+    /// `URLSession`'s delegate queue and read after `data(for:delegate:)` has
+    /// returned; the lock is what makes that ordering safe to rely on rather
+    /// than true by luck.
+    var redirectedTo: String? {
+        lock.withLock { target }
+    }
+
+    /// The completion-handler spelling for the reason `PublicHostRedirectPolicy`
+    /// gives: Swift 6.3.3 crashes in SILGen emitting the Objective-C thunk for
+    /// the `async` form.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        lock.withLock {
+            // The first hop is the one that dropped the header. A later one
+            // only says where an already-doomed request wandered to.
+            if target == nil {
+                target = request.url?.host() ?? request.url?.absoluteString ?? ""
+            }
+        }
+        completionHandler(request)
     }
 }

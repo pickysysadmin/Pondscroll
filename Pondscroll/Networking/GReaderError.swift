@@ -33,6 +33,11 @@ nonisolated enum GReaderError: Error, Equatable {
 
     /// A mutation needed an edit token and the server refused to issue one.
     case missingEditToken
+
+    /// The request was redirected, arrived without its `Authorization` header,
+    /// and was refused. The address is the server's problem to fix, not the
+    /// account's — which is the whole reason this is not `unauthorized`.
+    case redirectedAndUnauthorized(host: String)
 }
 
 extension GReaderError: LocalizedError {
@@ -52,6 +57,12 @@ extension GReaderError: LocalizedError {
             "The server sent a response Pondscroll couldn't read: \(detail)"
         case .missingEditToken:
             "The server wouldn't issue an edit token, so changes can't be sent."
+        case .redirectedAndUnauthorized(let host):
+            """
+            The server redirected the request to \(host), which drops the \
+            sign-in credentials, and then refused it. Check the server address \
+            in Settings — this isn't a problem with your username or password.
+            """
         }
     }
 }
