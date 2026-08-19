@@ -254,6 +254,27 @@ struct AccountRemovalTests {
         #expect(environment.needsAccount)
     }
 
+    @Test("A test launch does not bind the real service-key store")
+    @MainActor
+    func testLaunchesStayOutOfTheKeychain() {
+        // Built with no store passed in, the way the app itself builds it, so
+        // this asserts the fallback rather than the injection. `isHostingTests`
+        // is true in this process, and the same branch covers the UI-test
+        // launch argument. The service key was the one that was missing it: the
+        // real store reads `ca.fizi.Pondscroll.serviceKey`, which survives an
+        // install and is shared by every launch on the device.
+        let suite = "ca.fizi.Pondscroll.keychainGateTests"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let environment = AppEnvironment(
+            defaults: defaults,
+            inMemory: true,
+            summarizer: FakeSummarizer()
+        )
+
+        #expect(environment.serviceKeys is EphemeralServiceKeyStore)
+    }
+
     @Test("The service API keys survive — they are not the account's")
     @MainActor
     func signOutKeepsServiceKeys() async throws {

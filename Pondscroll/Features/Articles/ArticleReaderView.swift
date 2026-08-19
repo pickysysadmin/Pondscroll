@@ -477,7 +477,11 @@ struct ArticleReaderView: View {
 
     @ViewBuilder
     private var shareButton: some View {
-        if let url = model.article?.url {
+        // The same `isWebURL` rule the external opener and the document's base
+        // URL use. `ShareLink` is the third route the feed-supplied URL takes
+        // out of the document, and it reads a `file://` as a file to hand over
+        // rather than as a link.
+        if let url = model.article?.url, ArticleWebView.isWebURL(url) {
             ShareLink(item: url) {
                 Image(systemName: "square.and.arrow.up")
                     .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
@@ -488,8 +492,9 @@ struct ArticleReaderView: View {
             .accessibilityLabel("Share article")
             .accessibilityIdentifier("reader.bar.share")
         } else {
-            // A feed item with no link has nothing to share. Disabled rather
-            // than absent, for the same reason as the full-text button.
+            // A feed item with no link, or one the app won't act on, has
+            // nothing to share. Disabled rather than absent, for the same
+            // reason as the full-text button.
             Button {} label: {
                 Image(systemName: "square.and.arrow.up")
                     .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)

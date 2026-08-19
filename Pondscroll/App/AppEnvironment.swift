@@ -284,10 +284,16 @@ final class AppEnvironment {
                 .appendingPathComponent("PondscrollReadabilityTests", isDirectory: true)
             : nil
         let library = ReadabilityLibrary(session: session, directory: readabilityDirectory)
+        // Withheld from a test launch for the same reason the credential store
+        // above is: the key is a Keychain item shared by every launch on the
+        // device, so binding the real one here reads the developer's own key
+        // and lets a test leave one behind.
+        let serviceKeys = serviceKeys
+            ?? ((uiTesting || Self.isHostingTests)
+                ? EphemeralServiceKeyStore() : KeychainServiceKeyStore())
+        self.serviceKeys = serviceKeys
         // Reads the service configuration at call time, so a URL typed into
         // Settings takes effect on the next extraction with nothing rebuilt.
-        let serviceKeys = serviceKeys ?? KeychainServiceKeyStore()
-        self.serviceKeys = serviceKeys
         let extraction = FullTextExtractor(
             library: library,
             settings: settings,

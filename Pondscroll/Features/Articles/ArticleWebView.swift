@@ -96,6 +96,13 @@ struct ArticleWebView {
             didReceive message: WKScriptMessage
         ) {
             guard message.name == ReaderDocument.progressHandler else { return }
+            // Redundant today and deliberately kept: the user script is
+            // installed `forMainFrameOnly: true` and content JS is off in every
+            // frame type, so the main frame is the only thing that can post
+            // here. It is also the only check that would still stand if content
+            // JS were ever re-enabled, which would otherwise put a bridge to
+            // this handler in a subframe at a feed-chosen origin.
+            guard message.frameInfo.isMainFrame else { return }
             // `postMessage` hands over an `NSNumber` for a JS number. Anything
             // else means the document sent something the script didn't write.
             guard let value = message.body as? Double else { return }
@@ -164,8 +171,9 @@ struct ArticleWebView {
             // local documents in their default application, and launching
             // applications outright.
             //
-            // One guard here covers both routes the same input takes out of the
-            // document: the headline link and every link in the article body.
+            // One rule, `isWebURL`, covers every route this input takes out of
+            // the document: the headline link and article-body links here, and
+            // the share sheet in `ArticleReaderView.shareButton`.
             guard ArticleWebView.isWebURL(url) else { return }
             #if canImport(UIKit)
             UIApplication.shared.open(url)
