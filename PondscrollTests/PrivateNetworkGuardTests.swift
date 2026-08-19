@@ -263,6 +263,25 @@ struct PrivateNetworkGuardTests {
         #expect(StubURLProtocol.requests.contains { $0.url == canonical })
     }
 
+    // MARK: - What the reader shows
+
+    /// The reader puts `error.localizedDescription` in the bar above the bottom
+    /// bar and leaves the original article readable. That only says anything
+    /// useful if the `LocalizedError` conformance survives the bridge — an error
+    /// that doesn't carry one degrades to "The operation couldn't be completed",
+    /// which tells the user nothing about why the fetch didn't happen.
+    @Test("A refusal reaches the reader as a sentence naming the reason")
+    func refusalsAreExplained() {
+        let blocked = ExtractionError.privateAddress("192.168.1.1").localizedDescription
+        #expect(blocked.contains("192.168.1.1"), "the user should be told which host")
+        #expect(blocked.contains("private or local address"))
+        #expect(!blocked.contains("couldn't be completed"))
+
+        let redirected = ExtractionError.blockedRedirect.localizedDescription
+        #expect(redirected.contains("redirected"))
+        #expect(!redirected.contains("couldn't be completed"))
+    }
+
     // MARK: - The extractor
 
     @Test("The local extractor refuses a private article URL before fetching anything")
