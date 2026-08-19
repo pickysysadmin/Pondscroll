@@ -113,10 +113,17 @@ struct ArticleWebView {
             // A nil target frame is a new window rather than a subframe, and
             // that leaves the article as surely as a main-frame navigation
             // does — a `target="_blank"` link is the ordinary way to get one.
+            //
+            // A *form* with `target="_blank"` arrives the same way, and it is
+            // not a tap: treating it as one would hand whatever the reader
+            // typed to the system browser in a query string. It falls through
+            // to the main-frame rule below instead, which cancels it.
             switch ArticleWebView.route(
                 to: navigationAction.request.url,
+                navigationType: navigationAction.navigationType,
                 tappedLink: navigationAction.navigationType == .linkActivated
-                    || navigationAction.targetFrame == nil,
+                    || (navigationAction.targetFrame == nil
+                        && navigationAction.navigationType != .formSubmitted),
                 isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
                 base: loadedBaseURL,
                 awaitingDocumentLoad: awaitingDocumentLoad
@@ -238,14 +245,22 @@ struct ArticleWebView {
     /// is scrolled past. What the reader didn't ask for simply doesn't happen.
     nonisolated static func route(
         to url: URL?,
+        navigationType: WKNavigationType,
         tappedLink: Bool,
         isMainFrame: Bool,
         base: URL?,
         awaitingDocumentLoad: Bool
     ) -> Route {
-        // A subframe is the feed's business: an `<iframe>` is markup, not a
-        // navigation away from the article.
-        guard isMainFrame else { return .allow }
+        // A subframe loading its own content is the feed's business: an
+        // `<iframe>` is markup, not a navigation away from the article. A
+        // subframe used as the *destination* of a submission is an
+        // exfiltration channel wearing the same hat — a form in the body
+        // whose `target` names a hidden `<iframe>` in the same document posts
+        // anywhere it likes while the main frame never moves, so nothing on
+        // screen changes. What the reader types leaves only by staying put.
+        guard isMainFrame else {
+            return navigationType == .formSubmitted ? .block : .allow
+        }
         // Nothing to route and nothing to open. WebKit does not navigate the
         // main frame to a request with no URL.
         guard let url else { return .allow }
