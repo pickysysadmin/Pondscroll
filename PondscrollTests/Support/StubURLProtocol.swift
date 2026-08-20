@@ -186,3 +186,26 @@ private extension URLRequest {
         return data
     }
 }
+
+/// A call counter a `@Sendable` stub handler can close over.
+///
+/// The handler runs on a `URLSession` loader thread and the test asserts on the
+/// main one, so "how many times was this asked" needs a lock around it. Shared
+/// rather than per-suite: every test that stubs a paging server needs exactly
+/// this, and two copies of it drift.
+nonisolated final class LockedCounter: @unchecked Sendable {
+
+    private let lock = NSLock()
+    private var value = 0
+
+    /// The current count, then one more. Zero-based, so the first caller sees 0.
+    func next() -> Int {
+        lock.withLock {
+            defer { value += 1 }
+            return value
+        }
+    }
+
+    /// What `next` would return, without advancing it.
+    var count: Int { lock.withLock { value } }
+}

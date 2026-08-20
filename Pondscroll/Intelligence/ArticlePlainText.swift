@@ -210,7 +210,11 @@ nonisolated enum ArticlePlainText {
     /// whitespace on a line doesn't become a space, and `pendingSpace` defers a
     /// separator until something arrives that needs separating, which is what
     /// drops trailing whitespace.
-    private static func collapse(_ text: String) -> String {
+    ///
+    /// Internal rather than private so `ArticlePlainTextPropertyTests` can hold
+    /// it against the spelling it replaced. "Output-identical" is the claim the
+    /// rewrite rests on, and a claim nothing checks is a claim that decays.
+    static func collapse(_ text: String) -> String {
         var out = ""
         out.reserveCapacity(text.count)
 

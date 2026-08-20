@@ -117,21 +117,19 @@ struct ArticleWebView {
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction
         ) async -> WKNavigationActionPolicy {
-            // A nil target frame is a new window rather than a subframe, and
-            // that leaves the article as surely as a main-frame navigation
-            // does — a `target="_blank"` link is the ordinary way to get one.
-            //
-            // A *form* with `target="_blank"` arrives the same way, and it is
-            // not a tap: treating it as one would hand whatever the reader
-            // typed to the system browser in a query string. It falls through
-            // to the main-frame rule below instead, which cancels it.
-            switch ArticleWebView.route(
-                to: navigationAction.request.url,
+            // The decision itself is `ArticleWebView.policy`, which is pure
+            // and exhaustively tested. Everything left here is the part that
+            // needs WebKit: reading the action, and acting on the answer.
+            let targetFrame: ArticleWebView.TargetFrame
+            switch navigationAction.targetFrame {
+            case .some(let frame): targetFrame = frame.isMainFrame ? .main : .subframe
+            case .none: targetFrame = .newWindow
+            }
+
+            switch ArticleWebView.policy(
                 navigationType: navigationAction.navigationType,
-                tappedLink: navigationAction.navigationType == .linkActivated
-                    || (navigationAction.targetFrame == nil
-                        && navigationAction.navigationType != .formSubmitted),
-                isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
+                targetFrame: targetFrame,
+                to: navigationAction.request.url,
                 base: loadedBaseURL,
                 awaitingDocumentLoad: awaitingDocumentLoad
             ) {
@@ -213,7 +211,13 @@ struct ArticleWebView {
     }
 
     /// What the reader does with a navigation WebKit is asking about.
-    enum Route: Equatable {
+    ///
+    /// `nonisolated`, like the policy that produces it: the enclosing
+    /// representable is `@MainActor`, so a nested type's synthesized
+    /// conformances inherit that isolation and a nonisolated caller — the
+    /// policy itself, or a test suite off the main actor — could not compare
+    /// two of these.
+    nonisolated enum Route: Equatable {
         /// Not the reader's business — a subframe.
         case allow
         /// The `loadHTMLString` the reader itself started.
@@ -222,6 +226,25 @@ struct ArticleWebView {
         case openExternally(URL)
         /// A navigation nobody asked for: cancelled, and nothing opened.
         case block
+    }
+
+    /// Which frame a navigation is aimed at, as the policy needs to see it.
+    ///
+    /// `WKNavigationAction.targetFrame` is an optional `WKFrameInfo`, and a
+    /// test cannot stand one up — the class has no useful initialiser. Naming
+    /// the three cases makes the whole cross product reachable, and `nil`
+    /// meaning *new window* rather than *no frame* is worth spelling out: it
+    /// is the one that used to be misread as a tap.
+    /// `nonisolated` for the same reason `route` is: `ArticleWebView` is a
+    /// `@MainActor` representable, so a nested type's synthesized conformances
+    /// inherit that isolation and the pure policy could not compare one.
+    nonisolated enum TargetFrame: Equatable, CaseIterable {
+        /// The frame the article itself is in.
+        case main
+        /// An `<iframe>` in the feed's markup.
+        case subframe
+        /// No target frame at all — `target="_blank"`, link or form.
+        case newWindow
     }
 
     /// Where a navigation goes: in place, or out to the browser.
@@ -259,16 +282,33 @@ struct ArticleWebView {
         base: URL?,
         awaitingDocumentLoad: Bool
     ) -> Route {
-        // A subframe loading its own content is the feed's business: an
-        // `<iframe>` is markup, not a navigation away from the article. A
-        // subframe used as the *destination* of a submission is an
-        // exfiltration channel wearing the same hat — a form in the body
-        // whose `target` names a hidden `<iframe>` in the same document posts
-        // anywhere it likes while the main frame never moves, so nothing on
-        // screen changes. What the reader types leaves only by staying put.
-        guard isMainFrame else {
-            return navigationType == .formSubmitted ? .block : .allow
+        // **A submission never proceeds, whatever frame it names.** The
+        // reader has no form of its own — credential entry is a native
+        // `SecureField` — so every one of these is a form in feed markup, and
+        // there is no target that makes one legitimate. A `target` naming a
+        // hidden `<iframe>` in the same document posts anywhere it likes while
+        // the main frame never moves, so nothing on screen changes; a
+        // `target="_blank"` reports no target frame at all and used to be
+        // misread as a tap, which handed the typed data to the system browser
+        // in a query string. Refusing first, before the frame is even looked
+        // at, is what makes "what the reader types does not leave" a property
+        // of this function rather than a conclusion drawn from three branches.
+        //
+        // `.formResubmitted` is the back-forward replay of one, and it is
+        // refused for the same reason and one more: arriving with no target
+        // frame, it is not a submission by *type* to the tapped-link test, so
+        // it used to be classed as a tap and handed to the system browser —
+        // with a GET form's fields still in the query string. Nothing can
+        // reach it while submissions are refused, since there is then never a
+        // submission to replay, and that is exactly why it costs nothing to
+        // say so here rather than rely on it.
+        guard navigationType != .formSubmitted, navigationType != .formResubmitted else {
+            return .block
         }
+        // A subframe loading its own content is the feed's business: an
+        // `<iframe>` is markup, not a navigation away from the article, and
+        // cancelling it would break embeds an article legitimately has.
+        guard isMainFrame else { return .allow }
         // Nothing to route and nothing to open. WebKit does not navigate the
         // main frame to a request with no URL.
         guard let url else { return .allow }
@@ -289,6 +329,58 @@ struct ArticleWebView {
         }
         if components.path.isEmpty { components.path = "/" }
         return components.url?.absoluteString ?? url.absoluteString
+    }
+
+    /// The whole navigation decision, from what WebKit hands the delegate to
+    /// what the reader does about it.
+    ///
+    /// `route` is the policy's core and stays as it is. This is the part that
+    /// used to live inline in `decidePolicyFor`, and it is here because it is
+    /// not bookkeeping: deriving `tappedLink` from the navigation type and a
+    /// *nil* target frame is the step that once handed a `target="_blank"`
+    /// form to the system browser with the typed data in its query string, and
+    /// the scheme gate below is what keeps a feed from choosing which app a
+    /// tap launches. Neither was reachable from a test while it sat in a
+    /// delegate method that needs a `WKNavigationAction`.
+    ///
+    /// The scheme check restates `openExternally`'s own guard rather than
+    /// replacing it. Two copies of one rule is the right number here: this one
+    /// makes the allow-list total — every input maps to a `Route` that is safe
+    /// on its face — and the one at the sink still holds if some future caller
+    /// reaches it another way.
+    nonisolated static func policy(
+        navigationType: WKNavigationType,
+        targetFrame: TargetFrame,
+        to url: URL?,
+        base: URL?,
+        awaitingDocumentLoad: Bool
+    ) -> Route {
+        let decision = route(
+            to: url,
+            navigationType: navigationType,
+            // A nil target frame is a new window rather than a subframe, and
+            // that leaves the article as surely as a main-frame navigation
+            // does — a `target="_blank"` link is the ordinary way to get one.
+            //
+            // A *form* with `target="_blank"` arrives the same way and is not
+            // a tap. `route` refuses every submission before it looks at the
+            // frame, so this clause no longer decides anything on its own —
+            // it is kept because "a submission is not a tap" is a fact about
+            // this derivation rather than about that guard, and the two should
+            // not have to agree for the answer to be right.
+            tappedLink: navigationType == .linkActivated
+                || (targetFrame == .newWindow && navigationType != .formSubmitted),
+            isMainFrame: targetFrame != .subframe,
+            base: base,
+            awaitingDocumentLoad: awaitingDocumentLoad
+        )
+        // A feed supplies the URL and the system opener hands whatever it gets
+        // to whichever app registered the scheme, so a tap on `file://` or
+        // `shortcuts://` is a feed picking what launches. Nothing opens.
+        if case .openExternally(let target) = decision, !isWebURL(target) {
+            return .block
+        }
+        return decision
     }
 
     /// Built here rather than inline in `makeWebView` so a test can assert on

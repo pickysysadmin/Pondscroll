@@ -39,6 +39,7 @@
 #   scripts/run-tests.sh ui both         # UI tests, iPhone then iPad
 #   scripts/run-tests.sh unit            # unit tests, iPhone simulator
 #   scripts/run-tests.sh unit mac        # unit tests, macOS
+#   scripts/run-tests.sh fast mac        # unit tests minus the slow suites
 #   scripts/run-tests.sh all             # unit then UI, iPhone
 #   scripts/run-tests.sh all both        # the full pre-release sweep
 #   REPEAT=5 scripts/run-tests.sh ui     # repeat, keeping every bundle
@@ -50,6 +51,21 @@ TARGETS="${1:-ui}"
 DEVICES="${2:-iphone}"
 REPEAT="${REPEAT:-1}"
 WORKERS="${WORKERS:-2}"
+
+# Suites the `fast` lane leaves out, so a per-commit run stays quick enough to
+# actually be run on every commit.
+#
+# Only one thing belongs on this list at a time, and it has to earn its place:
+# `ArticlePlainTextMemoryTests` allocates megabytes per case and samples a
+# kernel counter on a thread of its own to catch a transient peak. That is the
+# regression test for issue #42's *cost* — the semantic half lives in
+# `ArticlePlainTextPropertyTests` and is not skipped, because the size property
+# it asserts is cheap and is the one that would catch a rewrite first.
+#
+# `fast` is not a substitute for `unit`. Run the full target before a release.
+SLOW_SUITES=(
+  PondscrollTests/ArticlePlainTextMemoryTests
+)
 
 # `both` is iPhone then iPad — the two destinations that between them run every
 # UI test in the target. macOS stays opt-in: it needs someone signed in at the
@@ -98,13 +114,16 @@ for f in d.get("testFailures", []):
 '
 }
 
-run_one() { # target, parallel(yes/no), label
-  local target="$1" parallel="$2" label="$3"
+run_one() { # target, parallel(yes/no), label, [skip-slow]
+  local target="$1" parallel="$2" label="$3" lane="${4:-full}"
   local bundle="$RESULTS/${label}.xcresult"
   local flags=()
   # Only the UI target is parallelizable; never pass the flag for the unit
   # target, because it would override the test plan's serial setting.
   [[ "$parallel" == "yes" ]] && flags=(-maximum-parallel-testing-workers "$WORKERS")
+  if [[ "$lane" == "skip-slow" ]]; then
+    for suite in "${SLOW_SUITES[@]}"; do flags+=(-skip-testing:"$suite"); done
+  fi
 
   print "\n=== $target on $DEVICE  ->  $bundle"
   xcodebuild test -scheme Pondscroll -destination "$DESTINATION" \
@@ -118,8 +137,8 @@ run_one() { # target, parallel(yes/no), label
 }
 
 case "$TARGETS" in
-  ui|unit|all) ;;
-  *) print -u2 "unknown target '$TARGETS' (want: ui, unit, all)"; exit 2 ;;
+  ui|unit|fast|all) ;;
+  *) print -u2 "unknown target '$TARGETS' (want: ui, unit, fast, all)"; exit 2 ;;
 esac
 
 # Devices outermost, so a sweep boots each simulator once rather than once per
@@ -134,6 +153,7 @@ for DEVICE in ${=DEVICES}; do
     case "$TARGETS" in
       ui)   run_one PondscrollUITests yes "ui-$stamp" || overall=1 ;;
       unit) run_one PondscrollTests   no  "unit-$stamp" || overall=1 ;;
+      fast) run_one PondscrollTests   no  "fast-$stamp" skip-slow || overall=1 ;;
       all)  run_one PondscrollTests   no  "unit-$stamp" || overall=1
             run_one PondscrollUITests yes "ui-$stamp"   || overall=1 ;;
     esac

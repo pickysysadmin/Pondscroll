@@ -345,6 +345,14 @@ actor GReaderClient: GReaderAPI {
         maximum: Int = GReaderClient.maxUnreadIDs,
         newerThan: Date? = nil
     ) async throws -> ItemIDList {
+        // A caller's arithmetic rather than a server's, and the only unchecked
+        // `Int` on this path: the ceiling is applied at the end with
+        // `prefix(maximum)`, which traps on a negative length. Nothing in the
+        // app passes one today — both call sites pass a constant — but a
+        // budget computed from "how many more do we want" is the obvious next
+        // caller, and a trap in the first pull of every sync is a crash loop.
+        let maximum = max(0, maximum)
+
         var ids: [String] = []
         var discarded = 0
         var continuation: String?
