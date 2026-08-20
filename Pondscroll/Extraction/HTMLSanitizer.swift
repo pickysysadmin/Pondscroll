@@ -122,33 +122,44 @@ nonisolated enum HTMLSanitizer {
     /// rule, so what's left of it is the text it was wrapped around, rendered
     /// as the prose it actually is. Skipping whole subtrees instead would mean
     /// tracking nesting through markup that is under no obligation to balance.
+    ///
+    /// **Walks the string, and never copies it.** The obvious spelling of this
+    /// scanner takes `Array(html)` so it can index with an `Int` — and a
+    /// `Character` is 16 bytes, so that array alone is 16x the input, measured
+    /// flat at 128 MB for 8 MB in and 384 MB for 24 MB. The input is the body
+    /// an extraction service or an article page returned, which nothing on this
+    /// path bounds and a publisher chooses the size of — the same shape as #42,
+    /// on the one body source #42's cap does not reach. A `String.Index` walk
+    /// compares the same `Character`s in the same order and allocates only the
+    /// output.
     static func sanitize(_ html: String) -> String {
         var out = ""
         out.reserveCapacity(html.count)
-        let source = Array(html)
-        var i = 0
+        let end = html.endIndex
+        var i = html.startIndex
 
-        while i < source.count {
-            guard source[i] == "<" else {
-                out.append(source[i])
-                i += 1
+        while i < end {
+            guard html[i] == "<" else {
+                out.append(html[i])
+                i = html.index(after: i)
                 continue
             }
-            let next = i + 1 < source.count ? source[i + 1] : " "
+            let afterAngle = html.index(after: i)
+            let next = afterAngle < end ? html[afterAngle] : " "
             if next == "!" {
-                i = skipBogusMarkup(source, from: i)
+                i = skipBogusMarkup(html, from: i)
             } else if next == "?" {
-                i = skipTo(">", in: source, from: i + 1)
+                i = skipTo(">", in: html, from: afterAngle)
             } else if next == "/" {
-                i = emitCloseTag(source, from: i, into: &out)
+                i = emitCloseTag(html, from: i, into: &out)
             } else if next.isLetter {
-                i = emitOpenTag(source, from: i, into: &out)
+                i = emitOpenTag(html, from: i, into: &out)
             } else {
                 // A `<` that starts nothing is text, and it has to leave as
                 // text — passing it through raw would let the renderer's own
                 // parser find a tag the tokenizer decided wasn't one.
                 out.append("&lt;")
-                i += 1
+                i = afterAngle
             }
         }
         return out
@@ -158,25 +169,28 @@ nonisolated enum HTMLSanitizer {
 
     /// Comments, doctypes and CDATA sections, all dropped. A comment ends at
     /// `-->` and everything else at the first `>`.
-    private static func skipBogusMarkup(_ source: [Character], from start: Int) -> Int {
-        if matches("<!--", in: source, at: start) {
-            var i = start + 4
-            while i < source.count {
-                if source[i] == "-", matches("-->", in: source, at: i) { return i + 3 }
-                i += 1
+    private static func skipBogusMarkup(_ html: String, from start: String.Index) -> String.Index {
+        let end = html.endIndex
+        if matches("<!--", in: html, at: start) {
+            var i = offset(start, by: 4, in: html)
+            while i < end {
+                if html[i] == "-", matches("-->", in: html, at: i) {
+                    return offset(i, by: 3, in: html)
+                }
+                i = html.index(after: i)
             }
-            return source.count
+            return end
         }
-        return skipTo(">", in: source, from: start + 2)
+        return skipTo(">", in: html, from: offset(start, by: 2, in: html))
     }
 
     private static func emitCloseTag(
-        _ source: [Character],
-        from start: Int,
+        _ html: String,
+        from start: String.Index,
         into out: inout String
-    ) -> Int {
-        let (name, after) = readName(source, from: start + 2)
-        let end = skipTo(">", in: source, from: after)
+    ) -> String.Index {
+        let (name, after) = readName(html, from: offset(start, by: 2, in: html))
+        let end = skipTo(">", in: html, from: after)
         if allowedElements.contains(name), !voidElements.contains(name) {
             out.append("</\(name)>")
         }
@@ -184,19 +198,19 @@ nonisolated enum HTMLSanitizer {
     }
 
     private static func emitOpenTag(
-        _ source: [Character],
-        from start: Int,
+        _ html: String,
+        from start: String.Index,
         into out: inout String
-    ) -> Int {
-        let (name, afterName) = readName(source, from: start + 1)
-        let (attributes, afterAttributes) = readAttributes(source, from: afterName)
+    ) -> String.Index {
+        let (name, afterName) = readName(html, from: html.index(after: start))
+        let (attributes, afterAttributes) = readAttributes(html, from: afterName)
 
         // A raw-text element's content is CSS or script text, not markup, so
         // the tokenizer has to run to the closing tag itself — treating what's
         // inside as elements is how a sanitizer ends up unwrapping a `<style>`
         // block into the document as prose.
         if rawTextElements.contains(name) {
-            return skipRawText(named: name, in: source, from: afterAttributes)
+            return skipRawText(named: name, in: html, from: afterAttributes)
         }
         guard allowedElements.contains(name) else { return afterAttributes }
 
@@ -214,17 +228,18 @@ nonisolated enum HTMLSanitizer {
     /// with it rather than reinterpreted.
     private static func skipRawText(
         named name: String,
-        in source: [Character],
-        from start: Int
-    ) -> Int {
+        in html: String,
+        from start: String.Index
+    ) -> String.Index {
+        let end = html.endIndex
         var i = start
-        while i < source.count {
-            if source[i] == "<", matches("</\(name)", in: source, at: i) {
-                return skipTo(">", in: source, from: i + 2)
+        while i < end {
+            if html[i] == "<", matches("</\(name)", in: html, at: i) {
+                return skipTo(">", in: html, from: offset(i, by: 2, in: html))
             }
-            i += 1
+            i = html.index(after: i)
         }
-        return source.count
+        return end
     }
 
     // MARK: - Attributes
@@ -258,18 +273,50 @@ nonisolated enum HTMLSanitizer {
         return .some(value)
     }
 
-    /// A `srcset` is a comma-separated list of URL-plus-descriptor, and one bad
-    /// entry shouldn't cost the rest — each candidate is checked on its own and
-    /// the survivors are re-joined.
+    /// A `srcset` is a list of URL-plus-descriptor, and one bad entry shouldn't
+    /// cost the rest — each candidate is checked on its own and the survivors
+    /// are re-joined.
+    ///
+    /// **A comma inside the URL is not a separator**, which is why this follows
+    /// the attribute's own grammar rather than splitting on every comma. A URL
+    /// may hold commas — CDN transform segments (`/w_800,h_600/photo.jpg`)
+    /// routinely do — and splitting on all of them turned one good candidate
+    /// into two broken ones.
+    ///
+    /// The grammar: a candidate's URL is a run of non-whitespace, and a comma
+    /// ends the candidate only where it *terminates* that run. Otherwise the
+    /// descriptor follows and runs to the comma that starts the next candidate.
     private static func sanitizedSrcset(_ value: String) -> String {
-        value
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { candidate in
-                guard let url = candidate.split(separator: " ").first else { return false }
-                return isAllowedURL(String(url))
+        var kept: [String] = []
+        let end = value.endIndex
+        var i = value.startIndex
+
+        while i < end {
+            // Leading whitespace, and any empty candidate a stray comma left.
+            while i < end, value[i].isWhitespace || value[i] == "," { i = value.index(after: i) }
+            guard i < end else { break }
+
+            let urlStart = i
+            while i < end, !value[i].isWhitespace { i = value.index(after: i) }
+            var url = String(value[urlStart..<i])
+
+            var descriptor = ""
+            if url.hasSuffix(",") {
+                // The comma ended the run, so this candidate carries no
+                // descriptor and the next one starts after it.
+                while url.hasSuffix(",") { url.removeLast() }
+            } else {
+                let descriptorStart = i
+                while i < end, value[i] != "," { i = value.index(after: i) }
+                descriptor = value[descriptorStart..<i]
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if i < end { i = value.index(after: i) }
             }
-            .joined(separator: ", ")
+
+            guard !url.isEmpty, isAllowedURL(url) else { continue }
+            kept.append(descriptor.isEmpty ? url : "\(url) \(descriptor)")
+        }
+        return kept.joined(separator: ", ")
     }
 
     /// A relative URL is fine — it resolves against the article's own base. An
@@ -300,15 +347,15 @@ nonisolated enum HTMLSanitizer {
     private static func decodedEntities(in value: String) -> String {
         guard value.contains("&") else { return value }
         var out = ""
-        let source = Array(value)
-        var i = 0
-        while i < source.count {
-            guard source[i] == "&", let semicolon = index(of: ";", in: source, from: i, within: 12) else {
-                out.append(source[i])
-                i += 1
+        let end = value.endIndex
+        var i = value.startIndex
+        while i < end {
+            guard value[i] == "&", let semicolon = index(of: ";", in: value, from: i, within: 12) else {
+                out.append(value[i])
+                i = value.index(after: i)
                 continue
             }
-            let body = String(source[(i + 1)..<semicolon]).lowercased()
+            let body = value[value.index(after: i)..<semicolon].lowercased()
             if body.hasPrefix("#x"), let scalar = scalar(String(body.dropFirst(2)), radix: 16) {
                 out.append(scalar)
             } else if body.hasPrefix("#"), let scalar = scalar(String(body.dropFirst()), radix: 10) {
@@ -316,11 +363,11 @@ nonisolated enum HTMLSanitizer {
             } else if let named = namedEntities[body] {
                 out.append(named)
             } else {
-                out.append(source[i])
-                i += 1
+                out.append(value[i])
+                i = value.index(after: i)
                 continue
             }
-            i = semicolon + 1
+            i = value.index(after: semicolon)
         }
         return out
     }
@@ -340,14 +387,15 @@ nonisolated enum HTMLSanitizer {
 
     /// Reads a tag or attribute name, lowercased so every comparison after this
     /// is against one spelling.
-    private static func readName(_ source: [Character], from start: Int) -> (String, Int) {
+    private static func readName(_ html: String, from start: String.Index) -> (String, String.Index) {
+        let end = html.endIndex
         var i = start
         var name = ""
-        while i < source.count {
-            let c = source[i]
+        while i < end {
+            let c = html[i]
             guard c.isLetter || c.isNumber || c == "-" || c == "_" || c == ":" else { break }
             name.append(c)
-            i += 1
+            i = html.index(after: i)
         }
         return (name.lowercased(), i)
     }
@@ -355,90 +403,109 @@ nonisolated enum HTMLSanitizer {
     /// Reads to the end of the tag, returning the attributes and the index just
     /// past the closing `>`.
     private static func readAttributes(
-        _ source: [Character],
-        from start: Int
-    ) -> ([Attribute], Int) {
+        _ html: String,
+        from start: String.Index
+    ) -> ([Attribute], String.Index) {
+        let end = html.endIndex
         var attributes: [Attribute] = []
         var i = start
-        while i < source.count {
-            while i < source.count, source[i].isWhitespace || source[i] == "/" { i += 1 }
-            guard i < source.count else { break }
-            if source[i] == ">" { return (attributes, i + 1) }
+        while i < end {
+            while i < end, html[i].isWhitespace || html[i] == "/" { i = html.index(after: i) }
+            guard i < end else { break }
+            if html[i] == ">" { return (attributes, html.index(after: i)) }
 
-            let (name, afterName) = readName(source, from: i)
+            let (name, afterName) = readName(html, from: i)
             guard !name.isEmpty else {
                 // Not a name and not a terminator — a stray character inside a
                 // tag. Step over it rather than spinning on it.
-                i += 1
+                i = html.index(after: i)
                 continue
             }
             i = afterName
-            while i < source.count, source[i].isWhitespace { i += 1 }
-            guard i < source.count, source[i] == "=" else {
+            while i < end, html[i].isWhitespace { i = html.index(after: i) }
+            guard i < end, html[i] == "=" else {
                 attributes.append(Attribute(name: name, value: nil))
                 continue
             }
-            i += 1
-            while i < source.count, source[i].isWhitespace { i += 1 }
-            let (value, afterValue) = readValue(source, from: i)
+            i = html.index(after: i)
+            while i < end, html[i].isWhitespace { i = html.index(after: i) }
+            let (value, afterValue) = readValue(html, from: i)
             attributes.append(Attribute(name: name, value: value))
             i = afterValue
         }
-        return (attributes, source.count)
+        return (attributes, end)
     }
 
-    private static func readValue(_ source: [Character], from start: Int) -> (String, Int) {
-        guard start < source.count else { return ("", start) }
-        let quote = source[start]
+    private static func readValue(_ html: String, from start: String.Index) -> (String, String.Index) {
+        let end = html.endIndex
+        guard start < end else { return ("", start) }
+        let quote = html[start]
         var i = start
         var value = ""
         if quote == "\"" || quote == "'" {
-            i += 1
-            while i < source.count, source[i] != quote {
-                value.append(source[i])
-                i += 1
+            i = html.index(after: i)
+            while i < end, html[i] != quote {
+                value.append(html[i])
+                i = html.index(after: i)
             }
-            return (value, min(i + 1, source.count))
+            return (value, i < end ? html.index(after: i) : end)
         }
-        while i < source.count, !source[i].isWhitespace, source[i] != ">" {
-            value.append(source[i])
-            i += 1
+        while i < end, !html[i].isWhitespace, html[i] != ">" {
+            value.append(html[i])
+            i = html.index(after: i)
         }
         return (value, i)
     }
 
-    private static func skipTo(_ character: Character, in source: [Character], from start: Int) -> Int {
+    /// The index just past the first `character` at or after `start`, or the
+    /// end of the string when there is none.
+    private static func skipTo(
+        _ character: Character,
+        in html: String,
+        from start: String.Index
+    ) -> String.Index {
+        let end = html.endIndex
         var i = start
-        while i < source.count {
-            if source[i] == character { return i + 1 }
-            i += 1
+        while i < end {
+            if html[i] == character { return html.index(after: i) }
+            i = html.index(after: i)
         }
-        return source.count
+        return end
     }
 
+    /// The index of `character` within `limit` characters after `start`, or nil.
     private static func index(
         of character: Character,
-        in source: [Character],
-        from start: Int,
+        in html: String,
+        from start: String.Index,
         within limit: Int
-    ) -> Int? {
-        var i = start + 1
-        let end = min(source.count, start + limit)
-        while i < end {
-            if source[i] == character { return i }
-            i += 1
+    ) -> String.Index? {
+        let end = html.endIndex
+        guard start < end else { return nil }
+        var i = html.index(after: start)
+        var remaining = limit - 1
+        while i < end, remaining > 0 {
+            if html[i] == character { return i }
+            i = html.index(after: i)
+            remaining -= 1
         }
         return nil
     }
 
-    private static func matches(_ text: String, in source: [Character], at index: Int) -> Bool {
-        let characters = Array(text)
-        guard index + characters.count <= source.count else { return false }
-        for (offset, character) in characters.enumerated() where
-            source[index + offset].lowercased() != character.lowercased() {
-            return false
+    /// Case-insensitive literal match at `index`.
+    private static func matches(_ text: String, in html: String, at index: String.Index) -> Bool {
+        let end = html.endIndex
+        var i = index
+        for character in text {
+            guard i < end, html[i].lowercased() == character.lowercased() else { return false }
+            i = html.index(after: i)
         }
         return true
+    }
+
+    /// `index(_:offsetBy:)` that stops at the end rather than trapping past it.
+    private static func offset(_ index: String.Index, by distance: Int, in html: String) -> String.Index {
+        html.index(index, offsetBy: distance, limitedBy: html.endIndex) ?? html.endIndex
     }
 
     /// Only the two characters that could end the attribute or start a tag. `&`

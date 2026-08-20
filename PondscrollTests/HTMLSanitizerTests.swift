@@ -269,4 +269,35 @@ struct HTMLSanitizerTests {
         #expect(HTMLSanitizer.sanitize("") == "")
         #expect(HTMLSanitizer.sanitize("Just words.") == "Just words.")
     }
+
+    /// A comma inside the URL is not a candidate separator.
+    ///
+    /// The first spelling split on every comma, so a CDN transform segment —
+    /// `/w_800,h_600/photo.jpg`, an everyday Cloudinary or imgix path — came
+    /// apart into two candidates that each passed the scheme check and neither
+    /// of which resolved. The attribute's own grammar ends a candidate at a
+    /// comma only where it terminates the URL's non-whitespace run.
+    @Test("A comma inside a srcset URL is part of the URL")
+    func srcsetKeepsCommasInsideAURL() {
+        let clean = HTMLSanitizer.sanitize(
+            #"<img srcset="https://cdn.example/w_800,h_600/photo.jpg 2x" alt="x">"#
+        )
+        #expect(clean.contains("https://cdn.example/w_800,h_600/photo.jpg 2x"))
+    }
+
+    /// The other half of that grammar: a comma that *does* end the URL run
+    /// still separates, so a descriptor-less candidate is not swallowed.
+    @Test("A comma ending the URL run still separates candidates")
+    func srcsetSplitsOnACommaThatEndsTheURL() {
+        let clean = HTMLSanitizer.sanitize(
+            #"<img srcset="https://cdn.example/a.jpg, https://cdn.example/b.jpg 2x">"#
+        )
+        #expect(clean.contains("https://cdn.example/a.jpg, https://cdn.example/b.jpg 2x"))
+        // And a bad candidate in that form is still the only thing dropped.
+        let filtered = HTMLSanitizer.sanitize(
+            #"<img srcset="javascript:alert(1), https://cdn.example/b.jpg 2x">"#
+        )
+        #expect(!filtered.contains("javascript"))
+        #expect(filtered.contains("https://cdn.example/b.jpg 2x"))
+    }
 }
