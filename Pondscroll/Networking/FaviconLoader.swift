@@ -12,8 +12,9 @@ import Foundation
 /// path deliberately — a favicon that fails to download must not fail a sync,
 /// and the sidebar renders perfectly well with the fallback glyph.
 ///
-/// Not part of `GReaderClient`: these are ordinary image requests to whatever
-/// host FreshRSS proxies them through, carrying no credentials.
+/// Not part of `GReaderClient`: these are ordinary image requests carrying no
+/// credentials. They do go to the same host, though, and only that host — see
+/// `fetch(_:from:)` for why an icon URL is not allowed to name anywhere else.
 actor FaviconLoader {
 
     /// Anything larger isn't a favicon. A cap matters because the bytes go into
@@ -47,11 +48,20 @@ actor FaviconLoader {
     /// Sequential rather than concurrent. Each icon is downloaded once for the
     /// lifetime of its URL, so this is a one-off cost on a fresh install; the
     /// store already drops the cached bytes by itself whenever the URL moves.
+    ///
+    /// `host` is the configured sync server's host, and it is the **only** host
+    /// this will fetch from. Passing nil — no account — fetches nothing.
+    ///
+    /// The host is a parameter rather than actor state because it belongs to
+    /// whichever account is signed in *now*: state here would have to be kept in
+    /// step with sign-in, sign-out and a Keychain restore at launch, and the
+    /// caller already knows the answer at the moment it asks.
     @discardableResult
-    func fetchMissing(for snapshots: [FeedSnapshot]) async -> Bool {
+    func fetchMissing(for snapshots: [FeedSnapshot], from host: String?) async -> Bool {
+        guard let host, !host.isEmpty else { return false }
         var didWrite = false
         for snapshot in snapshots where needsFetch(snapshot) {
-            if await fetch(snapshot) { didWrite = true }
+            if await fetch(snapshot, from: host) { didWrite = true }
         }
         return didWrite
     }
@@ -80,11 +90,26 @@ actor FaviconLoader {
             && !failed.contains(snapshot.id)
     }
 
-    private func fetch(_ snapshot: FeedSnapshot) async -> Bool {
+    private func fetch(_ snapshot: FeedSnapshot, from host: String) async -> Bool {
         guard let url = snapshot.iconURL else { return false }
         // Same transport rule as the API: https only, no exceptions. A feed
         // advertising an http icon simply gets the fallback glyph.
-        guard url.scheme?.lowercased() == "https" else {
+        //
+        // And the same host as the API, which is the rule that matters. FreshRSS
+        // proxies every icon through its own `f.php?h=…`, so on a normal install
+        // this changes nothing — but `iconUrl` is a field the *server* fills in,
+        // and the Google Reader protocol does not say it has to point at the
+        // server. A server that passes the publisher's declared favicon URL
+        // straight through is handing this loader an arbitrary host, fetched
+        // automatically on sync with nobody choosing it.
+        //
+        // Restricting to the configured host removes that outright rather than
+        // filtering it: there is no address classification to get subtly wrong,
+        // and no name resolution on the sync path. The cost is that a server
+        // which serves icons from a separate CDN host gets the fallback glyph —
+        // the same thing a feed with no icon already gets, and a decoration
+        // rather than an article.
+        guard Self.matches(host: host, url: url) else {
             failed.insert(snapshot.id)
             return false
         }
@@ -93,7 +118,15 @@ actor FaviconLoader {
         defer { inFlight.remove(snapshot.id) }
 
         do {
-            let (bytes, response) = try await session.bytes(from: url)
+            // The check above vetted one URL. A redirect is how a host answers
+            // with somewhere else entirely, so the same rule is re-applied to
+            // every hop — otherwise `f.php` answering
+            // `302 Location: http://192.168.1.1/` walks straight back through.
+            let redirectPolicy = SameHostRedirectPolicy(host: host)
+            let (bytes, response) = try await session.bytes(
+                for: URLRequest(url: url),
+                delegate: redirectPolicy
+            )
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             // A declared length over the cap is refused before any of the body
             // is read. Only a hint: a server may lie, and an unknown length is
@@ -182,5 +215,71 @@ actor FaviconLoader {
             data.count >= signature.count
                 && Array(data.prefix(signature.count)) == signature
         }
+    }
+}
+
+// MARK: - Host rule
+
+extension FaviconLoader {
+
+    /// Whether `url` is an `https` URL on exactly `host`.
+    ///
+    /// Case-insensitive, because a host is, and tolerant of the trailing dot a
+    /// rooted FQDN carries — `rss.example.` and `rss.example` are the same name,
+    /// and treating them as different would refuse a URL that is perfectly
+    /// ordinary rather than hostile.
+    ///
+    /// Deliberately an exact match rather than a suffix one. Accepting
+    /// subdomains would mean `evil.rss.example` passes, and the whole point is
+    /// that only the host the user typed into Settings is trusted.
+    nonisolated static func matches(host: String, url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https" else { return false }
+        guard let candidate = url.host(percentEncoded: false) else { return false }
+        return normalized(candidate) == normalized(host)
+    }
+
+    private nonisolated static func normalized(_ host: String) -> String {
+        var name = host.lowercased()
+        while name.hasSuffix(".") { name.removeLast() }
+        return name
+    }
+}
+
+// MARK: - Redirect policy
+
+/// Keeps a favicon fetch on the host it started from.
+///
+/// The narrower sibling of `PublicHostRedirectPolicy`: that one asks whether a
+/// destination is private, this one asks whether it is *the* destination. For an
+/// icon there is no reason to leave the configured server at all, and a string
+/// comparison has no address-classification edge cases to get wrong.
+///
+/// **One instance per fetch**, matching the policy it mirrors, so the host it is
+/// enforcing is the host that fetch was started for.
+nonisolated final class SameHostRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+
+    private let host: String
+
+    init(host: String) {
+        self.host = host
+    }
+
+    /// The completion-handler spelling, for the reason `PublicHostRedirectPolicy`
+    /// documents at length: the `async` form crashes SILGen emitting its
+    /// Objective-C thunk, and this spelling cannot silently not be called.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let url = request.url, FaviconLoader.matches(host: host, url: url) else {
+            // Refusing hands the redirect response back to the caller, which
+            // fails the status check and lands the feed on the fallback glyph.
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
     }
 }

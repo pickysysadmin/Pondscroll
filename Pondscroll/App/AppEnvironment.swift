@@ -705,7 +705,10 @@ final class AppEnvironment {
     /// Downloads any favicon the store hasn't got bytes for, then reloads only
     /// if something was actually written.
     private func loadMissingIcons() async {
-        guard await favicons.fetchMissing(for: sidebar.feedSnapshots) else { return }
+        guard await favicons.fetchMissing(
+            for: sidebar.feedSnapshots,
+            from: credentials?.serverURL.host(percentEncoded: false)
+        ) else { return }
         await sidebar.load()
     }
 }
