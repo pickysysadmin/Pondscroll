@@ -354,6 +354,82 @@ struct AccountRemovalRaceTests {
         #expect(Set(articles.map(\.id)).count == articles.count)
     }
 
+    /// The same guarantee on the *other* path that purges.
+    ///
+    /// `signOut` drops `syncEngine` before `purgeCachedData()`, which is what
+    /// makes a refresh landing mid-purge harmless — `sync()` bails on the nil
+    /// engine. `signIn`'s different-account branch did not, and it purges with
+    /// four suspension points while `stopSync` has just cleared `syncTask`, so a
+    /// refresh arriving in that window built a *fresh* sync on the engine still
+    /// bound to account A and wrote its articles back after the delete.
+    ///
+    /// The closing `refresh(userInitiated:)` then joined that task rather than
+    /// syncing B, so nothing overwrote it: the app ended up signed in to B
+    /// showing A's whole cache, under A's feed name, with B's article never
+    /// fetched at all. Both halves are asserted here, because either one alone
+    /// leaves the other reachable.
+    @Test("A refresh landing inside signIn's purge cannot resurrect the old account")
+    @MainActor
+    func aRefreshInsideSignInsPurgeDoesNotResurrectTheCache() async throws {
+        let gate = FirstRequestGate()
+        gate.release()
+        Self.installBothServers(gatedBy: gate)
+        defer { StubURLProtocol.reset() }
+
+        let (environment, _) = makeEnvironment(credentials: Self.accountA)
+        await environment.refresh(userInitiated: false)
+        #expect(try await environment.store.feeds().count == 1)
+
+        // Polls the environment while `signIn` is suspended, and the first time
+        // it sees the window — store emptied, engine still account A's — does
+        // what the macOS refresh button would do from exactly that state.
+        let sawWindow = WindowWatcher()
+        let watcher = Task { @MainActor in
+            for _ in 0..<400 {
+                let feeds = (try? await environment.store.feeds().count) ?? -1
+                let open = feeds == 0
+                    && environment.syncEngine != nil
+                    && environment.credentials?.serverURL.host() == "a.example.com"
+                if open {
+                    sawWindow.record()
+                    await environment.refresh(userInitiated: false)
+                    return
+                }
+                await Task.yield()
+            }
+        }
+
+        let failure = await environment.signIn(
+            address: Self.serverB,
+            username: "eric",
+            password: "api-password"
+        )
+        watcher.cancel()
+        _ = await watcher.value
+
+        #expect(failure == nil, "sign-in failed: \(failure ?? "")")
+        // The window itself, asserted directly rather than only through its
+        // consequence: a refresh cannot start a sync on the outgoing engine
+        // because there is no longer one to start it on.
+        #expect(!sawWindow.happened, "the purge ran with the outgoing engine still live")
+
+        // And the cache the user is left with is account B's alone.
+        #expect(environment.credentials?.serverURL.host() == "b.example.com")
+        let articles = try await environment.store.articles(matching: ArticleQuery(readFilter: .all))
+        #expect(Set(articles.map(\.title)) == ["B article 3001"])
+        let feeds = try await environment.store.feeds()
+        #expect(feeds.count == 1)
+        #expect(feeds.first?.title == "Account B Feed")
+    }
+
+    /// One bit, but it is written on the main actor from inside a `Task` and
+    /// read after it, and a plain `var` capture would not say so.
+    @MainActor
+    final class WindowWatcher {
+        private(set) var happened = false
+        func record() { happened = true }
+    }
+
     /// And a removal landing between two refreshes must not be undone by the
     /// second one either. The window the finding describes is the *transport*,
     /// but a second writer starting after the purge is the same failure with a

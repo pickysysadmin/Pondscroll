@@ -432,12 +432,34 @@ final class AppEnvironment {
             return error.localizedDescription
         }
 
+        // Unconditionally, and before anything else touches the store: the sync
+        // in flight belongs to the credentials being replaced. On the
+        // different-account path it is about to write a removed account's
+        // articles; on the rotated-password path it is the *old* password's
+        // sync, which the closing `refresh` below would otherwise join through
+        // `syncTask` and report as this sign-in's result — a rotation that
+        // lands looking like a failed sync, with no sync of the new password
+        // running at all.
+        await stopSync()
+
         // A new password for the same account keeps its cache: the articles are
         // the same articles. A different server or user does not — see
         // `purgeCachedData`. Purged after the login succeeded, so a typo in the
         // address can't cost the cache the working account still needs.
         if isDifferentAccount {
-            await stopSync()
+            // Dropped *before* the purge, for the reason `signOut` drops it
+            // before its own: `purgeCachedData` suspends four times, `stopSync`
+            // has just cleared `syncTask`, and a refresh arriving in that window
+            // would build a fresh sync on the engine still bound to the account
+            // being replaced — writing its articles back after the delete and
+            // handing them to the new account, which has no way to tell them
+            // apart. With no engine, `sync()` bails instead.
+            //
+            // `credentials` deliberately stays: `needsAccount` is derived from
+            // it, and emptying it here would put the sign-in sheet's own
+            // dismissal state and Pane 1's server name through a flicker for a
+            // window that is about to close. Nothing writes the store off it.
+            syncEngine = nil
             await purgeCachedData()
         }
 
