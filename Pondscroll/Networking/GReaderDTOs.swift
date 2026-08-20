@@ -231,7 +231,50 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
     /// two orders of magnitude below the sizes #42 measured, and nothing
     /// downstream can act on more than the summarizer's budget (~3072 tokens,
     /// ~12 KB) either way.
+    /// **Sanitized here, once, rather than at the render.** `HTMLSanitizer` was
+    /// written for exactly this markup — its allow-list keeps the media elements
+    /// "a feed legitimately embeds", `iframe` included — but until now it was
+    /// only wired to `FullTextExtractor`, so it filtered the *extracted* body
+    /// and never the feed's own. That left the default thing on screen
+    /// unfiltered, and `style`, `class` and `id` with it: a `<style>` block in
+    /// an item body can hide the reader's own headline and paint over the whole
+    /// viewport, which `ReaderDocument`'s stylesheet comment already asserts
+    /// cannot happen. It could, on this path.
+    ///
+    /// FreshRSS strips those elements server-side through SimplePie, which is
+    /// why it had not been noticed — but that is someone else's allow-list, and
+    /// the Google Reader protocol says nothing about sanitizing. A conforming
+    /// server that relays the feed faithfully is enough.
+    ///
+    /// The cost sits here rather than in `ArticleReaderModel.bodyHTML` because
+    /// that property is read from the view's `body`: filtering there would scan
+    /// the whole article on every render, which is the defect #43 already fixed
+    /// once. This runs per item per sync, off the main actor.
+    ///
+    /// It also repairs the truncation described above — a body cut mid-tag by
+    /// the cap comes back out well-formed, since the filter re-serializes what
+    /// it keeps.
+    ///
+    /// Bodies already in the store were persisted before this existed and stay
+    /// unfiltered until their next sync.
     var contentHTML: String {
+        let clean = HTMLSanitizer.sanitize(cappedContentHTML)
+        // The filter can end up a few characters longer than what it was given —
+        // it emits void elements self-closing, so `<br>` comes back `<br />`.
+        // Re-applying the cap keeps the ceiling the ceiling rather than "the
+        // ceiling plus whatever normalising cost the markup happened to carry",
+        // which is the property everything downstream is entitled to rely on.
+        guard clean.utf8.count > Self.maximumContentCharacters else { return clean }
+        return String(clean.prefix(Self.maximumContentCharacters))
+    }
+
+    /// The body as the server sent it, bounded but not yet filtered.
+    ///
+    /// Split out so the cap is applied *before* the filter — the sanitizer walks
+    /// what it is given, and there is no reason to let a publisher choose how
+    /// much of it runs — and so the cap can be tested for what it is, separately
+    /// from what the filter then does to ordinary markup.
+    var cappedContentHTML: String {
         let body = content?.content ?? summary?.content ?? ""
         // A native string knows its UTF-8 count without walking itself, and that
         // count is never below the character count — so the ordinary article

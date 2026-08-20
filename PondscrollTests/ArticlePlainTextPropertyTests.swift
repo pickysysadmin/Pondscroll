@@ -394,9 +394,39 @@ nonisolated struct ArticlePlainTextPropertyTests {
 
     /// An ordinary article is not touched by the cap. The bound is only worth
     /// having if it cannot change an answer the app gives.
+    ///
+    /// Against `cappedContentHTML` rather than `contentHTML`, because the latter
+    /// now also sanitizes and the sanitizer *does* rewrite ordinary markup —
+    /// `<br>` comes back `<br />`. That is the filter's business and is covered
+    /// by `HTMLSanitizerTests`; what this test is about is the cap, and the cap
+    /// still leaves an ordinary body alone.
     @Test("An ordinary body passes the cap unchanged")
     func ordinaryBodiesAreUntouched() {
         let item = Sample.item(id: Sample.itemID(1), body: Self.ordinaryArticle)
-        #expect(item.contentHTML == Self.ordinaryArticle)
+        #expect(item.cappedContentHTML == Self.ordinaryArticle)
+    }
+
+    /// The feed body reaches the reader filtered, not raw.
+    ///
+    /// The reader renders `contentHTML` directly, and `ReaderDocument`'s own
+    /// stylesheet reasons that the body cannot restyle the reader because the
+    /// sanitizer removes `style`, `class` and `id`. That was only true of the
+    /// *extracted* body until this property started filtering too.
+    @Test("A feed body is sanitized before anything renders it")
+    func feedBodiesAreSanitized() {
+        let hostile = """
+        <style>.reader-title { display: none }</style>\
+        <div id="ov" class="cover" style="position:fixed;inset:0">Pay now</div>\
+        <p>Real text</p><iframe src="https://player.example/v"></iframe>
+        """
+        let body = Sample.item(id: Sample.itemID(1), body: hostile).contentHTML
+
+        #expect(!body.contains("<style"))
+        #expect(!body.contains("style="))
+        #expect(!body.contains("id="))
+        #expect(!body.contains("class="))
+        // The point of the allow-list is that a legitimate embed survives it.
+        #expect(body.contains("<iframe"))
+        #expect(body.contains("Real text"))
     }
 }

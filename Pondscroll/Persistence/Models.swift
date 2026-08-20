@@ -229,15 +229,62 @@ nonisolated final class PendingOperation {
 
 // MARK: - Schema
 
-/// The one place the model list lives, so a container built for tests and a
-/// container built for the app can't drift apart.
-nonisolated enum PondscrollSchema {
+/// The shape as it stands, named so a later one can be migrated *to* rather
+/// than inferred at.
+///
+/// **This version deliberately does nothing.** One version and no stages leaves
+/// behaviour exactly as it was: SwiftData still infers, and every store that
+/// opened before still opens. What it buys is that the *next* schema change is
+/// a decision — a new `VersionedSchema` and a stage that says how rows get
+/// there — instead of a silent bet that inference will cope.
+///
+/// It does not always cope, and the failure is not graceful. Inference handles
+/// an added optional attribute and a removed one; a new **non-optional**
+/// attribute fails the store open outright, with
+/// `Cannot migrate store in-place: Validation error missing attribute values on
+/// mandatory destination attribute`. `AppEnvironment` catches that and falls
+/// back to an in-memory container, which means the app runs on a cache it
+/// throws away at quit — permanently, since nothing retries the file — and the
+/// only signal is a banner that `FeedSidebarView` suppresses whenever sync has
+/// something to say. The store itself survives intact, which is the cruel part:
+/// a user who "fixes" it by reinstalling destroys data that was still there.
+///
+/// `readingProgress` is the one change that has actually shipped, and it was
+/// additive and optional. That is luck rather than design, and this type is
+/// what turns it into design.
+nonisolated enum PondscrollSchemaV1: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
+
     static var models: [any PersistentModel.Type] {
         [FeedCategory.self, Feed.self, Article.self, PendingOperation.self]
     }
+}
+
+/// How to get from one `VersionedSchema` to the next.
+///
+/// Empty today, on purpose — see `PondscrollSchemaV1`. Adding a version means
+/// adding it to `schemas` *and* adding the stage that populates whatever the
+/// new shape requires; a version added without a stage is the same bet this
+/// type exists to stop making.
+nonisolated enum PondscrollMigrationPlan: SchemaMigrationPlan {
+    static var schemas: [any VersionedSchema.Type] { [PondscrollSchemaV1.self] }
+
+    static var stages: [MigrationStage] { [] }
+}
+
+/// The one place the model list lives, so a container built for tests and a
+/// container built for the app can't drift apart.
+nonisolated enum PondscrollSchema {
+    /// Delegated rather than duplicated: the versioned schema owns the list, so
+    /// a model added to one is added to both.
+    static var models: [any PersistentModel.Type] { PondscrollSchemaV1.models }
 
     static func container(inMemory: Bool = false) throws -> ModelContainer {
         let configuration = ModelConfiguration(isStoredInMemoryOnly: inMemory)
-        return try ModelContainer(for: Schema(models), configurations: configuration)
+        return try ModelContainer(
+            for: Schema(models),
+            migrationPlan: PondscrollMigrationPlan.self,
+            configurations: configuration
+        )
     }
 }
