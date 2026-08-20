@@ -107,10 +107,16 @@ actor SyncEngine {
         report.pendingOperations = push.remaining
         report.pushFailure = push.failure
 
-        // Checked between the stages, not only at the network awaits. Each
-        // stage commits to the store, so a sync that is cancelled mid-way — by
-        // a sign-out, which is about to delete everything — has to stop before
-        // the next write, not merely before the next request.
+        // Checked between the *pull* stages, not only at the network awaits.
+        // Each one commits to the store, so a sync cancelled mid-way — by a
+        // sign-out, which is about to delete everything — has to stop before the
+        // next write rather than merely before the next request.
+        //
+        // The push above is deliberately outside that, and this is the only
+        // place saying so: draining the queue sends changes the *user* made, and
+        // a sign-out is the last chance the app has to get them to the server
+        // they belong to. Cancelling it would discard them silently, which is a
+        // worse outcome than one extra round trip to an account being removed.
         try Task.checkCancellation()
         try await pullFeedTree()
         try Task.checkCancellation()

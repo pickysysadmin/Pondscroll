@@ -53,12 +53,13 @@ nonisolated struct RemoteExtractionService: ArticleExtracting {
             throw ExtractionError.insecureArticleLink(url.scheme ?? "")
         }
 
-        let (data, response) = try await session.data(for: try request(for: url))
-        // `guard`, not `if let`: a response that isn't an `HTTPURLResponse` would
-        // otherwise skip the status check and go straight to the decoder.
-        guard let http = response as? HTTPURLResponse else {
-            throw ExtractionError.malformedResponse("the service didn't answer with HTTP")
-        }
+        // Bounded for the same reason the on-device path is: the service is
+        // somebody else's server answering about an attacker-chosen page, and
+        // its JSON reaches the decoder before anything has looked at its size.
+        let (data, http) = try await BoundedResponse.data(
+            for: try request(for: url),
+            on: session
+        )
         guard (200..<300).contains(http.statusCode) else {
             throw ExtractionError.httpFailure(status: http.statusCode)
         }

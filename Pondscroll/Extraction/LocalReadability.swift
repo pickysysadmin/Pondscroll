@@ -70,13 +70,14 @@ final class LocalReadabilityExtractor {
         // A fresh policy per fetch: it records the hop it refused, and that is
         // about this fetch rather than about the extractor.
         let redirectPolicy = PublicHostRedirectPolicy()
-        let (data, response) = try await session.data(for: request, delegate: redirectPolicy)
-        // `guard`, not `if let`: a response that isn't an `HTTPURLResponse` —
-        // which a `data:` redirect target produces — would otherwise skip the
-        // status check entirely and have its body treated as the article.
-        guard let http = response as? HTTPURLResponse else {
-            throw ExtractionError.malformedResponse("the server didn't answer with HTTP")
-        }
+        // Bounded rather than buffered whole: the URL came from the feed and the
+        // page at it chooses its own length. `BoundedResponse` also makes the
+        // `HTTPURLResponse` check, for the reason it documents there.
+        let (data, http) = try await BoundedResponse.data(
+            for: request,
+            on: session,
+            delegate: redirectPolicy
+        )
         // The redirect policy refuses a hop by stopping the chain, which hands
         // back the redirect itself. A redirect it allowed was followed and never
         // arrives here, so a 3xx at this point is one that was refused.

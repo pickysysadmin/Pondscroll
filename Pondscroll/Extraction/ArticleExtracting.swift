@@ -50,6 +50,10 @@ nonisolated enum ExtractionError: Error, Equatable {
     /// The article has no link to fetch — some feed items don't.
     case noArticleURL
     case httpFailure(status: Int)
+    /// The body ran past `BoundedResponse.maximumBytes`. A feed picks the
+    /// article's URL and the page at it picks its own size, so the read is
+    /// bounded rather than trusted.
+    case responseTooLarge(megabytes: Int)
     case malformedResponse(String)
     /// The extractor ran and found no article body.
     case noArticleFound
@@ -81,6 +85,8 @@ extension ExtractionError: LocalizedError {
             "This article has no link to fetch the full text from."
         case .httpFailure(let status):
             "The extractor returned an error (HTTP \(status))."
+        case .responseTooLarge(let megabytes):
+            "That page is larger than \(megabytes) MB, so Pondscroll stopped reading it."
         case .malformedResponse(let detail):
             "The extractor sent a response Pondscroll couldn't read: \(detail)"
         case .noArticleFound:
