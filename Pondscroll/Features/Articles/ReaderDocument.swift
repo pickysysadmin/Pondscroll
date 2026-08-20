@@ -153,7 +153,15 @@ nonisolated enum ReaderDocument {
            the glyph doesn't scale up to become the loudest thing in the header. */
         .reader-link { font-size: 0.53em; color: var(--reader-muted); margin-left: 0.5em; }
         img, video, svg { max-width: 100%; height: auto; border-radius: 4px; }
-        iframe { max-width: 100%; border: 0; }
+        /* `max-height`, not `height: auto`: an `img` or `video` has intrinsic
+           dimensions for `auto` to resolve against and an `iframe` has none, so
+           `auto` would collapse every embed to the 150px default. The cap is
+           what keeps a body from drawing over the whole view — the sanitizer
+           takes `style`, `class` and `id` precisely so the body cannot restyle
+           the reader, and an `iframe` at an author-chosen height was the way
+           back in. 80vh leaves the reader's own header on screen above whatever
+           the frame draws, which is the property worth having. */
+        iframe { max-width: 100%; max-height: 80vh; border: 0; }
         figure { margin: 1em 0; }
         figcaption { font-size: 0.85em; color: var(--reader-muted); }
         h1, h2, h3, h4 { line-height: 1.25; }

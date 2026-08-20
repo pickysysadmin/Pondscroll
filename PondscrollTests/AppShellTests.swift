@@ -112,6 +112,33 @@ struct AppShellTests {
         #expect(message.contains("4 article ids"))
     }
 
+    /// The ordering #44's warning got wrong.
+    ///
+    /// A discarded id is common — one unreadable id in a stream of 25,000 is an
+    /// interop wrinkle, not an event — and testing it first meant its warning
+    /// stood on every sync forever while the truncation notice never appeared,
+    /// including where truncation was the actionable half. Both facts belong in
+    /// the one sentence, and the incomplete list is what leads it.
+    @Test("A discarded id does not hide a truncated pull")
+    func truncationOutranksDiscardedIDs() {
+        var report = SyncReport()
+        report.isTruncated = true
+        report.discardedIDs = 1
+        let message = SyncState.afterSuccessfulPull(report).message ?? ""
+        #expect(message.contains("1 article id"))
+        #expect(message.contains("stopped checking early"))
+    }
+
+    /// And with nothing discarded, the ceiling still speaks for itself.
+    @Test("A truncated pull with nothing discarded still names the ceiling")
+    func truncationAloneNamesTheCeiling() {
+        var report = SyncReport()
+        report.isTruncated = true
+        report.discardedIDs = 0
+        let message = SyncState.afterSuccessfulPull(report).message ?? ""
+        #expect(message.contains(String(GReaderClient.maxUnreadIDs)))
+    }
+
     @Test("One unreadable id reads in the singular")
     func singleDiscardedIDIsSingular() {
         var report = SyncReport()

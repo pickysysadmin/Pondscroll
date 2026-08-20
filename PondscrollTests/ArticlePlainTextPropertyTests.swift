@@ -368,7 +368,13 @@ nonisolated struct ArticlePlainTextPropertyTests {
     /// is one half of #42's fix and belongs next to the other half.
     @Test("A feed body is capped before anything walks it")
     func feedBodiesAreCappedAtTheDTO() {
-        let huge = String(repeating: "<p></p>", count: 400_000)  // ~2.8 MB
+        // Sized off the constant rather than a literal, so raising the cap
+        // moves the fixture with it instead of quietly disarming this test.
+        let unit = "<p></p>"
+        let huge = String(
+            repeating: unit,
+            count: ItemDTO.maximumContentCharacters / unit.count + 1_000
+        )
         #expect(huge.utf8.count > ItemDTO.maximumContentCharacters)
 
         // Through `Sample.item`, so the body takes the same JSON path a server

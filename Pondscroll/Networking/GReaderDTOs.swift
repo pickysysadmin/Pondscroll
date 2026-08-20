@@ -221,10 +221,16 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
     /// length. Both mappings go through this property, so one cap covers what is
     /// persisted and what is displayed.
     ///
-    /// A megabyte is two orders of magnitude past the longest article any of the
-    /// dev instance's feeds has ever sent, and still far past what the
-    /// summarizer can act on (~3072 tokens, ~12 KB), so the bound cannot change
-    /// an answer the app gives. Issue #42 is the case it closes.
+    /// The number is a backstop against a body chosen to be enormous, not an
+    /// opinion about article length, so it sits far above anything a publisher
+    /// sends in earnest. A megabyte turned out not to: three inline
+    /// `data:` images — a photo essay, not an attack — reach 1.2 million
+    /// characters on the images alone, and because this property feeds both
+    /// mappings the truncation lands on the body that is persisted *and*
+    /// rendered, cutting the article off mid-tag. Four is past that and still
+    /// two orders of magnitude below the sizes #42 measured, and nothing
+    /// downstream can act on more than the summarizer's budget (~3072 tokens,
+    /// ~12 KB) either way.
     var contentHTML: String {
         let body = content?.content ?? summary?.content ?? ""
         // A native string knows its UTF-8 count without walking itself, and that
@@ -235,7 +241,7 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
     }
 
     /// The cap on `contentHTML`, in characters.
-    static let maximumContentCharacters = 1_000_000
+    static let maximumContentCharacters = 4_000_000
 
     /// The article's own address. `alternate` is what every reader uses;
     /// `canonical` is the fallback FreshRSS also fills in.

@@ -39,17 +39,28 @@ nonisolated enum SyncState: Equatable {
             let noun = count == 1 ? "change" : "changes"
             return .warning("\(count) \(noun) still to send — \(failure)")
         }
-        // Ahead of truncation: a discarded id is why a pull may have stopped
-        // early, and "only the newest N were checked" would misdescribe it.
-        if report.discardedIDs > 0 {
-            let count = report.discardedIDs
-            let noun = count == 1 ? "article id" : "article ids"
-            return .warning("Your server sent \(count) \(noun) Pondscroll couldn't read.")
-        }
+        // Truncation outranks a discarded id, because it is the one that says
+        // the list the app acted on was incomplete. Testing the discard first
+        // meant a single unreadable id — one, in a stream of 25,000 — showed its
+        // own warning on every sync forever and the truncation notice never
+        // appeared at all, including where both were true and truncation was the
+        // actionable one. Where a discard is *why* the pull stopped, both facts
+        // go in the one sentence rather than one replacing the other.
+        let discarded = report.discardedIDs
+        let noun = discarded == 1 ? "article id" : "article ids"
         if report.isTruncated {
+            if discarded > 0 {
+                return .warning(
+                    "Pondscroll couldn't read \(discarded) \(noun) your server sent, "
+                        + "and stopped checking early."
+                )
+            }
             return .warning(
                 "Only the newest \(GReaderClient.maxUnreadIDs) unread articles were checked."
             )
+        }
+        if discarded > 0 {
+            return .warning("Your server sent \(discarded) \(noun) Pondscroll couldn't read.")
         }
         return .idle
     }
@@ -72,6 +83,17 @@ final class AppEnvironment {
     static let uiTestingArgument = "-PondscrollUITesting"
 
     private static let lastSyncDefaultsKey = "ca.fizi.Pondscroll.lastSyncedAt"
+
+    /// Which account the cache on disk belongs to, as `serverURL|username`.
+    ///
+    /// **Not a credential** — no password, nothing secret, which is why it can
+    /// live in defaults rather than the Keychain. It exists because the schema
+    /// cannot tell one account's `feed/2` from another's, so without it the only
+    /// safe answer to "is this the account the cache belongs to?" with no
+    /// credential in hand is *no*, and a Keychain read that fails once — a
+    /// locked device on the first unlock after a reboot — costs the whole cache
+    /// on the next sign-in. With it, that question has an answer.
+    private static let cacheOwnerDefaultsKey = "ca.fizi.Pondscroll.cacheOwner"
 
     /// True when this process is the unit-test host rather than the app. The
     /// UI-test *target* runs out of process and is covered by the launch
@@ -422,7 +444,11 @@ final class AppEnvironment {
         )
 
         // Read before the Keychain is written, because that is what replaces it.
-        let isDifferentAccount = Self.isDifferentAccount(candidate, from: credentials)
+        let isDifferentAccount = Self.isDifferentAccount(
+            candidate,
+            from: credentials,
+            cacheOwner: defaults.string(forKey: Self.cacheOwnerDefaultsKey)
+        )
 
         do {
             let client = try GReaderClient(credentials: candidate, session: session)
@@ -480,15 +506,28 @@ final class AppEnvironment {
     /// makes this safe after a sign-out.
     nonisolated static func isDifferentAccount(
         _ candidate: GReaderCredentials,
-        from existing: GReaderCredentials?
+        from existing: GReaderCredentials?,
+        cacheOwner: String? = nil
     ) -> Bool {
-        // Nothing to compare against — a sign-out, or a first launch. Whatever
-        // is in the store cannot belong to this candidate, and the schema has
-        // no account scoping to sort it out after the fact, so purging is the
-        // only answer that can't silently merge two accounts into one.
-        guard let existing else { return true }
-        return existing.serverURL != candidate.serverURL
-            || existing.username != candidate.username
+        if let existing {
+            return existing.serverURL != candidate.serverURL
+                || existing.username != candidate.username
+        }
+        // Nothing to compare against — a sign-out, a first launch, or a Keychain
+        // read that failed. The stored owner is the tiebreak: it names the
+        // account the cache was built for, so a candidate that matches it is
+        // signing back in to its own articles rather than inheriting someone
+        // else's. Absent or mismatched, the answer stays *different* — the
+        // schema has no account scoping to sort it out after the fact, and
+        // purging is the only answer that can't silently merge two accounts.
+        guard let cacheOwner else { return true }
+        return cacheOwner != owner(of: candidate)
+    }
+
+    /// The cache-owner marker for a set of credentials. Server and username
+    /// only: the password is not identity, and a rotated one must still match.
+    private nonisolated static func owner(of credentials: GReaderCredentials) -> String {
+        "\(credentials.serverURL.absoluteString)|\(credentials.username)"
     }
 
     /// Removes the account and deletes everything it cached.
@@ -533,6 +572,8 @@ final class AppEnvironment {
         await favicons.forgetEverything()
         lastSyncedAt = nil
         defaults.removeObject(forKey: Self.lastSyncDefaultsKey)
+        // The cache it named has just stopped existing.
+        defaults.removeObject(forKey: Self.cacheOwnerDefaultsKey)
         // Every value in it names something that has just stopped existing.
         readingSession.clear()
         syncState = failure.map { SyncState.failed($0) } ?? .idle
@@ -553,6 +594,10 @@ final class AppEnvironment {
         guard let client = try? GReaderClient(credentials: credentials, session: session)
         else { return }
         self.credentials = credentials
+        // Written here rather than at sign-in, so a launch that restores an
+        // account from the Keychain also restores the marker a previous version
+        // never wrote.
+        defaults.set(Self.owner(of: credentials), forKey: Self.cacheOwnerDefaultsKey)
         self.syncEngine = SyncEngine(
             api: client,
             articles: store,
@@ -572,7 +617,14 @@ final class AppEnvironment {
     /// A second caller joins the run already in flight rather than starting an
     /// interleaved one: two pull-to-refreshes are two writers against one store.
     func refresh(userInitiated: Bool) async {
-        if let syncTask { return await syncTask.value }
+        if let syncTask {
+            // Joining skips `performRefresh`, and with it the only thing
+            // `userInitiated` controls — so it happens here or not at all. A
+            // user pulling to refresh is entitled to another go at an icon whose
+            // host was down whether or not a sync was already running.
+            if userInitiated { await favicons.retryFailures() }
+            return await syncTask.value
+        }
         let task = Task { await self.performRefresh(userInitiated: userInitiated) }
         syncTask = task
         await task.value
@@ -586,6 +638,14 @@ final class AppEnvironment {
     /// Awaiting the value is the point: a purge has to know the other writer has
     /// stopped, not merely been asked to. Cancellation is cooperative, so the
     /// task is still running — and still holding the store — until it returns.
+    ///
+    /// **Never call this from inside the sync.** It awaits the task it has just
+    /// cancelled, so a caller running *on* that task waits for itself and hangs
+    /// the main actor — a frozen app, with no error and nothing in the log.
+    /// Every caller today is `signIn` or `signOut`, both driven from Settings
+    /// and neither reachable from `performRefresh`. The one that would break it
+    /// is the obvious next thing to write: a 401 mid-sync that signs the user
+    /// out. Route that through a flag the sync checks on its way out instead.
     private func stopSync() async {
         guard let task = syncTask else { return }
         task.cancel()
@@ -624,10 +684,20 @@ final class AppEnvironment {
             lastSyncedAt = .now
             defaults.set(lastSyncedAt, forKey: Self.lastSyncDefaultsKey)
             syncState = SyncState.afterSuccessfulPull(report)
-        } catch is CancellationError {
+        } catch {
             // Sign-out or a new sign-in stopped us; it owns `syncState` and the
             // store from here, and the account this ran against may be gone.
-        } catch {
+            //
+            // Two spellings mean that, and only testing the first left the
+            // second reporting a failure nobody was waiting for:
+            // `Task.checkCancellation` throws `CancellationError`, while a
+            // request cancelled in flight comes back from `URLSession` as
+            // `URLError.cancelled`. That was harmless only because every cancel
+            // site happens to purge afterwards, which overwrites `syncState` —
+            // a coincidence of the current call sites rather than a rule any of
+            // them state.
+            if error is CancellationError { return }
+            if let urlError = error as? URLError, urlError.code == .cancelled { return }
             syncState = .failed(error.localizedDescription)
         }
     }

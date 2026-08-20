@@ -134,6 +134,52 @@ struct AccountRemovalTests {
         #expect(AppEnvironment.isDifferentAccount(Self.account, from: nil))
     }
 
+    /// The tiebreak that keeps a lost Keychain read from costing the cache.
+    ///
+    /// With no credential in hand the honest answer used to be "different", and
+    /// it had to be: the schema cannot tell one account's `feed/2` from
+    /// another's. But `credentials` is also nil when the Keychain read at launch
+    /// *fails* — a locked device on the first unlock after a reboot — and
+    /// re-entering the same account then wiped everything. The stored owner
+    /// answers the question the credential no longer can.
+    @Test("A matching cache owner means the same account, with no credential in hand")
+    func cacheOwnerIdentifiesTheAccountWhenTheCredentialIsGone() {
+        let owner = "https://rss.example.com|eric"
+        var rotated = Self.account
+        rotated.password = "new-api-password"
+        #expect(!AppEnvironment.isDifferentAccount(rotated, from: nil, cacheOwner: owner))
+    }
+
+    /// Every way the marker can fail to vouch for the candidate is a purge.
+    @Test(
+        "Anything but a match is still a different account",
+        arguments: [
+            nil,
+            "https://rss.other.example|eric",
+            "https://rss.example.com|someone-else",
+            "",
+            "https://rss.example.com"
+        ] as [String?]
+    )
+    func cacheOwnerFailsClosed(owner: String?) {
+        #expect(AppEnvironment.isDifferentAccount(Self.account, from: nil, cacheOwner: owner))
+    }
+
+    /// The marker is a tiebreak, not an override: a credential in hand still
+    /// decides, so a stale marker cannot talk the app out of a purge it needs.
+    @Test("A live credential outranks the stored owner")
+    func credentialOutranksCacheOwner() {
+        var other = Self.account
+        other.serverURL = URL(string: "https://rss.other.example")!
+        #expect(
+            AppEnvironment.isDifferentAccount(
+                other,
+                from: Self.account,
+                cacheOwner: "https://rss.other.example|eric"
+            )
+        )
+    }
+
     @Test("Signing out stops a sync that is already in flight")
     @MainActor
     func signOutStopsAnInFlightSync() async throws {
