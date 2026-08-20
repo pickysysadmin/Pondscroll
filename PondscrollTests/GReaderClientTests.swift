@@ -434,7 +434,9 @@ struct GReaderClientTests {
     func pagingIsBoundedByRequestCount() async throws {
         // Every page yields exactly one accepted id out of a full page's worth,
         // so the ceiling is 20 pulls away while each request still costs a
-        // round trip. `maximum / pageSize + 2` is what stops it.
+        // round trip. `maximum / pageSize * requestBudgetMultiplier + 2` is
+        // what stops it — the multiplier is slack for an honest server's short
+        // pages, and this is the shape it must still bound.
         let page = LockedCounter()
         StubURLProtocol.install { request in
             if request.path.hasSuffix("accounts/ClientLogin") {
@@ -452,10 +454,12 @@ struct GReaderClientTests {
             maximum: 20
         )
 
-        // 20 / 5 + 2.
+        // 20 / 5 * 4 + 2.
+        let ceiling = 20 / 5 * GReaderClient.requestBudgetMultiplier + 2
+        #expect(ceiling == 18)
         let idRequests = StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }
-        #expect(idRequests.count == 6)
-        #expect(pull.ids.count == 6)
+        #expect(idRequests.count == ceiling)
+        #expect(pull.ids.count == ceiling)
         #expect(pull.isTruncated)
     }
 

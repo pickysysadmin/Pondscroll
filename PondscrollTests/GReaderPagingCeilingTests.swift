@@ -91,8 +91,9 @@ nonisolated struct GReaderPagingCeilingTests {
 
         // The formula, restated from the constants rather than hardcoded — so
         // this reads as the relationship it is protecting.
-        let ceiling = GReaderClient.maxUnreadIDs / GReaderClient.defaultPageSize + 2
-        #expect(ceiling == 27)
+        let ceiling = GReaderClient.maxUnreadIDs / GReaderClient.defaultPageSize
+            * GReaderClient.requestBudgetMultiplier + 2
+        #expect(ceiling == 102)
         #expect(idRequestCount == ceiling)
         // One accepted id per request, and the pull is honest about being
         // partial — `isTruncated` is what keeps read-by-absence from marking
@@ -121,7 +122,8 @@ nonisolated struct GReaderPagingCeilingTests {
 
         // Here the id ceiling binds first — 25 full pages — and the request cap
         // is the backstop that was never reached. Both must hold.
-        #expect(idRequestCount <= GReaderClient.maxUnreadIDs / GReaderClient.defaultPageSize + 2)
+        #expect(idRequestCount <= GReaderClient.maxUnreadIDs / GReaderClient.defaultPageSize
+            * GReaderClient.requestBudgetMultiplier + 2)
         #expect(pull.ids.count == GReaderClient.maxUnreadIDs)
         #expect(pull.isTruncated)
     }
@@ -198,9 +200,43 @@ nonisolated struct GReaderPagingCeilingTests {
         #expect(!pull.isTruncated)
     }
 
+    /// The interop case the first budget got wrong.
+    ///
+    /// `n=` is a maximum, not a promise. A server or proxy that trims pages is
+    /// not hostile and trips none of the three stall guards — fresh cursor,
+    /// non-empty `itemRefs`, ids the parser accepts — so the request cap is the
+    /// only thing that can stop it early, and at `maximum / pageSize + 2` it
+    /// did: 500 ids per page stopped at 13,500 of 25,000 and reported the
+    /// ceiling warning, which names 25,000 and so describes the wrong cause.
+    ///
+    /// A quarter-full page is the documented slack. Anything shorter than that
+    /// is still cut off, and still says so through `isTruncated`.
+    @Test(
+        "An honest server with short pages still reaches the id ceiling",
+        arguments: [1_000, 500, 250]
+    )
+    func shortPagesStillReachTheCeiling(idsPerPage: Int) async throws {
+        defer { StubURLProtocol.reset() }
+        _ = installEndlessServer { index in
+            let ids = (0..<idsPerPage)
+                .map { #"{"id":"\#(8_000_000 + index * idsPerPage + $0)"}"# }
+                .joined(separator: ",")
+            return #"{"itemRefs":[\#(ids)],"continuation":"c\#(index)"}"#
+        }
+        let client = try makeClient()
+
+        let pull = try await client.allItemIDs(in: .readingList, excluding: .read)
+
+        #expect(pull.ids.count == GReaderClient.maxUnreadIDs)
+        #expect(pull.discardedIDs == 0)
+        // Still bounded — the budget is looser, not absent.
+        #expect(idRequestCount <= GReaderClient.maxUnreadIDs / GReaderClient.defaultPageSize
+            * GReaderClient.requestBudgetMultiplier + 2)
+    }
+
     // MARK: - Degenerate arguments
 
-    /// `maxRequests` is `maximum / max(1, pageSize) + 2` and `limit:` is
+    /// `maxRequests` is `maximum / max(1, pageSize) * 4 + 2` and `limit:` is
     /// `min(pageSize, maximum - ids.count)`. A zero `pageSize` is a division by
     /// zero in the first and a `n=0` on the wire in the second; the `max(1,)`
     /// is the only thing between this and a trap.
@@ -223,8 +259,8 @@ nonisolated struct GReaderPagingCeilingTests {
             maximum: 10
         )
 
-        // `maximum / max(1, 0) + 2` is 12, and nothing divided by nothing.
-        #expect(idRequestCount <= 12)
+        // `maximum / max(1, 0) * 4 + 2` is 42, and nothing divided by nothing.
+        #expect(idRequestCount <= 42)
         #expect(pull.ids.count <= 10)
     }
 

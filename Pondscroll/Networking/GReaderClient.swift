@@ -108,6 +108,16 @@ actor GReaderClient: GReaderAPI {
     /// `always`, which has no `ot` to narrow it.
     static let maxReadBackfillIDs = 2_000
 
+    /// How far short of `n=` a server's pages may fall before the request cap,
+    /// rather than the id ceiling, is what ends a pull.
+    ///
+    /// Four means a server filling pages a quarter of the way still reaches the
+    /// ceiling. See `allItemIDs`, which is the only thing that reads it: this is
+    /// the slack that separates an honest short page from a server holding the
+    /// count still, and #44 is the issue that got the ratio wrong in the tight
+    /// direction.
+    static let requestBudgetMultiplier = 4
+
     /// Response headers that mean "your token is stale", across the servers that
     /// bother to send one. FreshRSS sends the first (verified against
     /// `rss.fizi.ca`); the Google Reader and BazQux docs describe the second.
@@ -362,8 +372,19 @@ actor GReaderClient: GReaderAPI {
         // contributes nothing, and leaves `ids.count` exactly where it was. Cap
         // the requests as well, so the loop is bounded by something the server
         // can't hold still.
+        //
+        // **The budget is deliberately loose.** `n=` is a maximum, not a
+        // promise, and a server or proxy that hands back short pages is not
+        // hostile — it trips none of the three stall guards below, because every
+        // page has a fresh cursor, a non-empty `itemRefs` and ids the parser
+        // accepts. A cap set at the exact arithmetic (`+ 2`, an 8% tolerance)
+        // therefore truncated an honest large sync: measured at 500 ids per
+        // page, the pull stopped at 13,500 of 25,000 and reported the ceiling
+        // warning, which names the wrong number. Multiplying carries a server
+        // filling pages a quarter of the way and still bounds a hostile one at a
+        // fixed number of round trips, which is the whole point of the cap.
         var requests = 0
-        let maxRequests = maximum / max(1, pageSize) + 2
+        let maxRequests = maximum / max(1, pageSize) * Self.requestBudgetMultiplier + 2
 
         while ids.count < maximum, requests < maxRequests {
             requests += 1
