@@ -278,6 +278,92 @@ nonisolated struct FaviconLoaderTests {
         #expect(StubURLProtocol.requests.isEmpty)
     }
 
+    /// The port is part of the origin. Comparing names alone let a redirect to
+    /// `https://rss.fizi.ca:8443/` through on a server configured for 443, which
+    /// is a way to reach any TCP port on that machine.
+    @Test("A different port on the server's own host is refused")
+    func otherPortOnServerHostIsRefused() async throws {
+        defer { StubURLProtocol.reset() }
+        let store = try makeTestStore()
+        try await store.replaceFeeds(from: [
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca:8443/i.png")
+        ])
+        StubURLProtocol.install { _ in .ok(Self.png) }
+
+        let wrote = await makeLoader(store).fetchMissing(
+            for: try await store.feeds(),
+            from: Self.host
+        )
+
+        #expect(!wrote)
+        #expect(StubURLProtocol.requests.isEmpty)
+    }
+
+    /// The reverse, and the reason the rule can't just refuse every explicit
+    /// port: a server the user configured on `:8443` serves its own icons from
+    /// `:8443`, and must keep working.
+    @Test("A server configured on a non-standard port fetches its own icons")
+    func configuredPortIsHonoured() async throws {
+        defer { StubURLProtocol.reset() }
+        let store = try makeTestStore()
+        try await store.replaceFeeds(from: [
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca:8443/f.php?h=abc")
+        ])
+        StubURLProtocol.install { _ in .ok(Self.png) }
+
+        let wrote = await makeLoader(store).fetchMissing(
+            for: try await store.feeds(),
+            from: "rss.fizi.ca:8443"
+        )
+
+        #expect(wrote)
+    }
+
+    @Test("An explicit :443 is the same origin as no port at all")
+    func explicitDefaultPortMatches() {
+        #expect(FaviconLoader.matches(
+            authority: "rss.fizi.ca",
+            url: URL(string: "https://rss.fizi.ca:443/f.php")!
+        ))
+        #expect(FaviconLoader.matches(
+            authority: "rss.fizi.ca:443",
+            url: URL(string: "https://rss.fizi.ca/f.php")!
+        ))
+    }
+
+    @Test("The authority for a server URL carries its port, bracketing IPv6")
+    func authorityBuildsFromServerURL() {
+        #expect(FaviconLoader.authority(of: URL(string: "https://rss.fizi.ca/api/")!)
+                == "rss.fizi.ca")
+        #expect(FaviconLoader.authority(of: URL(string: "https://rss.fizi.ca:8443/api/")!)
+                == "rss.fizi.ca:8443")
+        // Bracketed, because `::1` with a port and `::1` without one are
+        // otherwise the same string of colons.
+        #expect(FaviconLoader.authority(of: URL(string: "https://[fd00::1]/api/")!)
+                == "[fd00::1]")
+        #expect(FaviconLoader.authority(of: URL(string: "https://[fd00::1]:8443/api/")!)
+                == "[fd00::1]:8443")
+    }
+
+    @Test("An IPv6 server keeps its whole address rather than losing a group to a port")
+    func ipv6AuthorityMatches() {
+        let server = URL(string: "https://[fd00::1]/api/")!
+        let authority = FaviconLoader.authority(of: server)!
+        #expect(FaviconLoader.matches(
+            authority: authority,
+            url: URL(string: "https://[fd00::1]/f.php")!
+        ))
+        // Reading `fd00::1` as host `fd00:` on port 1 would have matched this.
+        #expect(!FaviconLoader.matches(
+            authority: authority,
+            url: URL(string: "https://[fd00::1]:1/f.php")!
+        ))
+        #expect(FaviconLoader.matches(
+            authority: FaviconLoader.authority(of: URL(string: "https://[fd00::1]:8443/")!)!,
+            url: URL(string: "https://[fd00::1]:8443/f.php")!
+        ))
+    }
+
     /// Case and a rooted trailing dot are the same name, not a different one.
     /// Refusing these would break ordinary URLs rather than hostile ones.
     @Test("Host matching ignores case and a trailing dot")

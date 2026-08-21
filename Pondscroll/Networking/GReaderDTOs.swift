@@ -201,6 +201,31 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
         return Date(timeIntervalSince1970: msec / 1000)
     }
 
+    /// The crawl time to store: `crawlTimeMsec` where the server sent one,
+    /// otherwise `publishedAt` — and never later than `now`.
+    ///
+    /// **The bound is the point.** `crawledAt` is already clamped to 1970…2200,
+    /// but `publishedAt` is only clamped to that same range, and its upper half
+    /// is entirely in the future. It is also a field the *publisher* controls:
+    /// stock FreshRSS assigns `Entry::_date` as `$value > 1 ? $value : time()`,
+    /// with no upper bound at all, so a feed can declare itself published in
+    /// 2199 and have that stored verbatim.
+    ///
+    /// The newest `crawledAt` among unread articles in a scope becomes the Mark
+    /// All Read cutoff (`SwiftDataStore.newestCrawledAt` sorts descending with a
+    /// fetch limit of 1), so **one** such row wins the comparison for the whole
+    /// scope, reaches `GReaderClient.markAllAsRead` as a future `ts`, and sweeps
+    /// the account read server-side on every device. `min` with `now` closes
+    /// that at the point the untrusted value enters, and `PendingOperationQueue`
+    /// bounds the cutoff again where it is minted.
+    ///
+    /// Unreachable on FreshRSS, which emits `crawlTimeMsec` on every item in
+    /// every version checked — but the fallback exists precisely for servers
+    /// that don't, so it is live the moment one is used.
+    func storedCrawledAt(now: Date = .now) -> Date {
+        crawledAt ?? min(publishedAt, now)
+    }
+
     /// Year 2200 in milliseconds: past any real crawl time, and well inside the
     /// range `Int64(seconds * 1_000_000_000)` can represent (which runs out in
     /// 2262).
@@ -313,7 +338,23 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
         // comparison it takes part in.
         let published = try container.decode(Double.self, forKey: .published)
         publishedAt = Date(timeIntervalSince1970: Self.plausibleSeconds(published))
-        crawlTimeMsec = try container.decodeIfPresent(String.self, forKey: .crawlTimeMsec)
+        // A string in the Google Reader lineage and on FreshRSS, but the
+        // protocol never said so, and a server sending it unquoted is not
+        // malformed JSON — it is a different reading of an underspecified
+        // field. Decoded strictly, one such item throws for the whole
+        // `ItemsDTO`, so a single row takes down the sync for every article in
+        // its batch. Accepting a number costs a second `try?` and loses
+        // nothing: `crawledAt` re-parses and range-checks the result either way.
+        if let text = try? container.decodeIfPresent(String.self, forKey: .crawlTimeMsec) {
+            crawlTimeMsec = text
+        } else if let number = try? container.decodeIfPresent(Double.self, forKey: .crawlTimeMsec) {
+            // Formatted without an exponent or a fraction, because `crawledAt`
+            // parses this back with `Double(_:)` and then compares it against a
+            // millisecond bound.
+            crawlTimeMsec = String(format: "%.0f", number)
+        } else {
+            crawlTimeMsec = nil
+        }
         origin = try container.decode(ItemOriginDTO.self, forKey: .origin)
         categories = try container.decodeIfPresent([String].self, forKey: .categories) ?? []
         alternate = try container.decodeIfPresent([ItemLinkDTO].self, forKey: .alternate) ?? []

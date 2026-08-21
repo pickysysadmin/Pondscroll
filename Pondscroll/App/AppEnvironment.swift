@@ -729,7 +729,10 @@ final class AppEnvironment {
     private func loadMissingIcons() async {
         guard await favicons.fetchMissing(
             for: sidebar.feedSnapshots,
-            from: credentials?.serverURL.host(percentEncoded: false)
+            // Host *and* port: a server the user configured on a non-standard
+            // port serves its own icons from that port, and one configured on
+            // 443 must not have an icon URL reach a different one.
+            from: credentials.map(\.serverURL).flatMap(FaviconLoader.authority(of:))
         ) else { return }
         await sidebar.load()
     }

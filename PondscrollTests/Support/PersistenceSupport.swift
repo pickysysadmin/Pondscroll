@@ -86,7 +86,15 @@ nonisolated enum Sample {
         categoryLabel: String? = nil,
         feedURL: String? = "https://example.com/feed",
         siteURL: String? = "https://example.com",
-        iconURL: String? = "https://example.com/favicon.ico"
+        // The same host `FaviconLoaderTests` configures as the sync server, not
+        // `example.com` — the loader fetches from the configured host and no
+        // other, so an `example.com` default makes every favicon test that
+        // forgets to pass `iconURL:` pass for the wrong reason: refused by the
+        // host rule, indistinguishable from the download failing. That shape
+        // silently disarmed six tests during audit run 4. Defaulting to a host
+        // the rule *accepts* means such a test exercises the path and fails
+        // honestly if the path breaks.
+        iconURL: String? = "https://rss.fizi.ca/favicon.ico"
     ) -> SubscriptionDTO {
         var object: [String: Any] = ["id": id, "title": title]
         if let feedURL { object["url"] = feedURL }

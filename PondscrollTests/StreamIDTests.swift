@@ -80,10 +80,37 @@ struct StreamIDTests {
         #expect(ItemIdentifier.canonical("1785885508354392") == long)
     }
 
+    @Test("An off-spelled long id is re-canonicalised, not trusted")
+    func canonicalRepairsLongFormSpelling() {
+        let canonical = "tag:google.com,2005:reader/item/00065840df55c158"
+        // Unpadded and uppercase both name the same item as the decimal id
+        // `stream/items/ids` returns for it. Passed through verbatim they become
+        // store keys the ids path can never produce: every arriving article gets
+        // marked read on the spot by `reconcile`, and every body re-downloads on
+        // every sync forever, with no warning — `discardedIDs` only counts
+        // ids-endpoint strings that fail `Int64()`.
+        #expect(ItemIdentifier.canonical("tag:google.com,2005:reader/item/65840df55c158")
+                == canonical)
+        #expect(ItemIdentifier.canonical("tag:google.com,2005:reader/item/00065840DF55C158")
+                == canonical)
+        #expect(ItemIdentifier.canonical("tag:google.com,2005:reader/item/0000000000000001")
+                == ItemIdentifier.canonical("1"))
+        // The canonical spelling still comes back unchanged.
+        #expect(ItemIdentifier.canonical(canonical) == canonical)
+        // And a negative id still round-trips through the repair.
+        #expect(ItemIdentifier.canonical("tag:google.com,2005:reader/item/FFFFFFFFFFFFFFFF")
+                == "tag:google.com,2005:reader/item/ffffffffffffffff")
+    }
+
     @Test("Junk identifiers return nil rather than a bogus id")
     func junkIdentifiersFail() {
         #expect(ItemIdentifier.long(fromDecimal: "not-a-number") == nil)
         #expect(ItemIdentifier.decimal(fromLong: "tag:google.com,2005:reader/item/zzzz") == nil)
         #expect(ItemIdentifier.decimal(fromLong: "00065840df55c158") == nil)
+        // A long-form id whose hex doesn't parse is now refused rather than
+        // stored under a key nothing else can produce.
+        #expect(ItemIdentifier.canonical("tag:google.com,2005:reader/item/zzzz") == nil)
+        #expect(ItemIdentifier.canonical("tag:google.com,2005:reader/item/") == nil)
+        #expect(ItemIdentifier.canonical("tag:google.com,2005:reader/item/1ffffffffffffffff") == nil)
     }
 }

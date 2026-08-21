@@ -263,6 +263,52 @@ struct SyncEngineTests {
         #expect(try await rig.store.article(id: readElsewhere)?.isRead == true)
     }
 
+    @Test("A failed mark-all-as-read isn't undone by the same sync's pull")
+    func failedMarkAllReadIsNotRevertedByThePull() async throws {
+        let rig = try Rig()
+        let first = try await seed(rig.store, 1)
+        let second = try await seed(rig.store, 2)
+        let third = try await seed(rig.store, 3)
+
+        // The tap clears the list locally and queues one operation. The push
+        // 503s, so the server still lists all three as unread — and a
+        // `markAllRead` names no ids, so the per-id exclusion set can't cover it.
+        // Mapping it to nil left it protecting nothing, and this pull put every
+        // article the user just cleared straight back.
+        try await rig.queue.markAllRead(in: .all)
+        rig.api.markAllAsReadError = GReaderError.httpFailure(status: 503)
+        rig.api.unreadIDsResult = [first, second, third]
+
+        let report = try await rig.engine.sync()
+
+        #expect(report.didPushFail)
+        #expect(report.pendingOperations == 1)
+        #expect(report.markedUnread == 0)
+        for id in [first, second, third] {
+            #expect(try await rig.store.article(id: id)?.isRead == true)
+        }
+    }
+
+    @Test("Once the mark-all push lands, cross-device unreads apply again")
+    func successfulMarkAllReadRestoresTheUnreadPass() async throws {
+        let rig = try Rig()
+        let readHere = try await seed(rig.store, 1, isRead: true)
+        let cleared = try await seed(rig.store, 2)
+
+        try await rig.queue.markAllRead(in: .all)
+        rig.api.unreadIDsResult = [readHere]
+
+        let report = try await rig.engine.sync()
+
+        // The queue drained, so nothing is being protected any more and the
+        // one-sync delay the skip costs is over.
+        #expect(report.pushedOperations == 1)
+        #expect(report.pendingOperations == 0)
+        #expect(report.markedUnread == 1)
+        #expect(try await rig.store.article(id: readHere)?.isRead == false)
+        #expect(try await rig.store.article(id: cleared)?.isRead == true)
+    }
+
     // MARK: - Bounding the pull
 
     @Test("The ids pull stops at the ceiling and reports truncation")

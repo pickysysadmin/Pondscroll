@@ -49,19 +49,20 @@ actor FaviconLoader {
     /// lifetime of its URL, so this is a one-off cost on a fresh install; the
     /// store already drops the cached bytes by itself whenever the URL moves.
     ///
-    /// `host` is the configured sync server's host, and it is the **only** host
-    /// this will fetch from. Passing nil — no account — fetches nothing.
+    /// `authority` is the configured sync server's host and port — build it with
+    /// `FaviconLoader.authority(of:)` — and it is the **only** origin this will
+    /// fetch from. Passing nil — no account — fetches nothing.
     ///
-    /// The host is a parameter rather than actor state because it belongs to
-    /// whichever account is signed in *now*: state here would have to be kept in
-    /// step with sign-in, sign-out and a Keychain restore at launch, and the
-    /// caller already knows the answer at the moment it asks.
+    /// It is a parameter rather than actor state because it belongs to whichever
+    /// account is signed in *now*: state here would have to be kept in step with
+    /// sign-in, sign-out and a Keychain restore at launch, and the caller
+    /// already knows the answer at the moment it asks.
     @discardableResult
-    func fetchMissing(for snapshots: [FeedSnapshot], from host: String?) async -> Bool {
-        guard let host, !host.isEmpty else { return false }
+    func fetchMissing(for snapshots: [FeedSnapshot], from authority: String?) async -> Bool {
+        guard let authority, !authority.isEmpty else { return false }
         var didWrite = false
         for snapshot in snapshots where needsFetch(snapshot) {
-            if await fetch(snapshot, from: host) { didWrite = true }
+            if await fetch(snapshot, from: authority) { didWrite = true }
         }
         return didWrite
     }
@@ -90,7 +91,7 @@ actor FaviconLoader {
             && !failed.contains(snapshot.id)
     }
 
-    private func fetch(_ snapshot: FeedSnapshot, from host: String) async -> Bool {
+    private func fetch(_ snapshot: FeedSnapshot, from authority: String) async -> Bool {
         guard let url = snapshot.iconURL else { return false }
         // Same transport rule as the API: https only, no exceptions. A feed
         // advertising an http icon simply gets the fallback glyph.
@@ -109,7 +110,7 @@ actor FaviconLoader {
         // which serves icons from a separate CDN host gets the fallback glyph —
         // the same thing a feed with no icon already gets, and a decoration
         // rather than an article.
-        guard Self.matches(host: host, url: url) else {
+        guard Self.matches(authority: authority, url: url) else {
             failed.insert(snapshot.id)
             return false
         }
@@ -122,7 +123,7 @@ actor FaviconLoader {
             // with somewhere else entirely, so the same rule is re-applied to
             // every hop — otherwise `f.php` answering
             // `302 Location: http://192.168.1.1/` walks straight back through.
-            let redirectPolicy = SameHostRedirectPolicy(host: host)
+            let redirectPolicy = SameHostRedirectPolicy(authority: authority)
             let (bytes, response) = try await session.bytes(
                 for: URLRequest(url: url),
                 delegate: redirectPolicy
@@ -232,11 +233,62 @@ extension FaviconLoader {
     /// Deliberately an exact match rather than a suffix one. Accepting
     /// subdomains would mean `evil.rss.example` passes, and the whole point is
     /// that only the host the user typed into Settings is trusted.
-    nonisolated static func matches(host: String, url: URL) -> Bool {
+    /// **The port is part of the comparison, not just the name.** `authority` is
+    /// the configured server's host and, where it names one, its port. Comparing
+    /// names alone let `https://rss.example.com:8443/` pass for a server
+    /// configured as `https://rss.example.com/`, which turns a redirect into a
+    /// way to reach any TCP port on that machine. Only the semi-trusted server
+    /// can emit one, and it is a machine the user already hands their
+    /// credentials to — so this is the rule being applied where the code already
+    /// claims to apply it, rather than a hole being closed.
+    ///
+    /// Both sides default to 443 when no port is written, so a server on the
+    /// standard port and an icon URL that spells `:443` out still match, and a
+    /// server the user configured on `:8443` still fetches its own icons.
+    nonisolated static func matches(authority: String, url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https" else { return false }
         guard let candidate = url.host(percentEncoded: false) else { return false }
-        return normalized(candidate) == normalized(host)
+        let configured = split(authority)
+        guard normalized(candidate) == normalized(configured.host) else { return false }
+        return (url.port ?? defaultHTTPSPort) == configured.port
     }
+
+    /// The authority string `matches(authority:url:)` expects, for a configured
+    /// server URL. Nil for a URL with no host.
+    ///
+    /// An IPv6 literal is bracketed, because that is the only way `::1` with a
+    /// port stays distinguishable from `::1` without one.
+    nonisolated static func authority(of url: URL) -> String? {
+        guard let host = url.host(percentEncoded: false) else { return nil }
+        let name = host.contains(":") ? "[\(host)]" : host
+        guard let port = url.port else { return name }
+        return "\(name):\(port)"
+    }
+
+    /// Splits `host`, `host:port`, `[v6]` or `[v6]:port` into a host and a port,
+    /// defaulting the port to 443.
+    ///
+    /// A bare IPv6 literal is all colons and no port, so a colon only separates
+    /// a port when it follows a `]` or is the only one in the string. Reading
+    /// `::1` as host `::` on port 1 would compare the configured server against
+    /// a name it never names.
+    private nonisolated static func split(_ authority: String) -> (host: String, port: Int) {
+        if authority.hasPrefix("["), let close = authority.firstIndex(of: "]") {
+            let name = String(authority[authority.index(after: authority.startIndex)..<close])
+            let rest = authority[authority.index(after: close)...]
+            guard rest.hasPrefix(":"), let port = Int(rest.dropFirst()) else {
+                return (name, defaultHTTPSPort)
+            }
+            return (name, port)
+        }
+        let parts = authority.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, let port = Int(parts[1]) else {
+            return (authority, defaultHTTPSPort)
+        }
+        return (String(parts[0]), port)
+    }
+
+    private nonisolated static let defaultHTTPSPort = 443
 
     private nonisolated static func normalized(_ host: String) -> String {
         var name = host.lowercased()
@@ -258,10 +310,10 @@ extension FaviconLoader {
 /// enforcing is the host that fetch was started for.
 nonisolated final class SameHostRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 
-    private let host: String
+    private let authority: String
 
-    init(host: String) {
-        self.host = host
+    init(authority: String) {
+        self.authority = authority
     }
 
     /// The completion-handler spelling, for the reason `PublicHostRedirectPolicy`
@@ -274,7 +326,7 @@ nonisolated final class SameHostRedirectPolicy: NSObject, URLSessionTaskDelegate
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        guard let url = request.url, FaviconLoader.matches(host: host, url: url) else {
+        guard let url = request.url, FaviconLoader.matches(authority: authority, url: url) else {
             // Refusing hands the redirect response back to the caller, which
             // fails the status check and lands the feed on the fallback glyph.
             completionHandler(nil)

@@ -65,15 +65,56 @@ struct GReaderClientTests {
     @Test("The Auth line is picked out of the ClientLogin response")
     func authTokenParsing() {
         let body = Fixture.data("client-login", extension: "txt")
-        #expect(GReaderClient.parseAuthToken(from: body)
+        #expect(GReaderClient.parseAuthToken(from: body, mimeType: "text/plain")
                 == "claude/0000000000000000000000000000000000000000")
     }
 
     @Test("A ClientLogin response without an Auth line yields nil")
     func authTokenParsingRejectsIncompleteResponse() {
-        #expect(GReaderClient.parseAuthToken(from: Data("SID=x\nLSID=null\n".utf8)) == nil)
-        #expect(GReaderClient.parseAuthToken(from: Data("Auth=\n".utf8)) == nil)
-        #expect(GReaderClient.parseAuthToken(from: Data()) == nil)
+        #expect(GReaderClient.parseAuthToken(from: Data("SID=x\nLSID=null\n".utf8), mimeType: "text/plain") == nil)
+        #expect(GReaderClient.parseAuthToken(from: Data("Auth=\n".utf8), mimeType: "text/plain") == nil)
+        #expect(GReaderClient.parseAuthToken(from: Data(), mimeType: "text/plain") == nil)
+    }
+
+    @Test("An Auth line inside an HTML error page is not a token")
+    func authTokenParsingRejectsMarkup() {
+        // A 200 answering a login with a web page that happens to quote the
+        // protocol. Scanning it for a prefix produced a real `Authorization:
+        // GoogleLogin auth=INJECTED` header on every following request, and the
+        // user was told their password was wrong.
+        let page = Data("<html><body><pre>Auth=INJECTED</pre></body></html>".utf8)
+        #expect(GReaderClient.parseAuthToken(from: page, mimeType: "text/html") == nil)
+        #expect(GReaderClient.parseAuthToken(from: page, mimeType: "text/html; charset=utf-8") == nil)
+        #expect(GReaderClient.parseAuthToken(from: page, mimeType: "application/json") == nil)
+    }
+
+    @Test("A response with no declared type is still read")
+    func authTokenParsingAcceptsUndeclaredType() {
+        // The field isn't required and the lineage predates anyone being careful
+        // about it. Only a type that positively contradicts key-value text is
+        // refused.
+        let body = Data("Auth=token\n".utf8)
+        #expect(GReaderClient.parseAuthToken(from: body, mimeType: nil) == "token")
+        #expect(
+            GReaderClient.parseAuthToken(from: body, mimeType: "application/octet-stream")
+                == "token"
+        )
+    }
+
+    @Test("An absurd auth token is refused rather than sent on every request")
+    func authTokenParsingRejectsOversizedToken() {
+        let huge = String(repeating: "A", count: GReaderClient.maxTokenCharacters + 1)
+        #expect(
+            GReaderClient.parseAuthToken(from: Data("Auth=\(huge)\n".utf8), mimeType: "text/plain")
+                == nil
+        )
+        let atLimit = String(repeating: "A", count: GReaderClient.maxTokenCharacters)
+        #expect(
+            GReaderClient.parseAuthToken(
+                from: Data("Auth=\(atLimit)\n".utf8),
+                mimeType: "text/plain"
+            ) == atLimit
+        )
     }
 
     @Test("Bad credentials surface as an authentication failure")
@@ -655,6 +696,50 @@ struct GReaderClientTests {
         await #expect(throws: GReaderError.missingEditToken) {
             try await client.setRead(["a"], isRead: true)
         }
+    }
+
+    @Test("An absurd edit token blocks the mutation instead of riding every one")
+    func oversizedEditTokenThrows() async throws {
+        // Cached for the actor's lifetime and percent-encoded into every
+        // mutation body, so without a cap a 4 MB `/token` answer is paid for on
+        // every write until relaunch.
+        let huge = String(repeating: "T", count: GReaderClient.maxTokenCharacters + 1)
+        StubURLProtocol.install { request in
+            if request.path.hasSuffix("accounts/ClientLogin") {
+                return .ok(Fixture.data("client-login", extension: "txt"))
+            }
+            if request.path.hasSuffix("/reader/api/0/token") { return .ok(huge) }
+            return .ok("OK")
+        }
+        let client = try makeClient()
+
+        await #expect(throws: GReaderError.missingEditToken) {
+            try await client.setRead(["a"], isRead: true)
+        }
+        #expect(!StubURLProtocol.requests.contains { $0.path.hasSuffix("edit-tag") })
+    }
+
+    @Test("A login answered with a web page is a server fault, not a bad password")
+    func loginWithMarkupBodyIsNotAnAuthFailure() async throws {
+        StubURLProtocol.install { _ in
+            StubExchange(
+                status: 200,
+                body: Data("<html><body><pre>Auth=INJECTED</pre></body></html>".utf8),
+                headers: ["Content-Type": "text/html; charset=utf-8"]
+            )
+        }
+        let client = try makeClient()
+
+        await #expect(throws: GReaderError.httpFailure(status: 200)) {
+            _ = try await client.subscriptions()
+        }
+        // The point of the whole check: nothing scraped out of the markup was
+        // ever sent as a credential.
+        #expect(
+            !StubURLProtocol.requests.contains {
+                $0.authorization?.contains("INJECTED") == true
+            }
+        )
     }
 }
 

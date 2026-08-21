@@ -76,8 +76,10 @@ extension Article {
             publishedAt: dto.publishedAt,
             // FreshRSS always sends `crawlTimeMsec`. The fallback is for servers
             // that don't, and it's the least-wrong option available: without it
-            // the article would have no sync timestamp at all.
-            crawledAt: dto.crawledAt ?? dto.publishedAt,
+            // the article would have no sync timestamp at all. Bounded at `now`
+            // — see `ItemDTO.storedCrawledAt(now:)` for why an unbounded one
+            // reaches Mark All Read.
+            crawledAt: dto.storedCrawledAt(),
             contentHTML: dto.contentHTML,
             isRead: dto.isRead,
             // The crawl date, never `.now`, for an article that arrives already
@@ -87,7 +89,7 @@ extension Article {
             // full retention window from the moment it was fetched, so it would
             // age out, be re-fetched by the next backfill, be stamped `.now`
             // again, and the two would churn against each other forever.
-            readAt: dto.isRead ? (dto.crawledAt ?? dto.publishedAt) : nil
+            readAt: dto.isRead ? dto.storedCrawledAt() : nil
         )
     }
 

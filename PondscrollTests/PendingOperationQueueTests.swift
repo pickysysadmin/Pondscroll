@@ -98,6 +98,28 @@ struct PendingOperationQueueTests {
         #expect(operation.streamID == StreamID.readingList.rawValue)
     }
 
+    @Test("A future crawl time can't push the mark-all cutoff past now")
+    func markAllCutoffIsBoundedAtNow() async throws {
+        let store = try makeTestStore()
+        let now = TestDate.reference
+        let queue = PendingOperationQueue(articles: store, operations: store, now: { now })
+
+        // Year 2199: inside what `crawledAt` accepts, and reachable on a server
+        // that omits `crawlTimeMsec`, since the fallback is the publisher's own
+        // `published`. `newestCrawledAt` sorts descending with a fetch limit of
+        // one, so this single row wins the cutoff for the entire scope — and
+        // unbounded it goes out as a `ts` that marks the account read on every
+        // device. Seeded with an explicit crawl time so the row is what an older
+        // build would have written and left in a durable store.
+        _ = try await seed(store, 1, crawled: TestDate.daysAgo(1))
+        _ = try await seed(store, 2, crawled: Date(timeIntervalSince1970: 7_226_582_400))
+
+        let cutoff = try await #require(queue.markAllRead(in: .all))
+
+        #expect(cutoff == now)
+        #expect(try await queue.pending().first?.beforeTimestamp == now)
+    }
+
     @Test("Mark-all-as-read only touches its own scope")
     func markAllIsScoped() async throws {
         let store = try makeTestStore()

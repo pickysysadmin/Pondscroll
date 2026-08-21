@@ -223,6 +223,68 @@ struct GReaderDTOTests {
         #expect(items[0].crawledAt == nil)
     }
 
+    @Test("crawlTimeMsec sent as a JSON number decodes instead of failing the batch")
+    func numericCrawlTimeDecodes() throws {
+        // The field is a string on FreshRSS and in the lineage, but the protocol
+        // never said so. Decoded strictly, one unquoted value threw for the whole
+        // `ItemsDTO` — a single row taking down every article in its batch.
+        let json = Data("""
+        {"items":[
+        {"id":"tag:google.com,2005:reader/item/0000000000000001","published":1,
+        "crawlTimeMsec":1785885508354,"origin":{"streamId":"feed/1"}},
+        {"id":"tag:google.com,2005:reader/item/0000000000000002","published":1,
+        "crawlTimeMsec":"1785885508354","origin":{"streamId":"feed/1"}}]}
+        """.utf8)
+        let items = try decoder.decode(ItemsDTO.self, from: json).items
+        #expect(items.count == 2)
+        #expect(items[0].crawledAt == items[1].crawledAt)
+        #expect(items[0].crawlTimeMsec == "1785885508354")
+    }
+
+    @Test("A numeric crawlTimeMsec is still range-checked")
+    func numericCrawlTimeIsStillBounded() throws {
+        // Leniency is about the JSON type only; the plausibility bound is
+        // unchanged, so a number can't do what a string couldn't.
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000001","published":1,
+        "crawlTimeMsec":1755000000000000,"origin":{"streamId":"feed/1"}}]}
+        """.utf8)
+        let items = try decoder.decode(ItemsDTO.self, from: json).items
+        #expect(items[0].crawledAt == nil)
+    }
+
+    @Test("The stored crawl time never falls in the future")
+    func storedCrawlTimeIsBoundedAtNow() throws {
+        // `published` is the publisher's own claim — stock FreshRSS stores it as
+        // `$value > 1 ? $value : time()`, with no upper bound — and with
+        // `crawlTimeMsec` absent it becomes the article's `crawledAt`. The newest
+        // `crawledAt` among unread articles is the Mark All Read cutoff, and one
+        // row is enough to win it for the whole scope: unbounded, it goes to the
+        // server as a future `ts` and sweeps the account read on every device.
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000001",
+        "published":7226582400,"origin":{"streamId":"feed/1"}}]}
+        """.utf8)
+        let item = try decoder.decode(ItemsDTO.self, from: json).items[0]
+
+        #expect(item.crawledAt == nil)
+        #expect(item.publishedAt == Date(timeIntervalSince1970: 7_226_582_400))
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(item.storedCrawledAt(now: now) == now)
+        #expect(item.storedCrawledAt() <= Date.now)
+    }
+
+    @Test("An ordinary published date is used as-is when there is no crawl time")
+    func storedCrawlTimeKeepsAPastPublishedDate() throws {
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000001",
+        "published":1000,"origin":{"streamId":"feed/1"}}]}
+        """.utf8)
+        let item = try decoder.decode(ItemsDTO.self, from: json).items[0]
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(item.storedCrawledAt(now: now) == Date(timeIntervalSince1970: 1000))
+    }
+
     @Test("The last crawl time before the Int64 nanosecond range still decodes")
     func lastSafeCrawlTimeDecodes() throws {
         // Year 2199. The cap is year 2200; `Int64(seconds * 1e9)` runs out in

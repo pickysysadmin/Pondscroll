@@ -177,30 +177,72 @@ actor GReaderClient: GReaderAPI {
                 ? GReaderError.authenticationFailed
                 : GReaderError.httpFailure(status: status)
         }
-        guard let token = Self.parseAuthToken(from: data) else {
-            throw GReaderError.authenticationFailed
+        guard let token = Self.parseAuthToken(from: data, mimeType: response.mimeType) else {
+            // A 2xx that carries no usable `Auth=` line is a broken or
+            // misconfigured server, not a rejected password — say so, rather
+            // than sending the user to re-check credentials that were fine.
+            throw GReaderError.httpFailure(status: status)
         }
         return token
     }
 
     /// `ClientLogin` answers with `SID=…`, `LSID=…`, `Auth=…` on separate lines.
     /// Only the last one matters.
-    static func parseAuthToken(from data: Data) -> String? {
+    ///
+    /// **The content type is checked, because this scans for a prefix.** The
+    /// body is `text/plain` key-value lines; searching an arbitrary document for
+    /// `Auth=` finds one wherever it happens to appear — an HTML error page that
+    /// quotes the protocol inside a `<pre>` block is enough, and produces
+    /// `Authorization: GoogleLogin auth=<whatever was in the markup>` on every
+    /// subsequent request. Nobody else can put it there, so there is no
+    /// injection here; the cost is the diagnosis. The fabricated token fails,
+    /// and the user is told their credentials were rejected when the truth is
+    /// that their server answered a login with a web page.
+    ///
+    /// A server that sends no `Content-Type` at all is still accepted — the
+    /// field is not required, and the lineage predates anyone being careful
+    /// about it. What is refused is a type that positively says this is not
+    /// key-value text.
+    static func parseAuthToken(from data: Data, mimeType: String?) -> String? {
+        if let mimeType {
+            let type = mimeType.lowercased()
+            guard type.hasPrefix("text/plain") || type.hasPrefix("application/octet-stream")
+            else { return nil }
+        }
         guard let body = String(data: data, encoding: .utf8) else { return nil }
         for line in body.split(whereSeparator: \.isNewline) {
             guard line.hasPrefix("Auth=") else { continue }
             let token = line.dropFirst("Auth=".count).trimmingCharacters(in: .whitespaces)
-            return token.isEmpty ? nil : token
+            guard !token.isEmpty, token.count <= maxTokenCharacters else { return nil }
+            return token
         }
         return nil
     }
+
+    /// The ceiling on either token.
+    ///
+    /// Both go out as request material on every call — the auth token in a
+    /// header, the edit token percent-encoded into every mutation's body — and
+    /// both are whatever the server's response happened to contain. A 4 MB
+    /// `/token` body produced a 4,194,352-byte POST per batch, repeated for the
+    /// lifetime of the actor, and percent-encoding trebles that where the bytes
+    /// aren't unreserved. That is a server denying service to its own client, so
+    /// there is nothing to defend against here — but no real token is anywhere
+    /// near this, so a length check costs nothing and turns an unbounded
+    /// condition into a clean failure.
+    static let maxTokenCharacters = 8192
 
     private func currentEditToken() async throws -> String {
         if let editToken { return editToken }
         let data = try await authenticatedData { _ in self.endpoint.get("token", json: false) }
         let token = String(decoding: data, as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { throw GReaderError.missingEditToken }
+        // Bounded for the reason `maxTokenCharacters` documents: this is cached
+        // for the actor's lifetime and sent as `T=` on every mutation, so an
+        // absurd one is paid for on every write until the app relaunches.
+        guard !token.isEmpty, token.count <= Self.maxTokenCharacters else {
+            throw GReaderError.missingEditToken
+        }
         editToken = token
         return token
     }

@@ -265,14 +265,34 @@ actor SyncEngine {
         // ran first, so anything still in the queue is a push that *failed*, and
         // the server's answer therefore predates the user's change. Acting on it
         // would revert them.
+        let pending = try await queue.pending()
         let excluded = Set(
-            try await queue.pending().compactMap { operation -> String? in
+            pending.compactMap { operation -> String? in
                 switch operation.kind {
                 case .markRead, .markUnread: operation.targetID
                 case .markAllRead: nil
                 }
             }
         )
+
+        // A queued `markAllRead` names no ids, so it cannot be excluded article
+        // by article the way the two above are — and mapping it to nil left it
+        // protecting nothing at all, which is the opposite of what the comment
+        // directly above claims. The user taps Mark All Read, the push 503s, and
+        // the same sync's mark-unread half restores every article they just
+        // cleared. It reconverges once the push lands, so this is UI thrash
+        // rather than data loss, but it is thrash on the one action whose whole
+        // point is that the list goes empty.
+        //
+        // Skipping the mark-unread half covers it exactly. That half only ever
+        // acts on articles that are read locally and unread on the server —
+        // which is precisely the set a pending `markAllRead` just created — so
+        // with one queued there is no way to tell "read here by that tap" from
+        // "marked unread on another device", and the tap is the more recent
+        // fact. The cost is that a genuine cross-device unread waits for the
+        // next sync after the push succeeds: the same one-sync delay the per-id
+        // exclusion above already imposes, and the queue drains on every sync.
+        let hasQueuedMarkAllRead = pending.contains { $0.kind == .markAllRead }
 
         let localUnread = try await articles.unreadIDs()
 
@@ -281,7 +301,9 @@ actor SyncEngine {
         // already cached, so no body fetch touches it, and `upsert` wouldn't
         // change its read state if it did.
         let cached = try await articles.existingIDs(among: pull.ids)
-        let toMarkUnread = cached.subtracting(localUnread).subtracting(excluded)
+        let toMarkUnread: Set<String> = hasQueuedMarkAllRead
+            ? []
+            : cached.subtracting(localUnread).subtracting(excluded)
         if !toMarkUnread.isEmpty {
             try await articles.setRead(Array(toMarkUnread), false)
             report.markedUnread = toMarkUnread.count

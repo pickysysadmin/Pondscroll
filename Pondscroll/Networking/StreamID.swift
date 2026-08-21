@@ -86,7 +86,30 @@ nonisolated enum ItemIdentifier {
     }
 
     /// Normalizes either form to the long form the app stores.
+    ///
+    /// **A long-form id is re-derived, not trusted.** The prefix says which
+    /// shape an id is in; it says nothing about how that shape is spelled, and
+    /// `long(fromDecimal:)` produces exactly one spelling — zero-padded to 16
+    /// digits, lowercase. A server that answers `stream/items/contents` with
+    /// `…/item/65840df55c158` or `…/item/00065840DF55C158` means the same item
+    /// as the decimal id `stream/items/ids` gives for it, but passing that
+    /// through verbatim would store it under a key the ids path can never
+    /// produce.
+    ///
+    /// Nothing would look broken. `reconcile` would find the article absent
+    /// from the server's unread set and mark it read on arrival, and
+    /// `existingIDs(among:)` would never match, so every body would re-download
+    /// on every sync forever. `discardedIDs` wouldn't fire either — it counts
+    /// ids-endpoint strings that fail `Int64()`, so a contents-endpoint
+    /// off-spelling never reaches it.
+    ///
+    /// No shipping server mints one (FreshRSS `dec2hex`, Miniflux `%016x` and
+    /// CommaFeed `String.format("%016x", …)` are all canonical), which is why
+    /// this survived as a note through two audits. Round-tripping through the
+    /// decimal form costs two lines and removes the class.
     static func canonical(_ id: String) -> String? {
-        id.hasPrefix(longPrefix) ? id : long(fromDecimal: id)
+        guard id.hasPrefix(longPrefix) else { return long(fromDecimal: id) }
+        guard let decimal = decimal(fromLong: id) else { return nil }
+        return long(fromDecimal: decimal)
     }
 }

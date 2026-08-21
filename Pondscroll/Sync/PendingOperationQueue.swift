@@ -69,9 +69,18 @@ actor PendingOperationQueue {
     ///
     /// Returns the cutoff that was queued, or nil when the scope had nothing
     /// unread and no operation was made.
+    /// **Never later than now, either.** The cutoff comes from a single row —
+    /// `newestCrawledAt` sorts descending and fetches one — so whatever the
+    /// newest unread article claims becomes the bound for the entire scope, and
+    /// it goes to the server as a `ts` that marks everything older read on every
+    /// device. `Article.crawledAt` is bounded where it is stored, and this
+    /// bounds it again where it is used: the store is durable, so a row written
+    /// by an older build carries its value forward regardless of what the
+    /// mapping does now.
     @discardableResult
     func markAllRead(in scope: ArticleQuery.Scope) async throws -> Date? {
-        guard let cutoff = try await articles.newestCrawledAt(inScope: scope) else { return nil }
+        guard let newest = try await articles.newestCrawledAt(inScope: scope) else { return nil }
+        let cutoff = min(newest, now())
 
         // Local and remote have to agree on which articles this covers, so both
         // sides work from the same scope — no search text, no limit. The server
