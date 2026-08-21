@@ -191,6 +191,46 @@ struct FeedStoreTests {
         #expect(try await store.unreadCounts().total == 1)
     }
 
+    @Test("An empty subscription list is refused, not applied")
+    func emptySubscriptionListIsRefused() async throws {
+        // The one response shape that would otherwise name no feed and so delete
+        // every one of them, taking the whole article cache with it. A server
+        // answering `200 {"subscriptions":[]}` is likelier to be failing than to
+        // be reporting an empty account.
+        let store = try makeTestStore()
+        try await store.replaceCategories(from: [Sample.folder("News")])
+        try await store.replaceFeeds(from: [
+            Sample.subscription(id: "feed/2", categoryID: "user/-/label/News"),
+            Sample.subscription(id: "feed/3"),
+        ])
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), feedID: "feed/2"),
+            Sample.item(id: Sample.itemID(2), feedID: "feed/3"),
+        ])
+
+        try await store.replaceFeeds(from: [])
+
+        #expect(try await store.feeds().map(\.id) == ["feed/2", "feed/3"])
+        #expect(try await store.articles(matching: ArticleQuery(readFilter: .all)).count == 2)
+        #expect(try await store.unreadCounts().total == 2)
+    }
+
+    @Test("A non-empty list still removes the feeds it leaves out")
+    func guardDoesNotBlockARealUnsubscribe() async throws {
+        // The empty-list guard is deliberately not a ratio guard: dropping all
+        // but one of three feeds is a real unsubscribe and has to go through.
+        let store = try makeTestStore()
+        try await store.replaceFeeds(from: [
+            Sample.subscription(id: "feed/2"),
+            Sample.subscription(id: "feed/3"),
+            Sample.subscription(id: "feed/4"),
+        ])
+
+        try await store.replaceFeeds(from: [Sample.subscription(id: "feed/4")])
+
+        #expect(try await store.feeds().map(\.id) == ["feed/4"])
+    }
+
     @Test("The recorded subscription/list payload maps its three feeds")
     func liveFixtureMapsFeeds() async throws {
         let store = try makeTestStore()

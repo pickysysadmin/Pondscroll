@@ -372,6 +372,22 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
     }
 
     func replaceFeeds(from subscriptions: [SubscriptionDTO]) throws {
+        // A server answering `200 {"subscriptions":[]}` is far likelier to be
+        // failing than to be reporting a genuinely empty account, and believing
+        // it costs the whole cache: every feed here is unnamed by that list, and
+        // each deletion cascades to its articles below — bodies, extractions,
+        // summaries and reading positions with them. An account that really has
+        // no feeds has nothing to reconcile either way, so the only user this
+        // costs is one who unsubscribes from their *last* feed: they keep stale
+        // rows until they subscribe again, and the next non-empty list clears
+        // them. NetNewsWire guards its equivalent the same way, for the same
+        // reason.
+        //
+        // A *partially* truncated list still gets through. Refusing that needs a
+        // confirmation Pondscroll has nowhere to put, and refusing it silently
+        // would strand a real unsubscribe forever.
+        guard !subscriptions.isEmpty else { return }
+
         var known = Dictionary(
             try modelContext.fetch(FetchDescriptor<Feed>()).map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }

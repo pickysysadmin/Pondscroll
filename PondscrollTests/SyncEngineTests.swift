@@ -109,6 +109,30 @@ struct SyncEngineTests {
         #expect(feeds.first?.categoryID == StreamID.category("Technology").rawValue)
     }
 
+    @Test("An empty subscription list leaves the whole tree alone")
+    func emptySubscriptionListSkipsTheTree() async throws {
+        // `replaceFeeds` refuses the empty list on its own, but the categories
+        // have to be skipped with it: replacing those alone would delete the
+        // folder and leave the surviving feed pointing at a `categoryID` nothing
+        // refreshes, which is the same as hiding it from Pane 1.
+        let rig = try Rig()
+        try await rig.store.replaceCategories(from: [Sample.folder("Technology")])
+        try await rig.store.replaceFeeds(from: [
+            Sample.subscription(id: "feed/2", categoryID: StreamID.category("Technology").rawValue)
+        ])
+        try await seed(rig.store, 1)
+
+        rig.api.tagsResult = []
+        rig.api.subscriptionsResult = []
+        rig.api.unreadIDsResult = []
+
+        _ = try await rig.engine.sync()
+
+        #expect(try await rig.store.categories().map(\.id) == [StreamID.category("Technology").rawValue])
+        #expect(try await rig.store.feeds().map(\.id) == ["feed/2"])
+        #expect(try await rig.store.articles(matching: ArticleQuery(readFilter: .all)).count == 1)
+    }
+
     // MARK: - The additive diff
 
     @Test("Bodies are fetched only for ids the store doesn't have")

@@ -154,9 +154,22 @@ actor SyncEngine {
     /// takes its articles with it. That's what makes the order load-bearing:
     /// run them the other way round and every feed briefly points at a
     /// `categoryID` that no longer exists.
+    ///
+    /// The one thing they don't replace with is *nothing* — see the guard below.
     private func pullFeedTree() async throws {
-        try await feeds.replaceCategories(from: api.tags())
-        try await feeds.replaceFeeds(from: api.subscriptions())
+        let tags = try await api.tags()
+        let subscriptions = try await api.subscriptions()
+
+        // `replaceFeeds` refuses an empty list outright — see there for why. It
+        // has to be the whole tree or none of it: applying the tags alone would
+        // delete every folder and leave the surviving feeds pointing at
+        // `categoryID`s that nothing refreshes, and the sidebar files a feed
+        // under its category or nowhere. Those feeds would vanish from Pane 1
+        // while still sitting in the store.
+        guard !subscriptions.isEmpty else { return }
+
+        try await feeds.replaceCategories(from: tags)
+        try await feeds.replaceFeeds(from: subscriptions)
     }
 
     /// The authoritative unread set.

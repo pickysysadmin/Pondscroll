@@ -134,6 +134,11 @@ nonisolated protocol FeedStore: Sendable {
     /// Makes the local feed list match `subscription/list`, carrying across the
     /// downloaded favicon. Articles belonging to a feed that's gone are deleted
     /// with it, so the cache can't accumulate rows nothing can reach.
+    ///
+    /// An **empty** list is refused rather than applied: it would name no feed
+    /// and so delete every one of them, articles included, on the word of a
+    /// server that is likelier to be failing than to be reporting an empty
+    /// account.
     func replaceFeeds(from subscriptions: [SubscriptionDTO]) async throws
 
     /// Pane 1's disclosure state.
