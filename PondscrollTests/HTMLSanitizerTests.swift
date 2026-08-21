@@ -61,20 +61,61 @@ struct HTMLSanitizerTests {
         #expect(clean.contains("src=\"https://www.youtube.com/embed/abc123\""))
         #expect(clean.contains("width=\"560\""))
         #expect(clean.contains("allowfullscreen"), "a bare attribute survives without a value")
+        #expect(clean.contains("sandbox=\"allow-same-origin\""), "sandboxed, and still an embed")
         #expect(clean.contains("<figcaption>The clip</figcaption>"))
     }
 
     @Test("An iframe cannot bring its own document or its own name")
     func sanitizeNarrowsIframes() {
         let clean = HTMLSanitizer.sanitize("""
-            <iframe name="sink" srcdoc="<p>mine</p>" sandbox="allow-forms" \
+            <iframe name="sink" srcdoc="<p>mine</p>" \
             src="https://player.example/embed"></iframe>
             """)
 
         #expect(clean.contains("src=\"https://player.example/embed\""))
         #expect(!clean.contains("srcdoc"))
-        #expect(!clean.contains("sandbox"))
         #expect(!clean.contains("name="))
+    }
+
+    @Test("Every surviving iframe carries a sandbox, whatever the body said")
+    func sanitizeForcesIframeSandbox() {
+        // The regression this closes: FreshRSS forces
+        // `allow-scripts allow-same-origin` onto every frame it relays, and an
+        // allow-list that didn't name `sandbox` dropped it — the filter's
+        // output was more permissive than its input.
+        let relayed = HTMLSanitizer.sanitize("""
+            <iframe src="https://www.youtube.com/embed/abc123" \
+            sandbox="allow-scripts allow-same-origin"></iframe>
+            """)
+        #expect(relayed.contains("sandbox=\"allow-same-origin\""))
+        #expect(!relayed.contains("allow-scripts"), "the one keyword that makes same-origin an escape")
+
+        // Nothing upstream: the floor applies anyway.
+        let bare = HTMLSanitizer.sanitize(#"<iframe src="https://player.example/embed"></iframe>"#)
+        #expect(bare.contains("sandbox=\"allow-same-origin\""))
+
+        // A body cannot widen the frame by asking.
+        let asking = HTMLSanitizer.sanitize("""
+            <iframe src="https://player.example/embed" \
+            sandbox="allow-popups allow-top-navigation allow-forms allow-modals"></iframe>
+            """)
+        #expect(asking.contains("sandbox=\"\""), "no keyword it asked for is on the floor")
+        #expect(!asking.contains("allow-popups"))
+        #expect(!asking.contains("allow-top-navigation"))
+    }
+
+    @Test("A body that asked for a tighter frame than the floor keeps it")
+    func sanitizeKeepsTighterIframeSandbox() {
+        // Intersection, not replacement: `sandbox=""` is every restriction at
+        // once, and so is the bare attribute.
+        for source in [
+            #"<iframe src="https://player.example/e" sandbox=""></iframe>"#,
+            #"<iframe src="https://player.example/e" sandbox></iframe>"#
+        ] {
+            let clean = HTMLSanitizer.sanitize(source)
+            #expect(clean.contains("sandbox=\"\""))
+            #expect(!clean.contains("allow-same-origin"), "the floor never loosens what the body tightened")
+        }
     }
 
     // MARK: - Ordinary articles

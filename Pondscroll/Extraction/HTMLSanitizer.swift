@@ -92,6 +92,8 @@ nonisolated enum HTMLSanitizer {
         "video": ["src", "poster", "controls", "width", "height", "preload", "loop", "muted", "playsinline"],
         "audio": ["src", "controls", "preload", "loop", "muted"],
         "track": ["src", "kind", "srclang", "label", "default"],
+        // `sandbox` is deliberately absent: it is not passed through but
+        // *forced*, by `forcedSandbox`, so a body cannot widen it by naming it.
         "iframe": [
             "src", "width", "height", "allow", "allowfullscreen",
             "loading", "referrerpolicy", "frameborder", "scrolling"
@@ -105,6 +107,33 @@ nonisolated enum HTMLSanitizer {
         "del": ["datetime"], "ins": ["datetime"],
         "q": ["cite"], "blockquote": ["cite"]
     ]
+
+    /// The keywords a surviving `iframe`'s forced `sandbox` may name.
+    ///
+    /// **Every `iframe` is emitted with a `sandbox`, whatever the body said.**
+    /// FreshRSS forces `allow-scripts allow-same-origin` onto every frame it
+    /// relays — it is upstream SimplePie's own default, so any SimplePie-based
+    /// relay does — and an allow-list that named the element's attributes
+    /// without naming that one dropped it, leaving this filter's output
+    /// strictly more permissive than its input. Re-admitting the attribute
+    /// would fix that case and only that case: the premise of this file is that
+    /// upstream sanitization is someone else's allow-list, and that applies to
+    /// the sandbox exactly as much as to the element list.
+    ///
+    /// A publisher-supplied `sandbox` is *intersected* with this set rather
+    /// than replaced by it, so a body that asked for a tighter frame than the
+    /// app's own floor keeps it — `sandbox=""`, the maximal restriction, stays
+    /// maximal. The result is never looser than either input.
+    ///
+    /// `allow-same-origin` and nothing else: the frame keeps its own origin, so
+    /// an ordinary embed still reaches its own cookies and storage, while the
+    /// sandboxed-navigation flag closes `target="_blank"` and top-frame
+    /// navigation out of a subframe — the two capabilities the navigation
+    /// policy still hands a subframe (`ArticleWebView.route`). `allow-scripts`
+    /// is withheld: content JavaScript is off in the reader anyway, so the
+    /// frame loses nothing it had, and the flag would be the one keyword that
+    /// makes `allow-same-origin` an escape hatch rather than a convenience.
+    private static let allowedSandboxTokens: Set<String> = ["allow-same-origin"]
 
     /// Attributes carrying a URL, which get the scheme check rather than being
     /// passed through on the strength of their name.
@@ -220,8 +249,25 @@ nonisolated enum HTMLSanitizer {
             out.append(" \(attribute.name)")
             if let value { out.append("=\"\(escapedAttribute(value))\"") }
         }
+        if name == "iframe" {
+            out.append(" sandbox=\"\(forcedSandbox(given: attributes))\"")
+        }
         out.append(voidElements.contains(name) ? " />" : ">")
         return afterAttributes
+    }
+
+    /// The `sandbox` value a surviving `iframe` is emitted with: this file's
+    /// own floor, narrowed by whatever the body asked for.
+    ///
+    /// A bare `sandbox` — and an empty one — is every restriction at once and
+    /// survives as the empty value it is. An absent one gets the floor.
+    private static func forcedSandbox(given attributes: [Attribute]) -> String {
+        guard let supplied = attributes.first(where: { $0.name == "sandbox" }) else {
+            return allowedSandboxTokens.sorted().joined(separator: " ")
+        }
+        guard let value = supplied.value else { return "" }
+        let asked = value.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        return allowedSandboxTokens.intersection(asked).sorted().joined(separator: " ")
     }
 
     /// Runs to this element's own closing tag, so the text between is dropped
