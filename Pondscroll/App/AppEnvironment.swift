@@ -88,6 +88,48 @@ nonisolated enum SyncState: Equatable {
     static let markedReadNoticeThreshold = 20
 }
 
+/// How far a Clear Cache has got.
+///
+/// Split into stages rather than a bare `isBusy` because the stages differ in
+/// what they have already destroyed. `pushing` has deleted nothing and can be
+/// abandoned safely; `resyncing` runs against an already-empty store and is
+/// only a refresh. Those two facts are what the failure messages below have to
+/// tell apart, and what decides whether another writer is allowed near the
+/// store — see `isPurging`.
+nonisolated enum CacheClearState: Equatable {
+    case idle
+    /// Sending queued read/unread changes to the server. Nothing is deleted at
+    /// this stage, and nothing will be if it fails.
+    case pushing
+    /// Emptying the store.
+    case clearing
+    /// The cache is gone; the rebuild from the server is running.
+    case resyncing
+    case failed(String)
+    case finished
+
+    /// The window in which the store must have exactly one writer: the queue
+    /// drain and the delete. The rebuild afterwards is an ordinary refresh and
+    /// is deliberately *not* covered — the clear drives that refresh itself,
+    /// and blocking it here would deadlock the last stage against its own
+    /// guard.
+    var isPurging: Bool { self == .pushing || self == .clearing }
+
+    /// The whole run, rebuild included. What the button disables on.
+    var isRunning: Bool { isPurging || self == .resyncing }
+
+    var message: String? {
+        switch self {
+        case .idle: nil
+        case .pushing: "Sending unsent changes…"
+        case .clearing: "Clearing the cache…"
+        case .resyncing: "Downloading everything again…"
+        case .failed(let text): text
+        case .finished: "Cache cleared and rebuilt from the server."
+        }
+    }
+}
+
 /// Everything the app builds once at launch and hands down the view tree.
 ///
 /// This is where Chunks 1–3 finally get wired together: one `ModelContainer`,
@@ -184,6 +226,10 @@ final class AppEnvironment {
     /// the reader: Pane 3 holds an article snapshot rather than reading the
     /// store, so nothing else would tell it that the article is gone.
     private(set) var cacheGeneration = 0
+
+    /// How far the Clear Cache control has got, and what to say about it.
+    /// `.idle` between runs; the Settings section renders `message`.
+    private(set) var cacheClearState: CacheClearState = .idle
 
     /// True until an account exists. The sign-in sheet is modal on this.
     var needsAccount: Bool { credentials == nil }
@@ -576,6 +622,97 @@ final class AppEnvironment {
         await purgeCachedData()
     }
 
+    /// Empties the cache and rebuilds it from the server, keeping the account.
+    ///
+    /// The end state is the one removing and re-adding the account produces —
+    /// every article, feed, folder, extraction, summary and icon re-downloaded
+    /// — without the credential dance, and without the one thing that removal
+    /// gets wrong. Removal takes unsent read/unread changes with it. This
+    /// pushes them first and **stops if they can't be sent**: the queue rows
+    /// are still in the store when it returns, so a clear attempted offline
+    /// costs nothing and can be retried.
+    ///
+    /// No sync-engine change is needed for the rebuild. `SyncEngine.sync()`
+    /// holds no cursor and no watermark — it pulls the tree, then fetches
+    /// bodies for whatever `existingIDs` doesn't return — so against an empty
+    /// store an ordinary refresh *is* a full download. That is also why the
+    /// user is not asked to relaunch: the app repopulates in place.
+    ///
+    /// What does not come back: read articles the retention window no longer
+    /// covers, and any article the server itself has since dropped. Both are
+    /// true of removing the account as well; the confirmation text says so.
+    func clearCache() async {
+        guard !cacheClearState.isRunning else { return }
+        guard let credentials else {
+            cacheClearState = .failed("There is no account to rebuild the cache from.")
+            return
+        }
+        guard let client = try? GReaderClient(credentials: credentials, session: session) else {
+            cacheClearState = .failed("The account's server address can't be used.")
+            return
+        }
+
+        // Stopped and *waited for*, for the reason `signOut` gives: the sync in
+        // flight holds its own reference to the store and would write rows back
+        // after the delete. Safe to call here for the reason `stopSync`
+        // documents — this is driven from Settings and is not reachable from
+        // inside `performRefresh`.
+        await stopSync()
+
+        cacheClearState = .pushing
+        let push = await queue.drain(pushingTo: client)
+        if let failure = push.failure {
+            // The abort the user chose. Nothing has been deleted and the
+            // unpushed operations are still rows in the store, so this is a
+            // postponement rather than a loss — which is what the wording has
+            // to convey, or it reads as the clear having half happened.
+            let count = push.remaining
+            let noun = count == 1 ? "change" : "changes"
+            cacheClearState = .failed(
+                "\(count) unsent \(noun) couldn't reach the server, so nothing was cleared — "
+                    + "clearing now would throw them away. Try again once the server is reachable. "
+                    + "(\(failure))"
+            )
+            return
+        }
+
+        cacheClearState = .clearing
+        let purgeFailure = await purgeCachedData()
+        // Written back after a failed delete as well as a successful one.
+        // `purgeCachedData` forgets which account the cache belonged to because
+        // its other two callers are removing that account; this one keeps it.
+        // Left missing, the next sign-in with these same credentials reads an
+        // absent owner as a *different* account — see `isDifferentAccount` —
+        // and purges the cache this method has just rebuilt.
+        //
+        // Conditional on the account still being the one this run started
+        // against. Settings leaves Remove Account tappable during the rebuild
+        // stage, and a sign-out landing in one of the suspensions above would
+        // otherwise have this stamp a marker naming an account that no longer
+        // exists, for a cache that no longer exists either.
+        if self.credentials == credentials {
+            defaults.set(Self.owner(of: credentials), forKey: Self.cacheOwnerDefaultsKey)
+        }
+        if let purgeFailure {
+            cacheClearState = .failed(purgeFailure)
+            return
+        }
+
+        cacheClearState = .resyncing
+        await refresh(userInitiated: true)
+        // The rebuild's own verdict, not an assumption. `refresh` swallows a
+        // failed pull into `syncState`, and reporting `finished` over top of it
+        // would tell the user the cache was rebuilt when it is still empty.
+        if case .failed(let message) = syncState {
+            cacheClearState = .failed(
+                "The cache was cleared, but the download didn't finish. "
+                    + "Pull to refresh to try again. (\(message))"
+            )
+        } else {
+            cacheClearState = .finished
+        }
+    }
+
     /// Empties the cache and everything derived from it.
     ///
     /// The store is the bulk of it: articles carry their extracted full text and
@@ -583,7 +720,12 @@ final class AppEnvironment {
     /// with the rows. What's left is the state held outside the store — the
     /// favicon loader's per-launch lists, the last-synced stamp, and the two
     /// panes that are already showing what has just been deleted.
-    private func purgeCachedData() async {
+    /// Returns why the delete failed, or nil. `signOut` and `signIn` ignore it —
+    /// both are already reporting through `syncState`, which this sets — but a
+    /// cache clear has to know, because it is about to claim the rebuild that
+    /// follows started from an empty store.
+    @discardableResult
+    private func purgeCachedData() async -> String? {
         var failure: String?
         do {
             try await store.deleteEverything()
@@ -606,6 +748,7 @@ final class AppEnvironment {
         await articleList.load()
         // Pane 3 is a view on `path`, which `RootView` pops on this change.
         cacheGeneration += 1
+        return failure
     }
 
     /// Builds the client and the sync engine for a set of credentials.
@@ -639,6 +782,14 @@ final class AppEnvironment {
     /// A second caller joins the run already in flight rather than starting an
     /// interleaved one: two pull-to-refreshes are two writers against one store.
     func refresh(userInitiated: Bool) async {
+        // A cache clear is draining the queue or emptying the store, and both
+        // need to be the only writer. Returning rather than joining is the
+        // right answer twice over: there is no sync in flight to join, and the
+        // rebuild this caller wants is already queued behind the purge.
+        //
+        // `isPurging`, not `isRunning` — the clear's own last stage calls this
+        // method, and guarding on the whole run would have it wait for itself.
+        if cacheClearState.isPurging { return }
         if let syncTask {
             // Joining skips `performRefresh`, and with it the only thing
             // `userInitiated` controls — so it happens here or not at all. A

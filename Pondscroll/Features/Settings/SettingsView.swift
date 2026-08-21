@@ -27,6 +27,9 @@ struct SettingsView: View {
     /// Deleting the cache is not undoable, so it goes through an alert that
     /// names what goes.
     @State private var isConfirmingRemoval = false
+    /// Clearing the cache is not undoable either — the download it replaces the
+    /// cache with may not return read articles that have aged out of retention.
+    @State private var isConfirmingCacheClear = false
 
     /// Typed key, never a loaded one. **Nothing here ever reads a stored key
     /// back out** — the row binds to `hasStoredKey`, which asks the Keychain
@@ -83,6 +86,14 @@ struct SettingsView: View {
         } message: {
             Text("Every cached article, feed and folder is deleted from this device, along with downloaded full text, saved summaries and any read or unread change still waiting to be sent to the server. Nothing on the server changes.")
         }
+        .alert("Clear the cache?", isPresented: $isConfirmingCacheClear) {
+            Button("Clear Cache", role: .destructive) {
+                Task { await environment.clearCache() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Everything cached on this device is deleted and downloaded again from the server — articles, feeds, folders, icons, downloaded full text and saved summaries. Your account stays signed in. Any read or unread change still waiting to be sent is sent first; if it can't be sent, nothing is cleared. Read articles older than your Keep Read Items setting will not come back.")
+        }
         // Nothing is pruned by picking a value; this only tells the pruner which
         // one the next prune should use. See `AppEnvironment.applyRetention`.
         .onChange(of: settings.retentionPolicy) { environment.applyRetention() }
@@ -122,6 +133,12 @@ struct SettingsView: View {
                 Button("Remove Account", role: .destructive) {
                     isConfirmingRemoval = true
                 }
+                // A cache clear is a delete followed by a download from this
+                // account's server. Removing the account underneath it leaves
+                // the run with nothing to rebuild from, and the confirmation
+                // it just showed would have described a purge that had already
+                // happened.
+                .disabled(environment.cacheClearState.isRunning)
                 .accessibilityIdentifier("settings.account.remove")
             }
         } header: {
@@ -284,6 +301,33 @@ struct SettingsView: View {
                 }
             }
             .accessibilityIdentifier("settings.cache.retention")
+
+            // The proportionate purge. Before this, the only way to drop a
+            // cached body was to remove the account — which also takes the
+            // credentials, the unsent read state and every other account-scoped
+            // thing with it. This lands on the same end state and keeps the
+            // account.
+            Button("Clear Cache", role: .destructive) {
+                isConfirmingCacheClear = true
+            }
+            .disabled(environment.cacheClearState.isRunning)
+            .accessibilityIdentifier("settings.cache.clear")
+
+            if let message = environment.cacheClearState.message {
+                // In-line rather than modal: the rebuild is a full download and
+                // the rest of the app stays usable while it runs, repopulating
+                // as the sync writes. Same shape as the Full Text section's
+                // status line above.
+                HStack(spacing: Spacing.small) {
+                    if environment.cacheClearState.isRunning {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text(message)
+                        .font(Typography.syncStatus)
+                        .foregroundStyle(Palette.secondaryText)
+                }
+                .accessibilityIdentifier("settings.cache.clear.status")
+            }
         } header: {
             Text("Cache")
         } footer: {

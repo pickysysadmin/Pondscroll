@@ -200,6 +200,11 @@ nonisolated final class LaunchTests: XCTestCase {
             "Settings offers no sign-in row on a launch with no account"
         )
         XCTAssertTrue(scrollTo("settings.cache.retention", in: app), "The retention picker never appeared")
+        // Issue #56's control, in the same section. Present on a launch with no
+        // account because it is what the cache — which outlives the account —
+        // is cleared with; `clearCache` refuses without one rather than the row
+        // disappearing.
+        XCTAssertTrue(scrollTo("settings.cache.clear", in: app), "The Clear Cache button never appeared")
         XCTAssertTrue(scrollTo("settings.icloud.toggle", in: app), "The iCloud toggle never appeared")
     }
 
