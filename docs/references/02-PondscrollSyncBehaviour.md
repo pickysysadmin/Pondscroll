@@ -148,6 +148,12 @@ together.
 9. **The drain stops at the first failure rather than skipping past it.** Mark-all-as-read
    followed by un-reading one article means something different from the reverse, and the server
    cannot reconstruct the intent.
+10. **Read-by-absence reports, it does not ask.** A user marking a scope read gets a
+   destructive-role confirmation naming the count; `reconcile` performs the same bulk transition
+   with no prompt and no cap, because a sync is reporting a read that already happened on another
+   device rather than issuing one. The count is surfaced instead: `report.markedRead` becomes a
+   `SyncState.notice` past `SyncState.markedReadNoticeThreshold`, so a sync that marks 400 read
+   does not look like a sync that marks none (#54).
 
 ---
 

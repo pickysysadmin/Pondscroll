@@ -174,6 +174,61 @@ struct AppShellTests {
         #expect(SyncState.afterSuccessfulPull(report).message?.contains("nope") == true)
     }
 
+    // MARK: Read-by-absence (#54)
+
+    @Test("A large read-by-absence sync says so")
+    func largeMarkedReadIsSurfaced() {
+        // The sync was correct to perform — the user read those elsewhere — so
+        // this reports rather than asks. What it buys is the ability to tell a
+        // big legitimate sync from a big wrong one.
+        var report = SyncReport()
+        report.markedRead = 400
+        let state = SyncState.afterSuccessfulPull(report)
+        #expect(state == .notice("400 articles were marked read on another device."))
+    }
+
+    @Test("The ordinary trickle of reading elsewhere is silent")
+    func smallMarkedReadStaysIdle() {
+        var report = SyncReport()
+        report.markedRead = SyncState.markedReadNoticeThreshold - 1
+        #expect(SyncState.afterSuccessfulPull(report) == .idle)
+    }
+
+    @Test("Every warning outranks the read-by-absence notice")
+    func warningsOutrankTheNotice() {
+        // Nothing in the notice is a problem, and one banner line has to carry
+        // the ones that are.
+        var truncated = SyncReport()
+        truncated.markedRead = 400
+        truncated.isTruncated = true
+        #expect(
+            SyncState.afterSuccessfulPull(truncated).message?
+                .contains(String(GReaderClient.maxUnreadIDs)) == true
+        )
+
+        var discarded = SyncReport()
+        discarded.markedRead = 400
+        discarded.discardedIDs = 3
+        #expect(SyncState.afterSuccessfulPull(discarded).message?.contains("couldn't read") == true)
+
+        var refused = SyncReport()
+        refused.markedRead = 400
+        refused.pushFailure = "nope"
+        #expect(SyncState.afterSuccessfulPull(refused).message?.contains("nope") == true)
+    }
+
+    @Test("The notice is not an error")
+    func noticeIsNotAnError() {
+        // The sidebar picks its icon by comparing against `.failed`, so a
+        // notice that ever equalled one would draw the warning triangle.
+        var report = SyncReport()
+        report.markedRead = 400
+        let state = SyncState.afterSuccessfulPull(report)
+        let message = state.message ?? ""
+        #expect(state != .failed(message))
+        #expect(state != .warning(message))
+    }
+
     // MARK: Status line
 
     @Test("Syncing beats everything else on the status line")

@@ -21,13 +21,18 @@ nonisolated enum SyncState: Equatable {
     /// server refused, or a unread list that hit the ceiling. Non-blocking by
     /// design: offline is the normal state for a reader.
     case warning(String)
+    /// The pull succeeded and did something big but correct, and the user is
+    /// told so they can tell a large legitimate sync from a large wrong one.
+    /// Ranks below every `warning`: nothing here is a problem, and a real
+    /// problem must not be pushed off the one banner line by a notice.
+    case notice(String)
 
     var isSyncing: Bool { self == .syncing }
 
     var message: String? {
         switch self {
         case .idle, .syncing: nil
-        case .failed(let text), .warning(let text): text
+        case .failed(let text), .warning(let text), .notice(let text): text
         }
     }
 
@@ -62,8 +67,25 @@ nonisolated enum SyncState: Equatable {
         if discarded > 0 {
             return .warning("Your server sent \(discarded) \(noun) Pondscroll couldn't read.")
         }
+        // Read-by-absence, reported rather than asked about. `reconcile` marks
+        // read whatever the server's unread list left out, which on a server
+        // that read a lot elsewhere is the same bulk transition the mark-all
+        // button guards with a destructive-role dialog — but a sync is
+        // reporting what already happened on another device, not taking an
+        // action, so it does not ask. What it owes the user is visibility: a
+        // sync that marks 400 read must not look like one that marks none.
+        if report.markedRead >= markedReadNoticeThreshold {
+            return .notice("\(report.markedRead) articles were marked read on another device.")
+        }
         return .idle
     }
+
+    /// Where read-by-absence stops being routine. Below this it is the ordinary
+    /// trickle of reading a few articles on a phone, and a banner on every sync
+    /// would train the user to ignore the banner — which is the one that also
+    /// carries push failures and truncation. Above it, the count is worth a
+    /// line of secondary text.
+    static let markedReadNoticeThreshold = 20
 }
 
 /// Everything the app builds once at launch and hands down the view tree.

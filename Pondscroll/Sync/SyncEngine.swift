@@ -298,6 +298,13 @@ actor SyncEngine {
         // set picks it up.
         guard !pull.isTruncated else { return }
 
+        // Uncapped on purpose. A user asking for the same transition gets a
+        // destructive-role dialog naming the count; a sync gets no prompt,
+        // because a sync is not a command — it is the definition of syncing a
+        // read state, and reading is what the other device already did. A
+        // proportional cap would interrogate someone who cleared 200 articles
+        // on their phone. The count is reported instead: `report.markedRead`
+        // reaches the sidebar through `SyncState.afterSuccessfulPull`.
         let toMarkRead = localUnread.subtracting(serverIDs).subtracting(excluded)
         if !toMarkRead.isEmpty {
             try await articles.setRead(Array(toMarkRead), true)
