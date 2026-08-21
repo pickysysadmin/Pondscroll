@@ -246,13 +246,45 @@ struct HTMLSanitizerTests {
             "&#x6a;avascript:alert(1)",
             "java\tscript:alert(1)",
             "java\nscript:alert(1)",
-            " javascript:alert(1)"
+            " javascript:alert(1)",
+            // WHATWG's numeric character reference end state decodes these
+            // too: the `;` is a parse error, not a requirement, and leading
+            // zeros are unlimited. Issue #52.
+            "java&#115cript:alert(1)",
+            "&#x6acript&#58alert(1)",
+            "&#0000000000106;avascript:alert(1)"
         ] {
             #expect(
                 HTMLSanitizer.sanitize("<a href=\"\(hidden)\">x</a>") == "<a>x</a>",
                 "\(hidden) should not survive"
             )
         }
+    }
+
+    @Test("A `data:` document cannot hide behind an unterminated numeric reference")
+    func sanitizeDecodesUnterminatedNumericReferences() {
+        // `data:` is deliberately absent from the allow-list: it is a document
+        // of the attacker's writing loaded in a view with no address bar. The
+        // decoder used to need a `;` within twelve characters, so both of
+        // these reached the renderer -- which decodes them regardless.
+        for hidden in [
+            "data&#58text/html,<h1>attacker</h1>",
+            "data&#0000000058;text/html,<h1>attacker</h1>"
+        ] {
+            let clean = HTMLSanitizer.sanitize("<iframe src=\"\(hidden)\"></iframe>")
+            #expect(!clean.contains("src="), "\(hidden) should not survive")
+            #expect(!clean.contains("attacker"))
+        }
+    }
+
+    @Test("Decoding leaves an ordinary URL alone")
+    func sanitizeKeepsUnentityURLsIntact() {
+        // The scan runs on every `&`, so the ampersands a query string is made
+        // of have to come out the far side unchanged.
+        let clean = HTMLSanitizer.sanitize(
+            "<a href=\"https://example.com/search?a=1&b=2&amp;c=3\">x</a>"
+        )
+        #expect(clean == "<a href=\"https://example.com/search?a=1&b=2&amp;c=3\">x</a>")
     }
 
     @Test("A srcset loses only the candidates that fail")

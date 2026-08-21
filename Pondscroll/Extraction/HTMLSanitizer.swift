@@ -390,30 +390,58 @@ nonisolated enum HTMLSanitizer {
 
     /// Enough of the entity table to keep a scheme from hiding in it: the
     /// numeric forms, and the named ones that spell a character a scheme needs.
+    ///
+    /// **A numeric reference is scanned, not searched for a `;`.** WHATWG's
+    /// *numeric character reference end state* decodes `&#58` and `&#0000000058`
+    /// alike -- the terminating semicolon is a parse error, not a requirement,
+    /// and there is no digit limit. The "consumed as part of an attribute"
+    /// exception that would excuse a stricter reading belongs to the *named
+    /// character reference state* and doesn't reach the numeric forms at all.
+    /// A decoder narrower than the parser it defends against is a bypass
+    /// waiting for the next scheme added to `allowedSchemes`.
     private static func decodedEntities(in value: String) -> String {
         guard value.contains("&") else { return value }
         var out = ""
         let end = value.endIndex
         var i = value.startIndex
+
         while i < end {
-            guard value[i] == "&", let semicolon = index(of: ";", in: value, from: i, within: 12) else {
+            guard value[i] == "&" else {
                 out.append(value[i])
                 i = value.index(after: i)
                 continue
             }
-            let body = value[value.index(after: i)..<semicolon].lowercased()
-            if body.hasPrefix("#x"), let scalar = scalar(String(body.dropFirst(2)), radix: 16) {
-                out.append(scalar)
-            } else if body.hasPrefix("#"), let scalar = scalar(String(body.dropFirst()), radix: 10) {
-                out.append(scalar)
-            } else if let named = namedEntities[body] {
+
+            var cursor = value.index(after: i)
+            if cursor < end, value[cursor] == "#" {
+                cursor = value.index(after: cursor)
+                var radix = 10
+                if cursor < end, value[cursor] == "x" || value[cursor] == "X" {
+                    radix = 16
+                    cursor = value.index(after: cursor)
+                }
+                let digitStart = cursor
+                while cursor < end, value[cursor].isHexDigit,
+                      radix == 16 || value[cursor].isNumber {
+                    cursor = value.index(after: cursor)
+                }
+                if digitStart < cursor,
+                   let scalar = scalar(String(value[digitStart..<cursor]), radix: radix) {
+                    out.append(scalar)
+                    // An unterminated reference ends at its last digit; a
+                    // terminated one swallows its `;`.
+                    i = (cursor < end && value[cursor] == ";") ? value.index(after: cursor) : cursor
+                    continue
+                }
+            } else if let semicolon = index(of: ";", in: value, from: i, within: 12),
+                      let named = namedEntities[String(value[value.index(after: i)..<semicolon]).lowercased()] {
                 out.append(named)
-            } else {
-                out.append(value[i])
-                i = value.index(after: i)
+                i = value.index(after: semicolon)
                 continue
             }
-            i = value.index(after: semicolon)
+
+            out.append(value[i])
+            i = value.index(after: i)
         }
         return out
     }
