@@ -150,14 +150,12 @@ struct GReaderClientTests {
         installRoutes([
             "subscription/list": .ok(Fixture.data("subscription-list")),
             "tag/list": .ok(Fixture.data("tag-list")),
-            "unread-count": .ok(Fixture.data("unread-count")),
         ])
         let client = try makeClient()
 
         async let subscriptions = client.subscriptions()
         async let tags = client.tags()
-        async let counts = client.unreadCounts()
-        _ = try await (subscriptions, tags, counts)
+        _ = try await (subscriptions, tags)
 
         #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("ClientLogin") }.count == 1)
     }

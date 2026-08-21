@@ -21,7 +21,6 @@ nonisolated final class MockGReaderAPI: GReaderAPI, @unchecked Sendable {
         case userInfo
         case subscriptions
         case tags
-        case unreadCounts
         case itemIDs(stream: String, continuation: String?)
         /// `excluding` and `newerThan` are both recorded because the two pulls
         /// are told apart by them: the unread pull excludes `read` and must never
@@ -95,11 +94,6 @@ nonisolated final class MockGReaderAPI: GReaderAPI, @unchecked Sendable {
         record(.tags)
         if let tagsError { throw tagsError }
         return tagsResult
-    }
-
-    func unreadCounts() async throws -> UnreadCountsDTO {
-        record(.unreadCounts)
-        return UnreadCountsDTO(max: 1000, counts: [])
     }
 
     func itemIDs(

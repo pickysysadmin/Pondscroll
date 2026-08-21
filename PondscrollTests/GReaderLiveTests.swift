@@ -38,7 +38,7 @@ struct GReaderLiveTests {
         #expect(!info.userId.isEmpty)
     }
 
-    @Test("Reads subscriptions, categories and counts")
+    @Test("Reads subscriptions and categories")
     func readsAccountShape() async throws {
         let client = try makeClient()
 
@@ -48,9 +48,6 @@ struct GReaderLiveTests {
 
         let categories = try await client.tags().filter(\.isCategory)
         #expect(!categories.isEmpty)
-
-        let counts = try await client.unreadCounts()
-        #expect(counts.readingListTotal != nil)
     }
 
     @Test("Pages unread ids and fetches their bodies")

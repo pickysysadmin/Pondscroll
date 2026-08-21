@@ -87,41 +87,6 @@ nonisolated struct TagDTO: Decodable, Sendable, Equatable {
     var name: String? { stream.categoryName }
 }
 
-// MARK: - unread-count
-
-nonisolated struct UnreadCountsDTO: Decodable, Sendable, Equatable {
-    /// The server's ceiling on counted items — anything at this value may be truncated.
-    let max: Int
-    let counts: [UnreadCountDTO]
-
-    /// Unread total across every subscription, per the reading-list pseudo-stream.
-    var readingListTotal: Int? {
-        counts.first { $0.id == StreamID.readingList.rawValue }?.count
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case max
-        case counts = "unreadcounts"
-    }
-}
-
-nonisolated struct UnreadCountDTO: Decodable, Sendable, Equatable {
-    /// A feed, category or state stream id.
-    let id: String
-    let count: Int
-    /// Microseconds since epoch, as a string because it overflows JS numbers.
-    let newestItemTimestampUsec: String?
-
-    var stream: StreamID { StreamID(id) }
-
-    var newestItemDate: Date? {
-        guard let usec = newestItemTimestampUsec, let value = Double(usec), value > 0 else {
-            return nil
-        }
-        return Date(timeIntervalSince1970: value / 1_000_000)
-    }
-}
-
 // MARK: - stream/items/ids
 
 nonisolated struct ItemIDsDTO: Decodable, Sendable, Equatable {

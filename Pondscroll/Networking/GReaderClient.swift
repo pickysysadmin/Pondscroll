@@ -47,7 +47,11 @@ nonisolated protocol GReaderAPI: Sendable {
     func userInfo() async throws -> UserInfoDTO
     func subscriptions() async throws -> [SubscriptionDTO]
     func tags() async throws -> [TagDTO]
-    func unreadCounts() async throws -> UnreadCountsDTO
+
+    // There is deliberately no `unread-count` call. The endpoint cannot stand
+    // in for an ids pull — one article read and one arriving leaves its total
+    // unchanged — so nothing here may be built on it. See the note on
+    // `SyncEngine.pullUnreadIDs`.
 
     /// One page of item ids. `nil` continuation means the first page.
     ///
@@ -339,11 +343,6 @@ actor GReaderClient: GReaderAPI {
     func tags() async throws -> [TagDTO] {
         let data = try await authenticatedData { _ in self.endpoint.get("tag/list") }
         return try decode(TagListDTO.self, from: data).tags
-    }
-
-    func unreadCounts() async throws -> UnreadCountsDTO {
-        let data = try await authenticatedData { _ in self.endpoint.get("unread-count") }
-        return try decode(UnreadCountsDTO.self, from: data)
     }
 
     /// `newerThan` is `ot`, and it is used by exactly one caller.

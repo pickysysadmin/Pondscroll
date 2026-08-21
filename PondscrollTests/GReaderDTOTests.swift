@@ -96,37 +96,6 @@ struct GReaderDTOTests {
         #expect(readingList.type == nil)
     }
 
-    // MARK: unread-count
-
-    @Test("Unread counts decode per feed, per category and in total")
-    func unreadCountsDecode() throws {
-        let counts = try decoder.decode(UnreadCountsDTO.self, from: Fixture.data("unread-count"))
-
-        #expect(counts.max == 44)
-        #expect(counts.readingListTotal == 44)
-
-        let arsCount = try #require(counts.counts.first { $0.id == "feed/2" })
-        #expect(arsCount.count == 20)
-
-        let categoryOne = try #require(counts.counts.first { $0.stream.categoryName == "Category 1" })
-        // Ars (20) plus Krebs (10) — categories carry their subtree's total.
-        #expect(categoryOne.count == 30)
-    }
-
-    @Test("Microsecond timestamps become dates, and zero becomes nil")
-    func timestampsDecode() throws {
-        let counts = try decoder.decode(UnreadCountsDTO.self, from: Fixture.data("unread-count"))
-
-        let ars = try #require(counts.counts.first { $0.id == "feed/2" })
-        let date = try #require(ars.newestItemDate)
-        #expect(abs(date.timeIntervalSince1970 - 1_785_885_330.656) < 0.01)
-
-        // An empty category reports "0", which is not the epoch — it's "never".
-        let empty = try #require(counts.counts.first { $0.stream.categoryName == "Category&3" })
-        #expect(empty.count == 0)
-        #expect(empty.newestItemDate == nil)
-    }
-
     // MARK: stream/items/ids
 
     @Test("An id page exposes its continuation")
