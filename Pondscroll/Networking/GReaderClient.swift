@@ -375,9 +375,8 @@ actor GReaderClient: GReaderAPI {
         //
         // **The budget is deliberately loose.** `n=` is a maximum, not a
         // promise, and a server or proxy that hands back short pages is not
-        // hostile — it trips none of the three stall guards below, because every
-        // page has a fresh cursor, a non-empty `itemRefs` and ids the parser
-        // accepts. A cap set at the exact arithmetic (`+ 2`, an 8% tolerance)
+        // hostile — it trips neither stall guard below, because every page has a
+        // fresh cursor and ids the parser accepts. A cap set at the exact arithmetic (`+ 2`, an 8% tolerance)
         // therefore truncated an honest large sync: measured at 500 ids per
         // page, the pull stopped at 13,500 of 25,000 and reported the ceiling
         // warning, which names the wrong number. Multiplying carries a server
@@ -403,14 +402,18 @@ actor GReaderClient: GReaderAPI {
 
             // A server that echoes the same continuation forever would otherwise
             // spin here; treat a repeat as the end of the stream.
-            guard let next = page.continuation, next != continuation, !page.itemRefs.isEmpty else {
+            guard let next = page.continuation, next != continuation else {
                 return ItemIDList(ids: ids, isTruncated: false, discardedIDs: discarded)
             }
 
             // A page that claims a fresh cursor but yields no id this client can
-            // parse is not progress — following it buys another request at the
-            // same price. Stop, and call the list incomplete: the server still
-            // says there's more, so read-by-absence must not run against it.
+            // use — none it can parse, or none at all — is not progress:
+            // following it buys another request at the same price. Stop, and
+            // call the list incomplete: the server still says there's more, so
+            // read-by-absence must not run against it. An empty `itemRefs`
+            // belongs on this side of the split, not with end-of-stream; a page
+            // that says there is more is not a whole stream however few refs it
+            // carries.
             guard !accepted.isEmpty else {
                 return ItemIDList(ids: ids, isTruncated: true, discardedIDs: discarded)
             }

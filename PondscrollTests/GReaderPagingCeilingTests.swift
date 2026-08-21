@@ -69,9 +69,9 @@ nonisolated struct GReaderPagingCeilingTests {
     ///
     /// The adversary here evades the stall guard rather than tripping it: every
     /// page carries one id the client accepts and 999 it discards, with a fresh
-    /// cursor. `accepted.isEmpty` is therefore never true, the continuation
-    /// never repeats, and `itemRefs` is never empty — so all three of the
-    /// original guards pass on every page, exactly as they did for #44. What
+    /// cursor. `accepted.isEmpty` is therefore never true and the continuation
+    /// never repeats — so every stall guard passes on every page, exactly as
+    /// they did for #44. What
     /// stops it is arithmetic: at one id per request, reaching `maxUnreadIDs`
     /// would take 25,000 round trips.
     ///
@@ -362,6 +362,46 @@ nonisolated struct GReaderPagingCeilingTests {
         client = try makeClient()
         pull = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 5)
         #expect(pull.isTruncated)
+
+        // Claimed a fresh cursor and sent no refs at all: incomplete, for the
+        // same reason as unparseable ids. The stop is prompt either way — the
+        // difference the client has to get right is what it calls the list it
+        // stopped with, because `isTruncated: false` here would hand the sync
+        // engine a licence to mark every unnamed unread article read.
+        _ = installEndlessServer { index in
+            #"{"itemRefs":[],"continuation":"c\#(index)"}"#
+        }
+        client = try makeClient()
+        pull = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 5)
+        #expect(pull.isTruncated)
+        #expect(pull.ids.isEmpty)
+
+        // The same shape arriving after a good page: the ids already collected
+        // are kept, and the list is still incomplete.
+        _ = installEndlessServer { index in
+            index == 0
+                ? #"{"itemRefs":[{"id":"8003"}],"continuation":"c0"}"#
+                : #"{"itemRefs":[],"continuation":"c\#(index)"}"#
+        }
+        client = try makeClient()
+        pull = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 5)
+        #expect(pull.isTruncated)
+        #expect(pull.ids.count == 1)
+
+        // Omitting `itemRefs` entirely decodes to the same empty array, so it
+        // has to reach the same verdict.
+        _ = installEndlessServer { index in #"{"continuation":"c\#(index)"}"# }
+        client = try makeClient()
+        pull = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 5)
+        #expect(pull.isTruncated)
+
+        // No refs *and* no continuation stays complete: an empty unread list is
+        // a legal answer, and trusting it is what the pull is for.
+        _ = installEndlessServer { _ in #"{"itemRefs":[]}"# }
+        client = try makeClient()
+        pull = try await client.allItemIDs(in: .readingList, excluding: .read, pageSize: 5)
+        #expect(!pull.isTruncated)
+        #expect(pull.ids.isEmpty)
 
         // Hit the request ceiling: incomplete.
         _ = installEndlessServer { index in
