@@ -280,8 +280,19 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
     /// the cap comes back out well-formed, since the filter re-serializes what
     /// it keeps.
     ///
-    /// Bodies already in the store were persisted before this existed and stay
-    /// unfiltered until their next sync.
+    /// Bodies already in the store are not reached by this and never will be.
+    /// `SyncEngine.fetchMissingBodies` asks the server only for ids it does not
+    /// already hold, so an existing row is never re-fetched and `DTOMapping`
+    /// never rewrites it; `CachePruner` only removes *read* rows past the
+    /// retention cutoff, so an unread one is never dropped either. A body
+    /// persisted before this filter existed keeps whatever the server sent, for
+    /// as long as the row lives.
+    ///
+    /// No remediation pass ships for that, deliberately. Anything installed from
+    /// the App Store starts with an empty store and has no such rows, so the
+    /// only stores affected are ones that ran a build from before this filter
+    /// landed — a set that shrinks to nothing and that a reinstall clears. See
+    /// issue #55.
     var contentHTML: String {
         let clean = HTMLSanitizer.sanitize(cappedContentHTML)
         // The filter can end up a few characters longer than what it was given —

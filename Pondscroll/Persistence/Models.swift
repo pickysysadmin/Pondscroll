@@ -120,7 +120,9 @@ nonisolated final class Article {
     var publishedAt: Date
     /// Sync and retention. Never display.
     var crawledAt: Date
-    /// Body HTML as the feed supplied it.
+    /// Body HTML as the feed supplied it, filtered by `HTMLSanitizer` on the way
+    /// in — see `ItemDTO.contentHTML`, which also explains why a row written
+    /// before that filter existed stays unfiltered forever.
     var contentHTML: String
     /// Readability output, once Chunk 8 has run. Survives a re-fetch of the
     /// article, since regenerating it is expensive.
