@@ -162,6 +162,32 @@ nonisolated enum ReaderDocument {
            back in. 80vh leaves the reader's own header on screen above whatever
            the frame draws, which is the property worth having. */
         iframe { max-width: 100%; max-height: 80vh; border: 0; }
+        /* The stand-in `HTMLSanitizer` leaves where a player would have been.
+           Scripting is off in every frame, so the embed could only ever have
+           drawn the provider's own "enable JavaScript" error card; this is the
+           card that replaces it, and the whole of it is one tap target that
+           leaves for the browser. Styled here rather than inline on the element
+           because this is where every other rule the reader draws with lives —
+           `EmbedPlaceholder` writes the markup and names the classes, and the
+           two meet at those names. */
+        .reader-embed {
+          display: flex;
+          align-items: center;
+          gap: 0.55em;
+          margin: 1.25em 0;
+          padding: 0.85em 0.95em;
+          border: 1px solid var(--reader-rule);
+          border-radius: 8px;
+          /* The class beats the bare `a` rule above, so the card reads as a
+             card rather than as a line of tinted link text. */
+          color: var(--reader-fg);
+          text-decoration: none;
+          font-size: 0.95em;
+        }
+        .reader-embed-glyph { color: var(--reader-accent); }
+        /* `auto` rather than a spacer: the arrow sits at the trailing edge
+           however long the provider's name is. */
+        .reader-embed-arrow { margin-left: auto; color: var(--reader-muted); }
         figure { margin: 1em 0; }
         figcaption { font-size: 0.85em; color: var(--reader-muted); }
         h1, h2, h3, h4 { line-height: 1.25; }

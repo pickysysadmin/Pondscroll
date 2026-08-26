@@ -47,22 +47,109 @@ struct HTMLSanitizerTests {
         #expect(clean.contains("<h3>"))
     }
 
-    @Test("A video embed still renders")
+    @Test("An embed from a host the app doesn't know still renders")
     func sanitizeKeepsEmbeds() {
         // The reason `iframe` is on the allow-list at all: stripping it takes
-        // every video in every feed with it.
+        // every embed in every feed with it. A frame `EmbedPlaceholder` has
+        // never heard of goes through exactly as it always did — whatever it
+        // can draw without script, it still draws.
         let clean = HTMLSanitizer.sanitize("""
-            <figure><iframe src="https://www.youtube.com/embed/abc123" width="560" \
+            <figure><iframe src="https://player.example/embed/abc123" width="560" \
             height="315" allow="encrypted-media; picture-in-picture" allowfullscreen \
             frameborder="0"></iframe><figcaption>The clip</figcaption></figure>
             """)
 
         #expect(clean.contains("<iframe"))
-        #expect(clean.contains("src=\"https://www.youtube.com/embed/abc123\""))
+        #expect(clean.contains("src=\"https://player.example/embed/abc123\""))
         #expect(clean.contains("width=\"560\""))
         #expect(clean.contains("allowfullscreen"), "a bare attribute survives without a value")
         #expect(clean.contains("sandbox=\"allow-same-origin\""), "sandboxed, and still an embed")
         #expect(clean.contains("<figcaption>The clip</figcaption>"))
+    }
+
+    // MARK: - Embeds that can never play (#67)
+
+    @Test("A player embed leaves as a card instead of a frame that cannot run")
+    func sanitizeReplacesKnownEmbedsWithACard() {
+        // #66's body verbatim in shape: scripting is off in every frame and
+        // `allow-scripts` is withheld, so this frame could only ever have drawn
+        // YouTube's own "enable JavaScript" error card — with a dead link
+        // inside it, since the forced sandbox grants no popups and no top-frame
+        // navigation. What the reader gets instead is a tap target.
+        let clean = HTMLSanitizer.sanitize("""
+            <figure><iframe src="https://www.youtube.com/embed/abc123" width="560" \
+            height="315" allowfullscreen></iframe><figcaption>The clip</figcaption></figure>
+            """)
+
+        #expect(!clean.contains("<iframe"), "no frame reaches the reader")
+        #expect(!clean.contains("</iframe>"), "and no closer is left behind either")
+        #expect(!clean.contains("sandbox"), "nothing left to sandbox")
+        #expect(clean.contains("class=\"reader-embed\""))
+        #expect(clean.contains("Watch on YouTube"))
+        #expect(clean.contains("href=\"https://www.youtube.com/embed/abc123\""))
+        #expect(clean.contains("<figcaption>The clip</figcaption>"), "the caption is untouched")
+    }
+
+    @Test("Replaced and surviving frames leave the rest of the markup balanced")
+    func sanitizeBalancesMixedEmbeds() {
+        // The closer is dropped by a count, not a flag, so a body that mixes
+        // the two kinds has to come out with each `</iframe>` matched to the
+        // opener it belongs to.
+        let clean = HTMLSanitizer.sanitize("""
+            <p>Before</p>\
+            <iframe src="https://www.youtube.com/embed/one"></iframe>\
+            <iframe src="https://player.example/embed/two"></iframe>\
+            <iframe src="https://open.spotify.com/embed/track/three"></iframe>\
+            <p>After</p>
+            """)
+
+        #expect(clean.contains("Watch on YouTube"))
+        #expect(clean.contains("Listen on Spotify"))
+        #expect(clean.contains("src=\"https://player.example/embed/two\""))
+        #expect(clean.components(separatedBy: "<iframe").count - 1 == 1, "one frame survives")
+        #expect(clean.components(separatedBy: "</iframe>").count - 1 == 1, "and closes exactly once")
+        #expect(clean.hasPrefix("<p>Before</p>"))
+        #expect(clean.hasSuffix("<p>After</p>"))
+    }
+
+    @Test("A card is never built out of a URL the filter would refuse")
+    func sanitizeRefusesCardsForDisallowedSchemes() {
+        // The card emits an `href`, so the scheme allow-list has to run before
+        // recognition rather than after it.
+        for hidden in [
+            "javascript:alert(1)#youtube.com",
+            "data&#58text/html,<h1>attacker</h1>"
+        ] {
+            let clean = HTMLSanitizer.sanitize("<iframe src=\"\(hidden)\"></iframe>")
+            #expect(!clean.contains("reader-embed"), "\(hidden) earns no card")
+            #expect(!clean.contains("href="), "\(hidden) should not survive")
+        }
+    }
+
+    @Test("A card cannot wear a provider's name on someone else's URL")
+    func sanitizeRecognisesTheDecodedEmbedURL() {
+        // `&#46;` is a `.` by the time WebKit reads the attribute, so this goes
+        // to attacker.example. Recognition runs on the decoded URL for exactly
+        // this reason; the frame is left to the ordinary path instead.
+        let clean = HTMLSanitizer.sanitize(
+            #"<iframe src="https://youtube.com&#46;attacker.example/embed/a"></iframe>"#
+        )
+        #expect(!clean.contains("reader-embed"))
+        #expect(!clean.contains("YouTube"))
+        #expect(clean.contains("<iframe"), "an unrecognised frame, sandboxed as always")
+        #expect(clean.contains("sandbox=\"allow-same-origin\""))
+    }
+
+    @Test("A body cannot spell a reader class for itself")
+    func sanitizeStillStripsReaderClasses() {
+        // `.reader-embed` now appears in filtered output, written by
+        // `EmbedPlaceholder` out of literals. `class` staying off the global
+        // attribute list is what keeps that from being an opening.
+        let clean = HTMLSanitizer.sanitize(
+            #"<div class="reader-embed"><a class="reader-header" href="https://a.example">x</a></div>"#
+        )
+        #expect(!clean.contains("class="))
+        #expect(!clean.contains("reader-embed"))
     }
 
     @Test("An iframe cannot bring its own document or its own name")
@@ -83,8 +170,12 @@ struct HTMLSanitizerTests {
         // `allow-scripts allow-same-origin` onto every frame it relays, and an
         // allow-list that didn't name `sandbox` dropped it — the filter's
         // output was more permissive than its input.
+        //
+        // A host the app doesn't recognise throughout, since the sandbox is the
+        // subject here: a known player would leave as an `EmbedPlaceholder`
+        // card with no frame to carry a `sandbox` at all.
         let relayed = HTMLSanitizer.sanitize("""
-            <iframe src="https://www.youtube.com/embed/abc123" \
+            <iframe src="https://player.example/embed/abc123" \
             sandbox="allow-scripts allow-same-origin"></iframe>
             """)
         #expect(relayed.contains("sandbox=\"allow-same-origin\""))

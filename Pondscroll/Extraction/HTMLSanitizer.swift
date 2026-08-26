@@ -41,6 +41,11 @@ nonisolated enum HTMLSanitizer {
     /// Elements that may stay. Everything an article body is made of, plus the
     /// media elements a feed legitimately embeds — `iframe` included, since
     /// stripping it takes every video embed with it.
+    ///
+    /// An `iframe` from a host `EmbedPlaceholder` recognises doesn't reach the
+    /// reader as a frame at all; it is still on this list because being an
+    /// allowed element is what earns it the card, and because a frame from
+    /// anywhere else still goes through unchanged.
     private static let allowedElements: Set<String> = [
         // Text and structure.
         "p", "div", "span", "br", "hr", "section", "article", "main",
@@ -82,6 +87,11 @@ nonisolated enum HTMLSanitizer {
     /// by `.reader-header`, `.reader-title` and `.reader-byline`, and a body
     /// that names those classes gets the reader's own header styling for
     /// whatever it likes.
+    ///
+    /// `.reader-embed` is a reader class that does appear in filtered output,
+    /// and it does not weaken that: it is written by `EmbedPlaceholder` out of
+    /// literals, never copied from the input, and `class` staying off this list
+    /// is exactly what keeps a body from spelling it for itself.
     private static let globalAttributes: Set<String> = ["dir", "lang", "title", "role"]
 
     /// Allowed per element, on top of the global set.
@@ -166,6 +176,12 @@ nonisolated enum HTMLSanitizer {
         out.reserveCapacity(html.count)
         let end = html.endIndex
         var i = html.startIndex
+        // How many `<iframe>` openers left as an `EmbedPlaceholder` card, so
+        // that many `</iframe>`s can be dropped rather than emitted after a
+        // frame that is no longer there. The only state the walk carries, and
+        // it is a count rather than a flag because the input is under no
+        // obligation to balance its frames.
+        var replacedEmbeds = 0
 
         while i < end {
             guard html[i] == "<" else {
@@ -180,9 +196,9 @@ nonisolated enum HTMLSanitizer {
             } else if next == "?" {
                 i = skipTo(">", in: html, from: afterAngle)
             } else if next == "/" {
-                i = emitCloseTag(html, from: i, into: &out)
+                i = emitCloseTag(html, from: i, into: &out, replacedEmbeds: &replacedEmbeds)
             } else if next.isLetter {
-                i = emitOpenTag(html, from: i, into: &out)
+                i = emitOpenTag(html, from: i, into: &out, replacedEmbeds: &replacedEmbeds)
             } else {
                 // A `<` that starts nothing is text, and it has to leave as
                 // text — passing it through raw would let the renderer's own
@@ -216,10 +232,16 @@ nonisolated enum HTMLSanitizer {
     private static func emitCloseTag(
         _ html: String,
         from start: String.Index,
-        into out: inout String
+        into out: inout String,
+        replacedEmbeds: inout Int
     ) -> String.Index {
         let (name, after) = readName(html, from: offset(start, by: 2, in: html))
         let end = skipTo(">", in: html, from: after)
+        // The opener became a card, so its closer has nothing to close.
+        if name == "iframe", replacedEmbeds > 0 {
+            replacedEmbeds -= 1
+            return end
+        }
         if allowedElements.contains(name), !voidElements.contains(name) {
             out.append("</\(name)>")
         }
@@ -229,7 +251,8 @@ nonisolated enum HTMLSanitizer {
     private static func emitOpenTag(
         _ html: String,
         from start: String.Index,
-        into out: inout String
+        into out: inout String,
+        replacedEmbeds: inout Int
     ) -> String.Index {
         let (name, afterName) = readName(html, from: html.index(after: start))
         let (attributes, afterAttributes) = readAttributes(html, from: afterName)
@@ -242,6 +265,21 @@ nonisolated enum HTMLSanitizer {
             return skipRawText(named: name, in: html, from: afterAttributes)
         }
         guard allowedElements.contains(name) else { return afterAttributes }
+
+        // An embed this app knows cannot play leaves as a card that opens it in
+        // the browser, in place of the provider's own "enable JavaScript" error
+        // card. Recognition runs on the decoded URL — what the renderer will
+        // navigate to — while the card links to the source text; `src` still has
+        // to clear the scheme allow-list first, because what comes back is an
+        // `href` and this file is where that rule lives.
+        if name == "iframe",
+           let src = attributes.first(where: { $0.name == "src" })?.value,
+           isAllowedURL(src),
+           let card = EmbedPlaceholder.markup(href: src, resolved: decodedEntities(in: src)) {
+            out.append(card)
+            replacedEmbeds += 1
+            return afterAttributes
+        }
 
         out.append("<\(name)")
         for attribute in attributes {

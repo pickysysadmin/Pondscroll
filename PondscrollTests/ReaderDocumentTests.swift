@@ -227,6 +227,27 @@ struct ReaderDocumentTests {
         #expect(document.contains("width=device-width"))
     }
 
+    @Test("The document styles the card the sanitizer leaves for an embed")
+    func embedPlaceholderIsStyled() {
+        // `EmbedPlaceholder` writes the markup and this file draws it; the two
+        // meet at the class names and nowhere else, so a rename on either side
+        // is an unstyled card in the middle of an article and no error
+        // anywhere. These are the names, asserted from the side that paints.
+        let document = html(
+            body: EmbedPlaceholder.markup(
+                href: "https://www.youtube.com/embed/abc123",
+                resolved: "https://www.youtube.com/embed/abc123"
+            ) ?? ""
+        )
+        for name in [".reader-embed", ".reader-embed-glyph", ".reader-embed-arrow"] {
+            #expect(document.contains("\(name) {"), "\(name) is written but never drawn")
+        }
+        #expect(document.contains("class=\"reader-embed\""), "and the body carries the card")
+        // The bare `a` rule tints every link with the accent. The card is a
+        // card, so it takes the body's own colour back and drops the underline.
+        #expect(document.contains("text-decoration: none;"))
+    }
+
     // MARK: - Reading progress
 
     @Test("The progress script posts to the handler the web view registers")
