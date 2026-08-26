@@ -153,23 +153,21 @@ nonisolated enum ReaderDocument {
            the glyph doesn't scale up to become the loudest thing in the header. */
         .reader-link { font-size: 0.53em; color: var(--reader-muted); margin-left: 0.5em; }
         img, video, svg { max-width: 100%; height: auto; border-radius: 4px; }
-        /* `max-height`, not `height: auto`: an `img` or `video` has intrinsic
-           dimensions for `auto` to resolve against and an `iframe` has none, so
-           `auto` would collapse every embed to the 150px default. The cap is
-           what keeps a body from drawing over the whole view — the sanitizer
-           takes `style`, `class` and `id` precisely so the body cannot restyle
-           the reader, and an `iframe` at an author-chosen height was the way
-           back in. 80vh leaves the reader's own header on screen above whatever
-           the frame draws, which is the property worth having. */
-        iframe { max-width: 100%; max-height: 80vh; border: 0; }
-        /* The stand-in `HTMLSanitizer` leaves where a player would have been.
-           Scripting is off in every frame, so the embed could only ever have
-           drawn the provider's own "enable JavaScript" error card; this is the
-           card that replaces it, and the whole of it is one tap target that
-           leaves for the browser. Styled here rather than inline on the element
-           because this is where every other rule the reader draws with lives —
-           `EmbedPlaceholder` writes the markup and names the classes, and the
-           two meet at those names. */
+        /* No `iframe` rule, because no `iframe` reaches this document — the
+           sanitizer replaces every one with the card below. What used to be
+           here was a `max-height: 80vh` cap, and it was load-bearing: an
+           `iframe` has no intrinsic dimensions, so a body could pick its own
+           height and draw over the whole view. A card is the app's own markup
+           at the app's own size, so the cap has nothing left to cap. */
+        /* The stand-in the sanitizer leaves where a frame would have been.
+           Scripting is off in every frame, so an embed could only ever have
+           drawn the provider's own "enable JavaScript" error card — and loading
+           it handed the reader's address to that provider for the privilege.
+           This is what replaces it: one tap target, no third-party request
+           until the reader asks for one. Styled here rather than inline on the
+           element because this is where every other rule the reader draws with
+           lives — `EmbedPlaceholder` writes the markup and names the classes,
+           and the two meet at those names. */
         .reader-embed {
           display: flex;
           align-items: center;

@@ -154,9 +154,8 @@ struct ExtractionSourceTests {
         )
 
         #expect(
-            article.html
-                == #"<p>The real article.</p><iframe sandbox="allow-same-origin"></iframe>"#,
-            "the form is gone, and what's left of the frame is sandboxed and nameless"
+            article.html == "<p>The real article.</p>",
+            "the form is gone, and so is the frame that was its target"
         )
         // The metadata is text the reader escapes for itself, and it isn't
         // markup — the filter has no business rewriting it.

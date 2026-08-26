@@ -405,19 +405,18 @@ struct ArticleWebView {
         // Embeds are **not** in that list, whatever an earlier version of this
         // comment said. This is `defaultWebpagePreferences`, so it reaches
         // every frame in the document rather than the main one — a subframe's
-        // scripting is off too. An `<iframe>` still loads and still gets laid
-        // out, so anything static inside one survives; a video player does
-        // not, and neither does any other embed that is a script wearing an
-        // `<iframe>`. `HTMLSanitizer.allowedSandboxTokens` withholds
-        // `allow-scripts` from the same frames independently, so relaxing this
-        // line alone would not bring them back. #66 is that pair of controls
-        // meeting a YouTube embed and producing the provider's own
-        // "enable JavaScript" error card mid-article. #67 is the answer to it,
-        // and it is not here: a frame from a host `EmbedPlaceholder` recognises
-        // never reaches the reader as a frame at all, having been replaced
-        // during sanitization by a card that opens the embed in the browser.
-        // A frame from anywhere else still lands here, still loads, and still
-        // draws whatever it can without script.
+        // scripting is off too, which is why no video player and no other
+        // embed that is a script wearing an `<iframe>` could ever run here.
+        // #66 is that meeting a YouTube embed and producing the provider's own
+        // "enable JavaScript" error card mid-article.
+        //
+        // #67 is the answer, and it is not here: **no `<iframe>` reaches this
+        // web view at all any more.** `HTMLSanitizer` replaces every one with
+        // an `EmbedPlaceholder` card during sanitization. That is a privacy
+        // control as much as a presentation one — a frame that loads hands the
+        // reader's IP address to whoever it points at, on open, for a box that
+        // could never render — so relaxing this line would no longer bring
+        // embeds back on its own, and shouldn't be attempted as a way to.
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         #if canImport(UIKit)
         configuration.allowsInlineMediaPlayback = true

@@ -7,12 +7,13 @@ import Testing
 import Foundation
 @testable import Pondscroll
 
-/// The card that stands in for an embed the reader cannot play.
+/// The card that stands in for every `<iframe>`.
 ///
-/// Content JavaScript is off in every frame and `allow-scripts` is withheld
-/// from every `<iframe>`, so a player embed could only ever draw the provider's
-/// own "enable JavaScript" error card in the middle of the article, with a dead
-/// link inside it. What the reader shows instead is this. (#67.)
+/// Content JavaScript is off in every frame, so an embed could only ever draw
+/// the provider's own "enable JavaScript" error card in the middle of the
+/// article, with a dead link inside it — and loading it handed the reader's IP
+/// address to that provider for the privilege. What the reader shows instead is
+/// this, and it makes no request until it is tapped. (#67.)
 @Suite("Embed placeholder")
 struct EmbedPlaceholderTests {
 
@@ -104,23 +105,60 @@ struct EmbedPlaceholderTests {
     func markupRecognisesTheDecodedURL() {
         // `&#46;` is a `.` by the time WebKit reads the attribute, so this href
         // goes to attacker.example. Matching the raw text would have put
-        // YouTube's name on a card that leads somewhere else.
+        // YouTube's name on a card that leads somewhere else — and now that
+        // every frame is carded, it would also have *printed* a hostname the
+        // tap doesn't go to, which is the more direct lie of the two.
         let card = EmbedPlaceholder.markup(
             href: "https://youtube.com&#46;attacker.example/embed/abc",
             resolved: "https://youtube.com.attacker.example/embed/abc"
         )
-        #expect(card == nil)
+        #expect(card?.contains("YouTube") == false)
+        #expect(card?.contains("Open embed on youtube.com.attacker.example") == true)
+        #expect(
+            card?.contains("href=\"https://youtube.com&#46;attacker.example/embed/abc\"") == true,
+            "the link is still the source text, so the entity reaches WebKit intact"
+        )
     }
 
-    @Test("An unrecognised host gets no card at all")
-    func markupIsNilForUnknownHosts() {
-        #expect(
-            EmbedPlaceholder.markup(
-                href: "https://player.example/embed/1",
-                resolved: "https://player.example/embed/1"
-            ) == nil,
-            "a frame this table has never heard of keeps the behaviour it had"
+    @Test("An unrecognised host is carded by name, not left to load")
+    func markupNamesUnknownHosts() {
+        // The case the known-host table used to let through as a live frame,
+        // which is where the IP went. There is nothing honest to promise about
+        // an embed the app has never seen beyond where tapping it goes, so the
+        // card says that and carries no glyph.
+        let card = EmbedPlaceholder.markup(
+            href: "https://www.player.example/embed/1",
+            resolved: "https://www.player.example/embed/1"
         )
+        #expect(card?.contains("Open embed on player.example") == true, "`www.` earns no space")
+        #expect(card?.contains("reader-embed-glyph") == false)
+        #expect(card?.contains("href=\"https://www.player.example/embed/1\"") == true)
+    }
+
+    @Test("A URL that will not parse gets no card rather than a guessed one")
+    func markupIsNilForUnparseableURLs() {
+        // The hostname is the one string on the card that comes from the feed
+        // rather than from a literal, so it matters where it can come from.
+        // `URLComponents` refuses these outright, which is the first of two
+        // defences — `escapedText` is the second, and exists so that the card
+        // does not depend on this one staying as strict as it is today.
+        for url in [
+            "https://<script>x</script>.example/e",
+            "https://a b.example/e",
+            "http://[not-an-address]/e"
+        ] {
+            #expect(EmbedPlaceholder.markup(href: url, resolved: url) == nil, "\(url)")
+        }
+    }
+
+    @Test("Only a URL with no host to name gets no card")
+    func markupIsNilOnlyWithoutAHost() {
+        for url in ["/embed/abc", "mailto:a@example.com", "", "com", "https://localhost/e"] {
+            #expect(
+                EmbedPlaceholder.markup(href: url, resolved: url) == nil,
+                "\(url) has nothing for the reader to open"
+            )
+        }
     }
 
     @Test("A quote in the URL cannot break out of the attribute")

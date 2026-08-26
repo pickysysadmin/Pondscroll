@@ -424,9 +424,12 @@ nonisolated struct ArticlePlainTextPropertyTests {
         #expect(!body.contains("<style"))
         #expect(!body.contains("style="))
         #expect(!body.contains("id="))
-        #expect(!body.contains("class="))
-        // The point of the allow-list is that a legitimate embed survives it.
-        #expect(body.contains("<iframe"))
+        #expect(!body.contains("cover"), "the body's own class, which it does not get to keep")
+        // The embed leaves as a card, which is the app's markup and carries the
+        // app's class — `class=` in the output is now always the app spelling
+        // it, never the body, which is what the line above pins.
+        #expect(!body.contains("<iframe"), "a frame that loads is a frame that phones home")
+        #expect(body.contains("Open embed on player.example"))
         #expect(body.contains("Real text"))
     }
 }

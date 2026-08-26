@@ -39,13 +39,14 @@ import Foundation
 nonisolated enum HTMLSanitizer {
 
     /// Elements that may stay. Everything an article body is made of, plus the
-    /// media elements a feed legitimately embeds — `iframe` included, since
-    /// stripping it takes every video embed with it.
+    /// media elements a feed legitimately embeds.
     ///
-    /// An `iframe` from a host `EmbedPlaceholder` recognises doesn't reach the
-    /// reader as a frame at all; it is still on this list because being an
-    /// allowed element is what earns it the card, and because a frame from
-    /// anywhere else still goes through unchanged.
+    /// **`iframe` is not here, and its absence is not the ordinary kind.** A
+    /// disallowed element loses its tag and keeps its words; an `iframe` is
+    /// intercepted before this list is consulted and leaves as an
+    /// `EmbedPlaceholder` card instead — see `emitOpenTag`. It is spelled out
+    /// here because "iframe is not on the allow-list" would otherwise read as
+    /// "embeds are dropped", which is the opposite of what happens.
     private static let allowedElements: Set<String> = [
         // Text and structure.
         "p", "div", "span", "br", "hr", "section", "article", "main",
@@ -59,9 +60,11 @@ nonisolated enum HTMLSanitizer {
         // Tables.
         "table", "thead", "tbody", "tfoot", "tr", "td", "th",
         "caption", "colgroup", "col",
-        // Media, figures and embeds.
+        // Media and figures. `video` and `audio` stay: they are the body's own
+        // media rather than a third party's frame, and WebKit plays them
+        // without script.
         "img", "picture", "source", "figure", "figcaption",
-        "video", "audio", "track", "iframe",
+        "video", "audio", "track",
         // Links.
         "a"
     ]
@@ -102,12 +105,9 @@ nonisolated enum HTMLSanitizer {
         "video": ["src", "poster", "controls", "width", "height", "preload", "loop", "muted", "playsinline"],
         "audio": ["src", "controls", "preload", "loop", "muted"],
         "track": ["src", "kind", "srclang", "label", "default"],
-        // `sandbox` is deliberately absent: it is not passed through but
-        // *forced*, by `forcedSandbox`, so a body cannot widen it by naming it.
-        "iframe": [
-            "src", "width", "height", "allow", "allowfullscreen",
-            "loading", "referrerpolicy", "frameborder", "scrolling"
-        ],
+        // No `iframe` entry: no `iframe` is ever emitted, so it has no
+        // attributes to keep. The only one still read from a frame is `src`,
+        // and `emitOpenTag` reads it directly to build the card's link.
         "td": ["colspan", "rowspan", "headers", "abbr"],
         "th": ["colspan", "rowspan", "headers", "scope", "abbr"],
         "col": ["span"], "colgroup": ["span"],
@@ -118,32 +118,18 @@ nonisolated enum HTMLSanitizer {
         "q": ["cite"], "blockquote": ["cite"]
     ]
 
-    /// The keywords a surviving `iframe`'s forced `sandbox` may name.
-    ///
-    /// **Every `iframe` is emitted with a `sandbox`, whatever the body said.**
-    /// FreshRSS forces `allow-scripts allow-same-origin` onto every frame it
-    /// relays — it is upstream SimplePie's own default, so any SimplePie-based
-    /// relay does — and an allow-list that named the element's attributes
-    /// without naming that one dropped it, leaving this filter's output
-    /// strictly more permissive than its input. Re-admitting the attribute
-    /// would fix that case and only that case: the premise of this file is that
-    /// upstream sanitization is someone else's allow-list, and that applies to
-    /// the sandbox exactly as much as to the element list.
-    ///
-    /// A publisher-supplied `sandbox` is *intersected* with this set rather
-    /// than replaced by it, so a body that asked for a tighter frame than the
-    /// app's own floor keeps it — `sandbox=""`, the maximal restriction, stays
-    /// maximal. The result is never looser than either input.
-    ///
-    /// `allow-same-origin` and nothing else: the frame keeps its own origin, so
-    /// an ordinary embed still reaches its own cookies and storage, while the
-    /// sandboxed-navigation flag closes `target="_blank"` and top-frame
-    /// navigation out of a subframe — the two capabilities the navigation
-    /// policy still hands a subframe (`ArticleWebView.route`). `allow-scripts`
-    /// is withheld: content JavaScript is off in the reader anyway, so the
-    /// frame loses nothing it had, and the flag would be the one keyword that
-    /// makes `allow-same-origin` an escape hatch rather than a convenience.
-    private static let allowedSandboxTokens: Set<String> = ["allow-same-origin"]
+    // There used to be a forced `sandbox` here — `allow-same-origin` and
+    // nothing else, intersected with whatever the body asked for, because
+    // FreshRSS relays `allow-scripts allow-same-origin` onto every frame and an
+    // allow-list that didn't name the attribute left this filter's output more
+    // permissive than its input. It is gone because the thing it constrained is
+    // gone: no `iframe` reaches the reader, so there is no frame to sandbox.
+    //
+    // **If a frame is ever admitted again, the floor comes back with it.** The
+    // sandbox was never the reason embeds don't run — content JavaScript is off
+    // for every frame in the document, independently — but it was what closed
+    // `target="_blank"` and top-frame navigation out of a subframe, and those
+    // are capabilities `ArticleWebView.route` still hands one.
 
     /// Attributes carrying a URL, which get the scheme check rather than being
     /// passed through on the strength of their name.
@@ -176,12 +162,6 @@ nonisolated enum HTMLSanitizer {
         out.reserveCapacity(html.count)
         let end = html.endIndex
         var i = html.startIndex
-        // How many `<iframe>` openers left as an `EmbedPlaceholder` card, so
-        // that many `</iframe>`s can be dropped rather than emitted after a
-        // frame that is no longer there. The only state the walk carries, and
-        // it is a count rather than a flag because the input is under no
-        // obligation to balance its frames.
-        var replacedEmbeds = 0
 
         while i < end {
             guard html[i] == "<" else {
@@ -196,9 +176,9 @@ nonisolated enum HTMLSanitizer {
             } else if next == "?" {
                 i = skipTo(">", in: html, from: afterAngle)
             } else if next == "/" {
-                i = emitCloseTag(html, from: i, into: &out, replacedEmbeds: &replacedEmbeds)
+                i = emitCloseTag(html, from: i, into: &out)
             } else if next.isLetter {
-                i = emitOpenTag(html, from: i, into: &out, replacedEmbeds: &replacedEmbeds)
+                i = emitOpenTag(html, from: i, into: &out)
             } else {
                 // A `<` that starts nothing is text, and it has to leave as
                 // text — passing it through raw would let the renderer's own
@@ -232,16 +212,13 @@ nonisolated enum HTMLSanitizer {
     private static func emitCloseTag(
         _ html: String,
         from start: String.Index,
-        into out: inout String,
-        replacedEmbeds: inout Int
+        into out: inout String
     ) -> String.Index {
         let (name, after) = readName(html, from: offset(start, by: 2, in: html))
         let end = skipTo(">", in: html, from: after)
-        // The opener became a card, so its closer has nothing to close.
-        if name == "iframe", replacedEmbeds > 0 {
-            replacedEmbeds -= 1
-            return end
-        }
+        // A `</iframe>` needs no case of its own: `iframe` is off the
+        // allow-list, so the same rule that drops `</form>` drops it, and the
+        // card its opener became has already closed itself.
         if allowedElements.contains(name), !voidElements.contains(name) {
             out.append("</\(name)>")
         }
@@ -251,8 +228,7 @@ nonisolated enum HTMLSanitizer {
     private static func emitOpenTag(
         _ html: String,
         from start: String.Index,
-        into out: inout String,
-        replacedEmbeds: inout Int
+        into out: inout String
     ) -> String.Index {
         let (name, afterName) = readName(html, from: html.index(after: start))
         let (attributes, afterAttributes) = readAttributes(html, from: afterName)
@@ -264,22 +240,27 @@ nonisolated enum HTMLSanitizer {
         if rawTextElements.contains(name) {
             return skipRawText(named: name, in: html, from: afterAttributes)
         }
-        guard allowedElements.contains(name) else { return afterAttributes }
-
-        // An embed this app knows cannot play leaves as a card that opens it in
-        // the browser, in place of the provider's own "enable JavaScript" error
-        // card. Recognition runs on the decoded URL — what the renderer will
-        // navigate to — while the card links to the source text; `src` still has
-        // to clear the scheme allow-list first, because what comes back is an
-        // `href` and this file is where that rule lives.
-        if name == "iframe",
-           let src = attributes.first(where: { $0.name == "src" })?.value,
-           isAllowedURL(src),
-           let card = EmbedPlaceholder.markup(href: src, resolved: decodedEntities(in: src)) {
-            out.append(card)
-            replacedEmbeds += 1
+        // **No frame is ever emitted.** One that names a host leaves as an
+        // `EmbedPlaceholder` card, and one that doesn't leaves as nothing —
+        // it could only have been a hidden frame, which is #46's payload
+        // shape rather than an embed. Either way the frame's own attributes
+        // are read here and never re-emitted, which is why `iframe` has no
+        // entry in `elementAttributes` and needs none.
+        //
+        // The card is built from the URL twice over: `src` has to clear the
+        // scheme allow-list first, since what comes back is an `href` and this
+        // file is where that rule lives, and the host is read from the
+        // *decoded* URL — what the renderer will actually navigate to — so a
+        // card can never print one hostname and go to another.
+        if name == "iframe" {
+            let src = attributes.first(where: { $0.name == "src" })?.value
+            if let src, isAllowedURL(src),
+               let card = EmbedPlaceholder.markup(href: src, resolved: decodedEntities(in: src)) {
+                out.append(card)
+            }
             return afterAttributes
         }
+        guard allowedElements.contains(name) else { return afterAttributes }
 
         out.append("<\(name)")
         for attribute in attributes {
@@ -287,25 +268,8 @@ nonisolated enum HTMLSanitizer {
             out.append(" \(attribute.name)")
             if let value { out.append("=\"\(escapedAttribute(value))\"") }
         }
-        if name == "iframe" {
-            out.append(" sandbox=\"\(forcedSandbox(given: attributes))\"")
-        }
         out.append(voidElements.contains(name) ? " />" : ">")
         return afterAttributes
-    }
-
-    /// The `sandbox` value a surviving `iframe` is emitted with: this file's
-    /// own floor, narrowed by whatever the body asked for.
-    ///
-    /// A bare `sandbox` — and an empty one — is every restriction at once and
-    /// survives as the empty value it is. An absent one gets the floor.
-    private static func forcedSandbox(given attributes: [Attribute]) -> String {
-        guard let supplied = attributes.first(where: { $0.name == "sandbox" }) else {
-            return allowedSandboxTokens.sorted().joined(separator: " ")
-        }
-        guard let value = supplied.value else { return "" }
-        let asked = value.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        return allowedSandboxTokens.intersection(asked).sorted().joined(separator: " ")
     }
 
     /// Runs to this element's own closing tag, so the text between is dropped
