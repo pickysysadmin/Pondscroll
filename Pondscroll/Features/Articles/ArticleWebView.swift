@@ -399,8 +399,21 @@ struct ArticleWebView {
         //
         // *Content* JavaScript only: the progress user script, the restore and
         // the typography restyle all run through `WKUserScript` /
-        // `evaluateJavaScript` and are unaffected, as are images, embeds,
-        // tables and relative-path resolution.
+        // `evaluateJavaScript` and are unaffected, as are images, tables and
+        // relative-path resolution.
+        //
+        // Embeds are **not** in that list, whatever an earlier version of this
+        // comment said. This is `defaultWebpagePreferences`, so it reaches
+        // every frame in the document rather than the main one — a subframe's
+        // scripting is off too. An `<iframe>` still loads and still gets laid
+        // out, so anything static inside one survives; a video player does
+        // not, and neither does any other embed that is a script wearing an
+        // `<iframe>`. `HTMLSanitizer.allowedSandboxTokens` withholds
+        // `allow-scripts` from the same frames independently, so relaxing this
+        // line alone would not bring them back. #66 is that pair of controls
+        // meeting a YouTube embed and producing the provider's own
+        // "enable JavaScript" error card mid-article; #67 covers replacing an
+        // embed we know cannot run with something a reader can act on.
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         #if canImport(UIKit)
         configuration.allowsInlineMediaPlayback = true
