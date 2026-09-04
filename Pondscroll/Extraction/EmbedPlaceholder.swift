@@ -42,6 +42,19 @@ import Foundation
 /// disclosure the paragraph above is about, reintroduced for a picture. The
 /// provider's name is enough to say what the card leads to.
 ///
+/// **The card opens the page, not the player.** An embed `src` is a back door
+/// rather than an address: `youtube-nocookie.com/embed/<id>` is written to be
+/// loaded inside a frame on a page that vouches for it, and asking for it
+/// directly gets "Video player configuration error — Error 153", because
+/// there is no embedding site for YouTube to check. Twitch's player tells the
+/// same story about its `parent` parameter, and Dailymotion's and Mixcloud's
+/// are shells that mean something only to the script that was meant to drive
+/// them. So the card links to the public page the embed stands for —
+/// `youtube.com/watch?v=<id>` — which plays, carries a title and a
+/// description around it, and on iOS is a universal link the provider's own app
+/// answers. `canonicalURL(for:)` says which embeds can be translated and which
+/// keep their `src`. (#68.)
+///
 /// **What this does not cover.** Body `<img>`s still load from wherever the
 /// article points them, and still carry the reader's address there. That is the
 /// article's own content rather than a frame that cannot render, and it is left
@@ -148,7 +161,12 @@ nonisolated enum EmbedPlaceholder {
     /// before the system opener sees it.
     static func markup(href: String, resolved: String) -> String? {
         guard let host = host(of: resolved) else { return nil }
-        let link = "<a class=\"reader-embed\" href=\"\(escapedAttribute(href))\">"
+        // The third spelling, and the one the tap actually uses when it exists:
+        // the public page this embed stands for, built from a literal host and
+        // fragments that had to clear `isSafeToken` first. It is derived from
+        // `resolved` like the provider name is, so the two can never disagree.
+        let target = canonicalURL(for: resolved).map(escapedCanonical) ?? escapedAttribute(href)
+        let link = "<a class=\"reader-embed\" href=\"\(target)\">"
         let arrow = "<span class=\"reader-embed-arrow\" aria-hidden=\"true\">\u{2197}</span></a>"
 
         // A recognised player gets a verb and a glyph that mean something.
@@ -175,6 +193,238 @@ nonisolated enum EmbedPlaceholder {
     static func provider(for url: String) -> Provider? {
         guard let host = host(of: url) else { return nil }
         return providers[registrableDomain(of: host)]
+    }
+
+    // MARK: - The page an embed stands for
+
+    /// The public page this embed `src` is the player for, or nil when the
+    /// `src` is already the best thing to hand a browser.
+    ///
+    /// **Why a translation and not the `src`.** See the note at the top of the
+    /// file: an embed URL is addressed to a frame on a page that vouches for
+    /// it, and several providers refuse outright when opened on their own —
+    /// YouTube with "Video player configuration error", Twitch because the
+    /// `parent` it was given names a page the reader is not on. Even where the
+    /// player does load, the public page is the better destination: it has the
+    /// title and the description around it, and it is the URL the provider
+    /// claims as a universal link, so on iOS the tap lands in their app.
+    ///
+    /// **What is safe to build a URL out of.** Everything returned here is a
+    /// literal `https://` host with fragments spliced in, and every fragment
+    /// has cleared `isSafeToken` first — so a canonical URL cannot carry a
+    /// scheme, a host, a credential or a quote in from the feed, and a `src`
+    /// that would need one is simply not translated. The URL is read from
+    /// `resolved`, the same spelling the provider's name is read from, which is
+    /// what keeps the card from printing one destination and opening another.
+    ///
+    /// **Which embeds are left alone, and why that is not an oversight.**
+    /// Wistia, Brightcove, Megaphone, Libsyn and Simplecast front white-label
+    /// players whose embed page *is* the page — there is no public listing
+    /// behind them to open, and the player loads perfectly well on its own.
+    /// Bandcamp's `EmbeddedPlayer/album=<id>` and Rumble's `/embed/<id>` name
+    /// the work by an internal id the public URL does not contain, so resolving
+    /// one would take a request made on the reader's behalf, which is the thing
+    /// this file exists to avoid. Odysee writes the claim two ways that cannot
+    /// be told apart from the markup. Those keep their `src`, which is no worse
+    /// than before and still honest about where the tap goes. (#68.)
+    static func canonicalURL(for url: String) -> String? {
+        guard let components = URLComponents(string: url),
+              let host = host(of: url)
+        else { return nil }
+        // `path` is the decoded path split on `/`, so an id that had to be
+        // percent-encoded to survive a path segment comes apart here and fails
+        // `isSafeToken` rather than being spliced back in as a separator.
+        let path = components.path.split(separator: "/").map(String.init)
+        let query = queryValues(of: components)
+
+        switch registrableDomain(of: host) {
+        case "youtube.com", "youtube-nocookie.com": return youTube(path: path, query: query)
+        case "vimeo.com": return vimeo(path: path, query: query)
+        case "dailymotion.com": return dailymotion(path: path, query: query)
+        case "twitch.tv": return twitch(query: query)
+        case "streamable.com": return streamable(path: path)
+        case "loom.com": return loom(path: path)
+        case "ted.com": return ted(path: path)
+        case "spotify.com": return spotify(path: path)
+        case "soundcloud.com": return soundCloud(query: query)
+        case "mixcloud.com": return mixcloud(query: query)
+        case "anchor.fm": return anchor(path: path)
+        case "audioboom.com": return audioboom(path: path)
+        default: return nil
+        }
+    }
+
+    /// `/embed/<id>` is what every current player writes; `/v/<id>` is the
+    /// Flash-era spelling that still turns up in older posts. A playlist takes
+    /// the reserved id `videoseries` and names the list in the query.
+    ///
+    /// `start` is carried across as `t` because it is the one parameter that
+    /// changes what the reader sees — the article pointed at a moment, not just
+    /// at a video. `rel`, `showinfo` and the rest only ever configured a player
+    /// that is not being drawn.
+    private static func youTube(path: [String], query: [String: String]) -> String? {
+        guard path.count >= 2, path[0] == "embed" || path[0] == "v" else { return nil }
+        if path[1] == "videoseries" {
+            guard let list = query["list"], isSafeToken(list) else { return nil }
+            return "https://www.youtube.com/playlist?list=\(list)"
+        }
+        guard isSafeToken(path[1]) else { return nil }
+        var url = "https://www.youtube.com/watch?v=\(path[1])"
+        if let start = query["start"], !start.isEmpty, start.allSatisfy(\.isASCII),
+           start.allSatisfy(\.isNumber) {
+            url += "&t=\(start)"
+        }
+        return url
+    }
+
+    /// `player.vimeo.com/video/<id>`, and for an unlisted video the `h` that
+    /// authorises it. Dropping that hash would hand the reader a page that is a
+    /// 404 for everyone but the uploader, so it becomes the second path
+    /// segment, which is how Vimeo spells an unlisted link.
+    private static func vimeo(path: [String], query: [String: String]) -> String? {
+        guard path.count >= 2, path[0] == "video", isSafeToken(path[1]) else { return nil }
+        if let hash = query["h"], isSafeToken(hash) {
+            return "https://vimeo.com/\(path[1])/\(hash)"
+        }
+        return "https://vimeo.com/\(path[1])"
+    }
+
+    /// Two front ends for the same video: the older `/embed/video/<id>` and the
+    /// current `geo.dailymotion.com/player.html?video=<id>`, which is a shell
+    /// that draws nothing at all without the script that configures it.
+    private static func dailymotion(path: [String], query: [String: String]) -> String? {
+        if let id = query["video"], isSafeToken(id) {
+            return "https://www.dailymotion.com/video/\(id)"
+        }
+        guard path.count >= 3, path[0] == "embed", path[1] == "video", isSafeToken(path[2])
+        else { return nil }
+        return "https://www.dailymotion.com/video/\(path[2])"
+    }
+
+    /// The Twitch player names what it is playing in the query and refuses to
+    /// run unless `parent` matches the page embedding it — so its `src` is the
+    /// one embed on the table that is *guaranteed* to fail when opened on its
+    /// own, whoever the reader is.
+    private static func twitch(query: [String: String]) -> String? {
+        if let clip = query["clip"], isSafeToken(clip) {
+            return "https://clips.twitch.tv/\(clip)"
+        }
+        if let video = query["video"], isSafeToken(video) {
+            // Ids are written bare and with the `v` the old URLs carried.
+            let id = video.hasPrefix("v") ? String(video.dropFirst()) : video
+            guard !id.isEmpty, id.allSatisfy(\.isASCII), id.allSatisfy(\.isNumber) else { return nil }
+            return "https://www.twitch.tv/videos/\(id)"
+        }
+        if let channel = query["channel"], isSafeToken(channel) {
+            return "https://www.twitch.tv/\(channel)"
+        }
+        return nil
+    }
+
+    /// `/e/<id>` is the embed, `/o/` and `/s/` its other spellings; the page is
+    /// the id on its own.
+    private static func streamable(path: [String]) -> String? {
+        guard path.count >= 2, ["e", "o", "s"].contains(path[0]), isSafeToken(path[1])
+        else { return nil }
+        return "https://streamable.com/\(path[1])"
+    }
+
+    private static func loom(path: [String]) -> String? {
+        guard path.count >= 2, path[0] == "embed", isSafeToken(path[1]) else { return nil }
+        return "https://www.loom.com/share/\(path[1])"
+    }
+
+    /// `embed.ted.com/talks/<slug>`, and `/talks/lang/<code>/<slug>` for a talk
+    /// embedded in a particular language. Both lead to the same public talk.
+    private static func ted(path: [String]) -> String? {
+        guard path.count >= 2, path[0] == "talks" else { return nil }
+        let slug = path[1] == "lang" ? path.dropFirst(3).first : path[1]
+        guard let slug, isSafeToken(slug) else { return nil }
+        return "https://www.ted.com/talks/\(slug)"
+    }
+
+    /// `/embed/<kind>/<id>`, and `/embed-podcast/<kind>/<id>` from the older
+    /// podcast widget. The kind is checked against the shapes Spotify actually
+    /// has pages for rather than passed through, so a `src` naming something
+    /// else cannot invent a URL.
+    private static func spotify(path: [String]) -> String? {
+        let kinds: Set<String> = ["track", "album", "artist", "playlist", "episode", "show"]
+        guard path.count >= 3, path[0] == "embed" || path[0] == "embed-podcast",
+              kinds.contains(path[1]), isSafeToken(path[2])
+        else { return nil }
+        return "https://open.spotify.com/\(path[1])/\(path[2])"
+    }
+
+    /// The widget is handed what to play as a `url` parameter. When that is the
+    /// public permalink it is exactly what the card wants; when it is the other
+    /// spelling widgets are generated with — `api.soundcloud.com/tracks/<id>` —
+    /// there is no page behind it, and turning one into the other would take an
+    /// API key and a request made on the reader's behalf.
+    private static func soundCloud(query: [String: String]) -> String? {
+        guard let target = query["url"],
+              let components = URLComponents(string: target),
+              let host = components.host?.lowercased(),
+              host == "soundcloud.com" || host == "www.soundcloud.com" || host == "m.soundcloud.com"
+        else { return nil }
+        let segments = components.path.split(separator: "/").map(String.init)
+        guard !segments.isEmpty, segments.allSatisfy(isSafeToken) else { return nil }
+        return "https://soundcloud.com/" + segments.joined(separator: "/")
+    }
+
+    /// The widget names the show as a `feed` path rather than a whole URL, so
+    /// there is no host to check here — only segments to vouch for before they
+    /// are put back behind Mixcloud's own. The trailing slash is part of how
+    /// Mixcloud spells a permalink.
+    private static func mixcloud(query: [String: String]) -> String? {
+        guard let feed = query["feed"] else { return nil }
+        let segments = feed.split(separator: "/").map(String.init)
+        guard !segments.isEmpty, segments.allSatisfy(isSafeToken) else { return nil }
+        return "https://www.mixcloud.com/" + segments.joined(separator: "/") + "/"
+    }
+
+    /// `/<show>/embed/episodes/<slug>` for an episode and `/<show>/embed` for
+    /// the whole show: the public page is the same path with `embed` taken out.
+    private static func anchor(path: [String]) -> String? {
+        guard let embedIndex = path.firstIndex(of: "embed") else { return nil }
+        var segments = path
+        segments.remove(at: embedIndex)
+        guard !segments.isEmpty, segments.allSatisfy(isSafeToken) else { return nil }
+        return "https://anchor.fm/" + segments.joined(separator: "/")
+    }
+
+    /// `/posts/<id>/embed/v4`, whose page is the post the id already names.
+    private static func audioboom(path: [String]) -> String? {
+        guard path.count >= 2, path[0] == "posts", isSafeToken(path[1]) else { return nil }
+        return "https://audioboom.com/posts/\(path[1])"
+    }
+
+    /// The first value for each name, since a repeated parameter is a malformed
+    /// embed rather than a meaningful one and taking the first is what a player
+    /// reading its own query would do.
+    private static func queryValues(of components: URLComponents) -> [String: String] {
+        var values: [String: String] = [:]
+        for item in components.queryItems ?? [] {
+            guard let value = item.value, values[item.name] == nil else { continue }
+            values[item.name] = value
+        }
+        return values
+    }
+
+    /// Whether a fragment read out of an embed URL can be spliced into a
+    /// canonical one as it stands.
+    ///
+    /// This is the whole safety story for `canonicalURL(for:)`, so it is an
+    /// allow-list of the unreserved URL characters and nothing else: no `%`,
+    /// which would let an encoded separator through; no `/`, `:`, `?`, `#`, `@`
+    /// or `\`, which are the characters that could move the destination; and no
+    /// quote or angle bracket, which is why nothing here can reach the
+    /// attribute as markup. A provider id that needs more than this is a `src`
+    /// the app declines to translate, not one it guesses at.
+    private static func isSafeToken(_ token: String) -> Bool {
+        !token.isEmpty && token.count <= 128 && token.allSatisfy { character in
+            character.isASCII
+                && (character.isLetter || character.isNumber || "-._~".contains(character))
+        }
     }
 
     /// The host of a URL, or nil when there isn't one to name.
@@ -210,6 +460,20 @@ nonisolated enum EmbedPlaceholder {
     /// twice turns `&amp;` in a query string into a literal `&amp;`.
     private static func escapedAttribute(_ value: String) -> String {
         value
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+    }
+
+    /// A URL this file built, which is the one case where `&` *must* be
+    /// escaped. `escapedAttribute` leaves it alone because it re-emits the
+    /// body's own source text, where an ampersand already arrives encoded; a
+    /// canonical URL is assembled here from literals, so `watch?v=x&t=30` is a
+    /// bare `&` that has to become `&amp;` to survive the attribute. The rest
+    /// cannot occur after `isSafeToken` and are escaped anyway, so this stays
+    /// correct if the token rule is ever loosened.
+    private static func escapedCanonical(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "<", with: "&lt;")
     }

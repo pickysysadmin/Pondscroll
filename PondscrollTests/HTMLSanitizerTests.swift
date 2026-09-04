@@ -86,7 +86,10 @@ struct HTMLSanitizerTests {
 
         #expect(clean.contains("class=\"reader-embed\""))
         #expect(clean.contains("Watch on YouTube"))
-        #expect(clean.contains("href=\"https://www.youtube.com/embed/abc123\""))
+        #expect(
+            clean.contains("href=\"https://www.youtube.com/watch?v=abc123\""),
+            "the card opens the page the embed stands for, which is what #68 was"
+        )
         #expect(!clean.contains("width=\"560\""), "the frame's own attributes go with it")
         #expect(!clean.contains("allowfullscreen"))
         #expect(clean.contains("<figcaption>The clip</figcaption>"), "the caption is untouched")

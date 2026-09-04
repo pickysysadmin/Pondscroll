@@ -78,7 +78,10 @@ struct EmbedPlaceholderTests {
             resolved: "https://www.youtube.com/embed/abc123"
         )
         #expect(video?.contains("Watch on YouTube") == true)
-        #expect(video?.contains("href=\"https://www.youtube.com/embed/abc123\"") == true)
+        #expect(
+            video?.contains("href=\"https://www.youtube.com/watch?v=abc123\"") == true,
+            "the card opens the page, not the player the frame would have loaded"
+        )
         #expect(video?.contains("class=\"reader-embed\"") == true)
 
         let audio = EmbedPlaceholder.markup(
@@ -163,9 +166,12 @@ struct EmbedPlaceholderTests {
 
     @Test("A quote in the URL cannot break out of the attribute")
     func markupEscapesTheHref() {
+        // An unrecognised host, because that is the path where the feed's own
+        // text reaches the attribute. A card that could be translated is built
+        // from literals instead, which `canonicalURLIgnoresTheRawHref` covers.
         let card = EmbedPlaceholder.markup(
-            href: "https://youtube.com/embed/a\"><script>x</script>",
-            resolved: "https://youtube.com/embed/a"
+            href: "https://player.example/embed/a\"><script>x</script>",
+            resolved: "https://player.example/embed/a"
         )
         #expect(card?.contains("<script>") == false)
         #expect(card?.contains("&quot;&gt;&lt;script") == false, "only `\"` and `<` are escaped")
@@ -178,9 +184,163 @@ struct EmbedPlaceholderTests {
         // Escaping `&` again would turn `&amp;` into a literal `&amp;` in the
         // URL the browser opens, which is the same rule `HTMLSanitizer` follows.
         let card = EmbedPlaceholder.markup(
-            href: "https://www.youtube.com/embed/abc?start=30&amp;end=60",
-            resolved: "https://www.youtube.com/embed/abc?start=30&end=60"
+            href: "https://player.example/embed/abc?start=30&amp;end=60",
+            resolved: "https://player.example/embed/abc?start=30&end=60"
         )
         #expect(card?.contains("start=30&amp;end=60") == true)
+    }
+
+    // MARK: - The page an embed stands for
+
+    @Test("A player URL is translated into the page a browser can open")
+    func canonicalURLTranslatesKnownPlayers() {
+        // The left column is the shape feeds actually write; the right is what
+        // the provider serves to somebody who followed a link. (#68.)
+        let cases: [(String, String)] = [
+            // The one from the report: FixTheNews writes every video this way,
+            // and YouTube answers a top-level request for it with "Video player
+            // configuration error — Error 153".
+            ("https://www.youtube-nocookie.com/embed/xbBdIG--b58?rel=0&autoplay=0&enablejsapi=0",
+             "https://www.youtube.com/watch?v=xbBdIG--b58"),
+            ("https://www.youtube.com/embed/abc123", "https://www.youtube.com/watch?v=abc123"),
+            ("https://www.youtube.com/v/abc123", "https://www.youtube.com/watch?v=abc123"),
+            ("https://www.youtube.com/embed/videoseries?list=PL9tY",
+             "https://www.youtube.com/playlist?list=PL9tY"),
+            ("https://player.vimeo.com/video/76979871", "https://vimeo.com/76979871"),
+            ("https://player.vimeo.com/video/76979871?h=8272103f6e",
+             "https://vimeo.com/76979871/8272103f6e"),
+            ("https://geo.dailymotion.com/player.html?video=x7tgad0",
+             "https://www.dailymotion.com/video/x7tgad0"),
+            ("https://www.dailymotion.com/embed/video/x7tgad0",
+             "https://www.dailymotion.com/video/x7tgad0"),
+            ("https://player.twitch.tv/?channel=esl_sc2&parent=example.com",
+             "https://www.twitch.tv/esl_sc2"),
+            ("https://player.twitch.tv/?video=v126482585", "https://www.twitch.tv/videos/126482585"),
+            ("https://clips.twitch.tv/embed?clip=AwkwardHelplessSalamander",
+             "https://clips.twitch.tv/AwkwardHelplessSalamander"),
+            ("https://streamable.com/e/moo1x", "https://streamable.com/moo1x"),
+            ("https://www.loom.com/embed/e5e4e8", "https://www.loom.com/share/e5e4e8"),
+            ("https://embed.ted.com/talks/my_talk", "https://www.ted.com/talks/my_talk"),
+            ("https://embed.ted.com/talks/lang/en/my_talk", "https://www.ted.com/talks/my_talk"),
+            ("https://open.spotify.com/embed/track/xyz", "https://open.spotify.com/track/xyz"),
+            ("https://open.spotify.com/embed-podcast/episode/xyz",
+             "https://open.spotify.com/episode/xyz"),
+            ("https://w.soundcloud.com/player/?url=https%3A%2F%2Fsoundcloud.com%2Fartist%2Ftrack&auto_play=false",
+             "https://soundcloud.com/artist/track"),
+            ("https://www.mixcloud.com/widget/iframe/?feed=%2Fshow%2Fepisode%2F",
+             "https://www.mixcloud.com/show/episode/"),
+            ("https://anchor.fm/my-show/embed/episodes/ep-one-abc123",
+             "https://anchor.fm/my-show/episodes/ep-one-abc123"),
+            ("https://embeds.audioboom.com/posts/8123456/embed/v4",
+             "https://audioboom.com/posts/8123456")
+        ]
+        for (embed, page) in cases {
+            #expect(EmbedPlaceholder.canonicalURL(for: embed) == page, "\(embed)")
+        }
+    }
+
+    @Test("A timestamp survives, since the article pointed at a moment")
+    func canonicalURLKeepsTheStartTime() {
+        // `start` is the one embed parameter that changes what the reader sees.
+        // `rel`, `showinfo` and the rest only configured a player that is not
+        // being drawn, so they go.
+        #expect(
+            EmbedPlaceholder.canonicalURL(for: "https://www.youtube.com/embed/abc?start=90&rel=0")
+                == "https://www.youtube.com/watch?v=abc&t=90"
+        )
+        #expect(
+            EmbedPlaceholder.canonicalURL(for: "https://www.youtube.com/embed/abc?start=1m30s")
+                == "https://www.youtube.com/watch?v=abc",
+            "a start that is not a count of seconds is dropped, not guessed at"
+        )
+    }
+
+    @Test("An ampersand this file wrote is escaped, unlike one the feed wrote")
+    func markupEscapesAmpersandsItGenerates() {
+        // The other half of the rule the test above states: `escapedAttribute`
+        // leaves `&` alone because it re-emits source text that arrives already
+        // encoded. A canonical URL is assembled from literals, so its `&` is
+        // bare and has to be escaped to survive the attribute.
+        let card = EmbedPlaceholder.markup(
+            href: "https://www.youtube.com/embed/abc?start=90",
+            resolved: "https://www.youtube.com/embed/abc?start=90"
+        )
+        #expect(card?.contains("href=\"https://www.youtube.com/watch?v=abc&amp;t=90\"") == true)
+    }
+
+    @Test("An embed with no page behind it keeps the URL it came with")
+    func canonicalURLLeavesUntranslatableEmbedsAlone() {
+        // White-label players whose embed page is the only page, and ids that
+        // name the work in a spelling the public URL does not contain. Guessing
+        // at these would take a request made on the reader's behalf, which is
+        // the thing the card exists to avoid.
+        for url in [
+            "https://fast.wistia.net/embed/iframe/abc123",
+            "https://players.brightcove.net/1234/default_default/index.html?videoId=567",
+            "https://bandcamp.com/EmbeddedPlayer/album=123456/size=large",
+            "https://rumble.com/embed/v1abc2/?pub=4",
+            "https://odysee.com/$/embed/my-video/abc123",
+            "https://player.simplecast.com/abc-123-def",
+            "https://player.megaphone.fm/ABC1234567890",
+            "https://html5-player.libsyn.com/embed/episode/id/12345678",
+            "https://pca.st/episode/abc-123",
+            "https://youtu.be/abc123",
+            "https://www.player.example/embed/1"
+        ] {
+            #expect(EmbedPlaceholder.canonicalURL(for: url) == nil, "\(url)")
+        }
+    }
+
+    @Test("A widget pointed at the API has no page to open")
+    func canonicalURLRefusesSoundCloudAPIPermalinks() {
+        // The other spelling SoundCloud widgets are generated with. Turning
+        // `api.soundcloud.com/tracks/<id>` into a permalink takes an API key and
+        // a request, so the card keeps the widget URL and says so honestly.
+        #expect(
+            EmbedPlaceholder.canonicalURL(
+                for: "https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F123"
+            ) == nil
+        )
+    }
+
+    @Test("Nothing from the feed can move where a translated card goes")
+    func canonicalURLRefusesUnsafeFragments() {
+        // Every canonical URL is a literal host with fragments spliced in, so
+        // the fragments are the whole attack surface: anything carrying a
+        // separator, a scheme, an authority or markup is refused outright and
+        // the card falls back to the URL the body wrote.
+        for url in [
+            "https://www.youtube.com/embed/javascript:alert(1)",
+            "https://player.vimeo.com/video/1%22%3E%3Cscript%3E",
+            "https://player.twitch.tv/?channel=a%2F..%2Fb",
+            "https://w.soundcloud.com/player/?url=https%3A%2F%2Fattacker.example%2Fx",
+            "https://www.mixcloud.com/widget/iframe/?feed=https%3A%2F%2Fattacker.example%2Fx"
+        ] {
+            #expect(EmbedPlaceholder.canonicalURL(for: url) == nil, "\(url)")
+        }
+    }
+
+    @Test("A translated card is built from literals, not from the feed's text")
+    func canonicalURLIgnoresTheRawHref() {
+        // The raw `href` is only re-emitted for a card that could not be
+        // translated. Here it can be, so the quote-and-tag payload in the
+        // source text never reaches the attribute at all.
+        let card = EmbedPlaceholder.markup(
+            href: "https://www.youtube.com/embed/abc\"><script>x</script>",
+            resolved: "https://www.youtube.com/embed/abc"
+        )
+        #expect(card?.contains("href=\"https://www.youtube.com/watch?v=abc\"") == true)
+        #expect(card?.contains("script") == false)
+    }
+
+    @Test("The card is translated from what the renderer would navigate to")
+    func canonicalURLReadsTheDecodedURL() {
+        // The same rule the provider name follows, for the same reason: read
+        // the raw text and a card could print one host and open another.
+        let card = EmbedPlaceholder.markup(
+            href: "https://youtube.com&#46;attacker.example/embed/abc",
+            resolved: "https://youtube.com.attacker.example/embed/abc"
+        )
+        #expect(card?.contains("youtube.com/watch") == false)
     }
 }
