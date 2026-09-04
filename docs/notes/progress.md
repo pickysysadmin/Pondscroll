@@ -2556,3 +2556,59 @@ building one for, and the guard is the whole mechanism: nine rejected candidates
 accepted spellings. `ReaderDocumentTests` covers the headline fallback for two of them.
 
 505 unit tests green on the iPhone simulator — 502 plus the three new ones — and 504 on macOS.
+
+### #69 — Sync on exit ✅ 2026-09-03
+
+Read state is local-first: `PendingOperationQueue.setRead` writes the store and enqueues
+a row, and the UI reflects the tap without waiting on the network. Every drain there was,
+though, lived inside `SyncEngine.sync()`, and the only things that called it were launch,
+pull-to-refresh, the sidebar button, sign-in and clear-cache. So a session that ended
+without one of those left the read state on the device — nothing lost, it pushes on the
+next launch, but "the next launch" can be days, and in the meantime the iPhone goes on
+showing articles the iPad has already read. That is the report exactly.
+
+**There is no reliable "on exit" to hang it on.** iOS does not deliver
+`applicationWillTerminate` for a suspended app the user swipes out of the switcher, which
+is precisely the case the issue describes. Backgrounding *is* delivered, and it arrives
+while the process can still make a request, so `BackgroundPush` hangs on that instead and
+holds the process awake with `UIApplication.beginBackgroundTask` — without an assertion
+iOS suspends the app on the way out and the request freezes mid-flight. The plain
+finite-length assertion needs no entitlement and no `UIBackgroundModes`, so the free
+personal team is not in the way here the way it is for iCloud.
+
+**`.background` on iOS, `.inactive` on macOS**, and the split is the whole of
+`endsTheSession(_:)`. iOS passes through `.inactive` for a pulled-down notification
+banner, an app-switcher peek and Control Centre, none of which end a reading session;
+`ArticleReaderView` flushes scroll progress there because a local write is free, and this
+deliberately does not follow it. A Mac window that is open never reaches `.background` at
+all, so switching to another app is the only signal available. Quitting sounds like the
+better macOS moment and is not usable: AppKit's termination callbacks are synchronous, and
+an async push started from one races the process exit it was meant to beat.
+
+**A push, not a sync.** `AppEnvironment.pushPendingChanges()` drains the queue and stops.
+The pull is the expensive half and it rewrites the cache for a screen nobody is looking
+at; `lastSyncedAt` stays where it is, which is honest — nothing was pulled — and keeps
+`ArticleListView` from re-grouping a list that has gone off screen. An empty queue makes
+no request at all, which matters because on macOS this fires on every switch away from the
+app.
+
+**One writer, through the existing slot.** The push takes `syncTask` the same way
+`refresh(userInitiated:)` does, with no await between the check and the claim — that is
+what makes taking the slot atomic on the main actor, and it is why a refresh landing on
+the way back in joins the push rather than starting a second drain against the same rows.
+The cost is stated in the code rather than hidden: that one pull-to-refresh gets a push
+and no pull and the user pulls again. A second slot, or a slot that knows what kind of
+work it holds, buys a re-check-after-await race in the one class that cannot afford one.
+
+Only a failed push reports itself, as the `warning` the sidebar already draws. A push that
+worked has nothing to say and would only overwrite whatever the last sync left there; one
+that failed is the reason the other device is still out of date, and the user finds out
+when they come back. The sentence itself moved to `SyncState.unsentChanges(_:_:)` so the
+sync path and the background path cannot drift into two wordings for one fact.
+
+Six tests in `BackgroundPushTests`, driven through the real environment, store and queue
+with only HTTP gated. The two that carry the design: `pushDoesNotPull` asserts on the wire
+that no `stream/items/ids`, `contents` or `subscription/list` request is made, because "it
+only pushes" is a claim about requests rather than about intent; and
+`pushAndRefreshDoNotInterleave` runs both concurrently and expects exactly one `edit-tag`.
+716 unit tests green on the iPhone simulator, 715 on macOS.

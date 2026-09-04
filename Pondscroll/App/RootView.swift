@@ -14,6 +14,9 @@ import SwiftUI
 struct RootView: View {
 
     @Environment(AppEnvironment.self) private var environment
+    /// Watched for one thing only: the moment the reading session ends and the
+    /// unsent read state has to go to the server. See `BackgroundPush`.
+    @Environment(\.scenePhase) private var scenePhase
 
     /// Nil at launch, deliberately.
     ///
@@ -156,6 +159,15 @@ struct RootView: View {
         // while `needsAccount` is true.
         .onChange(of: environment.needsAccount) { _, needsAccount in
             if needsAccount { sheet = .account }
+        }
+        // Issue #69. Marking read is local-first, so leaving the app is the last
+        // moment Pondscroll gets to tell the server what was read before the
+        // other device is asked about it. Held here rather than in Pane 2 or
+        // Pane 3 because it is a property of the app being closed, not of
+        // whichever pane happened to be on screen when it was.
+        .onChange(of: scenePhase) { _, phase in
+            guard BackgroundPush.endsTheSession(phase) else { return }
+            BackgroundPush.run { await environment.pushPendingChanges() }
         }
         .sheet(item: $sheet) { sheet in
             Group {

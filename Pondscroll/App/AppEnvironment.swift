@@ -40,9 +40,7 @@ nonisolated enum SyncState: Equatable {
     /// called — a thrown `sync()` never gets here.
     static func afterSuccessfulPull(_ report: SyncReport) -> SyncState {
         if let failure = report.pushFailure {
-            let count = report.pendingOperations
-            let noun = count == 1 ? "change" : "changes"
-            return .warning("\(count) \(noun) still to send — \(failure)")
+            return .unsentChanges(report.pendingOperations, failure)
         }
         // Truncation outranks a discarded id, because it is the one that says
         // the list the app acted on was incomplete. Testing the discard first
@@ -78,6 +76,14 @@ nonisolated enum SyncState: Equatable {
             return .notice("\(report.markedRead) articles were marked read on another device.")
         }
         return .idle
+    }
+
+    /// The one sentence an unsent queue gets, wherever the push that failed
+    /// happened to run. A sync reports it through `afterSuccessfulPull`; a
+    /// background push has no pull to report and calls this directly.
+    static func unsentChanges(_ count: Int, _ failure: String) -> SyncState {
+        let noun = count == 1 ? "change" : "changes"
+        return .warning("\(count) \(noun) still to send — \(failure)")
     }
 
     /// Where read-by-absence stops being routine. Below this it is the ordinary
@@ -836,6 +842,79 @@ final class AppEnvironment {
         guard !Task.isCancelled else { return }
         await sidebar.load()
         await loadMissingIcons()
+    }
+
+    /// Sends queued read/unread changes, and does nothing else.
+    ///
+    /// Issue #69: read state is local-first, so a session that ends without a
+    /// sync leaves it on the device and the user's other device keeps showing
+    /// articles they have already read. `BackgroundPush` calls this as the app
+    /// leaves the foreground.
+    ///
+    /// **A push, not a sync.** The pull is what makes a sync expensive, and it
+    /// rewrites the cache for a screen nobody is looking at; the queue drain is
+    /// the entire fix. It also keeps `lastSyncedAt` where it is, which is honest
+    /// — nothing was pulled — and stops `ArticleListView` from re-grouping a
+    /// list that has gone off screen.
+    ///
+    /// Runs through the same `syncTask` slot as `refresh(userInitiated:)`, so a
+    /// pull-to-refresh arriving on the way back in joins this rather than
+    /// interleaving a second drain against the same rows. The cost, stated
+    /// plainly: that one pull-to-refresh then gets a push and no pull, and the
+    /// user has to pull again. It is the narrow window between foregrounding
+    /// and a push finishing, it costs a gesture rather than any data, and the
+    /// alternative — a second slot, or a slot that knows what kind of work it
+    /// holds — buys a re-check-after-await race in the one place this class
+    /// cannot afford one.
+    func pushPendingChanges() async {
+        // A cache clear owns the queue while it runs — the same reason
+        // `refresh` steps aside, and here it matters more: `pushing` is a drain
+        // already in flight against these exact rows.
+        if cacheClearState.isPurging { return }
+        if let syncTask {
+            // Joined rather than skipped, because a sync drains the queue as its
+            // first act — so waiting for it *is* the push. Skipping would also
+            // release the background assertion the caller is holding and let the
+            // system suspend the app mid-request.
+            //
+            // The gap this leaves: a change made after that sync's drain and
+            // before it finishes waits for the next launch. That is exactly
+            // today's behaviour, so it is a case this doesn't improve rather
+            // than one it breaks.
+            return await syncTask.value
+        }
+        // No await between the check above and the claim below, deliberately —
+        // `refresh` is built the same way, and it is what makes taking the slot
+        // atomic on the main actor.
+        let task = Task { await self.performPendingPush() }
+        syncTask = task
+        await task.value
+        if syncTask == task { syncTask = nil }
+    }
+
+    private func performPendingPush() async {
+        // The same rule the launch sync follows in `RootView`: a UI-test run
+        // must not reach the network. Stated here rather than at the scene-phase
+        // hook so it sits on the thing that actually makes the request.
+        guard !isUITesting else { return }
+        guard let credentials,
+              let client = try? GReaderClient(credentials: credentials, session: session)
+        else { return }
+
+        // Asked before anything is built or sent, so an app closed with nothing
+        // marked makes no request at all — which is the common case, and the
+        // one that has to stay free.
+        guard let queued = try? await queue.pending(), !queued.isEmpty else { return }
+
+        let push = await queue.drain(pushingTo: client)
+        guard !Task.isCancelled else { return }
+        // Only a failure is reported. A push that worked has nothing to say and
+        // would only overwrite whatever the last sync left on the banner; one
+        // that didn't is why the reader's other device is still out of date, and
+        // they find that out when they come back.
+        if let failure = push.failure {
+            syncState = .unsentChanges(push.remaining, failure)
+        }
     }
 
     /// Reads the cache without touching the network. Used on appear so the
