@@ -2612,3 +2612,62 @@ that no `stream/items/ids`, `contents` or `subscription/list` request is made, b
 only pushes" is a claim about requests rather than about intent; and
 `pushAndRefreshDoNotInterleave` runs both concurrently and expects exactly one `edit-tag`.
 716 unit tests green on the iPhone simulator, 715 on macOS.
+
+### #70 — One image, once ✅ 2026-09-06
+
+The report was three observations: Fix The News shows its lead image at the top *and*
+the bottom, Ars Technica shows its picture twice at the bottom, BleepingComputer is fine.
+The obvious reading — "that's just how RSS feeds are" — is wrong, and checking is what
+this chunk mostly was. Ars's `content:encoded` has **no images at all**; it sends one
+`<media:content>`. Fix The News opens its body with the image and also declares it as the
+`<enclosure>`. Neither publisher sends a duplicate.
+
+**FreshRSS makes it.** Serving an item over the Google Reader API, it renders every
+out-of-band image back into the body as a `<figure class="enclosure">` appended after the
+article's own markup. For Ars that figure holds *two* pictures, because the
+`<media:thumbnail>` nested inside `<media:content>` is rendered alongside its parent — a
+500x500 square crop and the 1152x648 original, stacked. Read straight off the dev
+instance: 15 of 15 Ars items carry exactly two `<img>` and an enclosure figure, 5 of 5
+BleepingComputer items carry none of either. That is the whole of the issue, and it is why
+nothing in the app looked wrong — by the time `GReaderDTOs` sees the item, the extra
+`<img>` is indistinguishable from one the publisher wrote.
+
+**Two shapes, two rules, and they cannot be one rule.** The Ars pair is settled
+structurally: FreshRSS labels the crop `class="enclosure-thumbnail"`, so the filter reads
+the label rather than guessing from URLs. Guessing gets it backwards — the crop comes
+*first*, so "keep the first" keeps the square thumbnail and drops the photo. The Fix The
+News pair has nothing structural to go on, both being ordinary `<img>`, so it is settled
+on identity. Comparing the URLs does not work: an image CDN puts its transform in the URL,
+and the body's copy and the enclosure's copy differ by a `w_2400,c_limit` and nothing
+else. What they share is the origin URL the CDN fetches, carried percent-encoded in the
+path and byte-identical in both. That inner URL is the key.
+
+**Nothing else is normalised, deliberately.** Stripping a `-500x500` before the extension,
+or dropping query strings, would collapse more variants together and would also collapse
+`photo.php?id=1` with `photo.php?id=2`. The cost of a collision here is an image the
+reader never sees, so a missed duplicate is the failure worth having.
+
+**Only enclosure figures lose an image; the body never does.** A publisher repeating an
+image is making a layout decision — a divider, a recurring logo — and a general "drop
+every repeat" pass would silently undo it. The server's copy is always the one in the
+figure, so that is the only place an image is taken from. A figure left holding no images
+goes with them, since a credit line under a picture that is no longer there reads as a
+stray sentence — unless it holds an `<audio>`, `<video>` or `<a>`, which is what keeps Fix
+The News's podcast episodes, whose enclosure is an mp3 and never had an image, from being
+removed as empty frames.
+
+**It runs before `HTMLSanitizer`, and the order is a requirement.** Both rules read
+`class`, and `class` is not on the sanitizer's attribute allow-list — afterwards there is
+nothing left to read. Both passes only remove, so the content cap still bounds the result.
+A body with no enclosure returns as the identical string after one substring search, which
+is the common case and the reason that check is first: this runs per item per sync.
+
+Existing rows keep their duplicate. `SyncEngine.fetchMissingBodies` never re-fetches a
+body it already holds, so nothing rewrites them, and no remediation pass ships — the same
+call #55 made for the sanitizer, for the same reason.
+
+26 new tests, 25 in `DuplicateImagePrunerTests` and one in `GReaderDTOTests` that asserts
+the ordering end to end on the markup `rss.fizi.ca` actually returns. The fixtures are the
+real feeds' markup, because the whole difficulty of this issue was that the duplicate is
+invisible in the publisher's XML. 750 unit tests green on the iPhone simulator, 749 on
+macOS.

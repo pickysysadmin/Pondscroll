@@ -339,6 +339,30 @@ struct GReaderDTOTests {
         #expect(try decoder.decode(ItemsDTO.self, from: json).items[0].contentHTML == emoji)
     }
 
+    /// Issue #70. The duplicate is FreshRSS's, added on its way out of the
+    /// server, so it has to be gone before the body is stored — and the pass
+    /// that removes it reads `class`, which the sanitizer strips. This asserts
+    /// the two run in the order that makes both work, on the markup
+    /// `rss.fizi.ca` actually returns for an Ars item.
+    @Test("The server's duplicate image is gone before the body is stored")
+    func enclosureDuplicateIsPrunedOnTheWayIn() throws {
+        let photo = "https://cdn.arstechnica.net/wp-content/uploads/2026/09/Spectrum-1152x648.jpg"
+        let crop = "https://cdn.arstechnica.net/wp-content/uploads/2026/09/Spectrum-500x500.jpg"
+        let body = "<p>Isar launched.</p><figure class=\\\"enclosure\\\">"
+            + "<p><img class=\\\"enclosure-thumbnail\\\" src=\\\"\(crop)\\\" alt=\\\"\\\" /></p>"
+            + "<p class=\\\"enclosure-content\\\"><img src=\\\"\(photo)\\\" alt=\\\"\\\" /></p>"
+            + "<p class=\\\"enclosure-credits\\\">© Isar Aerospace</p></figure>"
+        let json = Data("""
+        {"items":[{"id":"tag:google.com,2005:reader/item/0000000000000003","published":1,
+        "origin":{"streamId":"feed/2"},"summary":{"content":"\(body)"}}]}
+        """.utf8)
+
+        let html = try decoder.decode(ItemsDTO.self, from: json).items[0].contentHTML
+        #expect(html.contains(photo))
+        #expect(!html.contains(crop), "the square crop is the server's second copy of the photo")
+        #expect(!html.contains("class="), "the sanitizer still runs, and still has no class")
+    }
+
     @Test("Read state is carried in the categories array")
     func readStateComesFromCategories() throws {
         let items = try decoder.decode(ItemsDTO.self, from: Fixture.data("contents")).items

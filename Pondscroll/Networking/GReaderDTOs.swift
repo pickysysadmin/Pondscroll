@@ -258,8 +258,16 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
     /// only stores affected are ones that ran a build from before this filter
     /// landed — a set that shrinks to nothing and that a reinstall clears. See
     /// issue #55.
+    ///
+    /// **`DuplicateImagePruner` runs first, and the order is a requirement
+    /// rather than a preference.** It decides what to remove from `class` —
+    /// FreshRSS labels the enclosure block it appends, and the square crop
+    /// inside it — and `class` is not on the sanitizer's attribute allow-list,
+    /// so after the filter there is nothing left to read. Both passes are
+    /// removals, so the cap re-applied below still bounds the result. See
+    /// issue #70.
     var contentHTML: String {
-        let clean = HTMLSanitizer.sanitize(cappedContentHTML)
+        let clean = HTMLSanitizer.sanitize(DuplicateImagePruner.pruned(cappedContentHTML))
         // The filter can end up a few characters longer than what it was given —
         // it emits void elements self-closing, so `<br>` comes back `<br />`.
         // Re-applying the cap keeps the ceiling the ceiling rather than "the
