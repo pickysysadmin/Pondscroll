@@ -117,10 +117,15 @@ final class ArticleListModel {
     ///
     /// Clears the sticky article: it belongs to what was on screen, and leaving
     /// it set would splice a row from the old scope into the new one.
-    func setScope(_ newScope: ArticleQuery.Scope) {
-        guard newScope != scope else { return }
+    ///
+    /// Returns whether the scope actually moved, which is what tells the view
+    /// whether a reload is owed — see the `task(id: scope)` it is called from.
+    @discardableResult
+    func setScope(_ newScope: ArticleQuery.Scope) -> Bool {
+        guard newScope != scope else { return false }
         scope = newScope
         stickyArticleID = nil
+        return true
     }
 
     /// Records that the reader was opened on an article. Replaces any previous
@@ -145,7 +150,7 @@ final class ArticleListModel {
         let query = self.query
 
         do {
-            var results = try await articles.articles(matching: query)
+            var results = try await articles.rows(matching: query)
             let unread = try await articles.unreadIDs(inScope: query.scope).count
 
             if let sticky = try await stickyArticle(missingFrom: results, query: query) {
@@ -175,24 +180,24 @@ final class ArticleListModel {
     /// something else, and splicing in a row that doesn't match reads as a
     /// search bug rather than a courtesy.
     private func stickyArticle(
-        missingFrom results: [ArticleSnapshot],
+        missingFrom results: [ArticleRow],
         query: ArticleQuery
-    ) async throws -> ArticleSnapshot? {
+    ) async throws -> ArticleRow? {
         guard let stickyArticleID,
               query.readFilter == .unread,
               query.normalizedSearchText == nil,
               !results.contains(where: { $0.id == stickyArticleID })
         else { return nil }
 
-        return try await articles.article(id: stickyArticleID)
+        return try await articles.article(id: stickyArticleID)?.row
     }
 
     /// Puts the sticky article back where the user last saw it rather than at
     /// the end, so the row doesn't jump on return.
     nonisolated static func splice(
-        _ article: ArticleSnapshot,
-        into results: [ArticleSnapshot]
-    ) -> [ArticleSnapshot] {
+        _ article: ArticleRow,
+        into results: [ArticleRow]
+    ) -> [ArticleRow] {
         var results = results
         let index = results.firstIndex { $0.publishedAt < article.publishedAt } ?? results.count
         results.insert(article, at: index)
@@ -203,7 +208,7 @@ final class ArticleListModel {
 
     /// The swipe action. Goes through the queue, so the change is pushed on the
     /// next sync instead of being reverted by it.
-    func toggleRead(_ article: ArticleSnapshot) async {
+    func toggleRead(_ article: ArticleRow) async {
         do {
             try await queue.setRead(article.id, !article.isRead)
         } catch {

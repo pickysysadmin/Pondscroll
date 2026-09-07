@@ -99,7 +99,7 @@ struct ArticleListView: View {
         }
         // The same sync Pane 1 pulls for. Nothing here reloads the list
         // afterwards on purpose: `refresh(userInitiated:)` moves `lastSyncedAt`
-        // when it lands, and the `task(id:)` below is already watching it.
+        // when it lands, and the `onChange` below is already watching it.
         .refreshable {
             await environment.refresh(userInitiated: true)
         }
@@ -133,8 +133,16 @@ struct ArticleListView: View {
             )
         }
         .task(id: scope) {
-            model.setScope(scope)
-            await model.load()
+            // A `task` is cancelled when its view disappears and started again
+            // when it reappears — and pushing the reader *is* a disappearance
+            // for this pane. Without the guard, closing the reader ran this
+            // whole load again for a scope that had not moved, alongside the
+            // one `onChange(of: path)` already asks for: three identical
+            // 500-row fetches queued on the one store actor, which is what the
+            // hitch on closing an article turned out to be.
+            if model.setScope(scope) || !model.hasLoaded {
+                await model.load()
+            }
             // After the load, so the row underneath the reader is already there
             // when it is closed again.
             //
@@ -150,8 +158,12 @@ struct ArticleListView: View {
             restorePendingArticle()
         }
         // A sync rewrites the cache underneath this list.
-        .task(id: environment.lastSyncedAt) {
-            await model.load()
+        //
+        // `onChange` rather than `task(id:)` for the same reason as above: a
+        // `task` keyed on this reruns every time the pane reappears, and coming
+        // back from the reader is not a sync.
+        .onChange(of: environment.lastSyncedAt) {
+            Task { await model.load() }
         }
         .onChange(of: path) { _, newPath in
             // A push means the reader was opened on that article; it becomes the
@@ -355,7 +367,7 @@ struct ArticleListView: View {
 
     // MARK: - Rows
 
-    private func row(_ article: ArticleSnapshot) -> some View {
+    private func row(_ article: ArticleRow) -> some View {
         NavigationLink(value: article.id) {
             VStack(alignment: .leading, spacing: Spacing.tight) {
                 HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
@@ -420,17 +432,17 @@ struct ArticleListView: View {
         }
     }
 
-    private func feedTitle(for article: ArticleSnapshot) -> String {
+    private func feedTitle(for article: ArticleRow) -> String {
         feedsByID[article.feedID]?.title ?? "Unknown feed"
     }
 
-    private func displayTitle(for article: ArticleSnapshot) -> String {
+    private func displayTitle(for article: ArticleRow) -> String {
         article.title.isEmpty ? "Untitled" : article.title
     }
 
     /// One spoken line per row — source, time, headline, read state — rather
     /// than four fragments VoiceOver reads in isolation.
-    private func accessibilityLabel(for article: ArticleSnapshot) -> String {
+    private func accessibilityLabel(for article: ArticleRow) -> String {
         let time = article.publishedAt.formatted(date: .omitted, time: .shortened)
         let state = article.isRead ? "read" : "unread"
         return "\(feedTitle(for: article)), \(time), \(displayTitle(for: article)), \(state)"
@@ -653,7 +665,7 @@ struct ArticleListView: View {
         }
     }
 
-    private func toggleRead(_ article: ArticleSnapshot) async {
+    private func toggleRead(_ article: ArticleRow) async {
         await model.toggleRead(article)
         // Pane 1's counts come from the same cache and have just changed.
         await environment.sidebar.load()

@@ -16,8 +16,15 @@ import Foundation
 
 nonisolated protocol ArticleStore: Sendable {
 
-    /// Pane 2's fetch.
+    /// The same query as `rows(matching:)`, with the article bodies.
+    ///
+    /// Nothing in the app fetches lists of whole articles — Pane 2 takes rows
+    /// and Pane 3 takes one article by id. This is the general form, and what
+    /// the store's own tests assert against.
     func articles(matching query: ArticleQuery) async throws -> [ArticleSnapshot]
+
+    /// Pane 2's fetch: the same query, without the bodies. See `ArticleRow`.
+    func rows(matching query: ArticleQuery) async throws -> [ArticleRow]
 
     func article(id: String) async throws -> ArticleSnapshot?
 

@@ -27,6 +27,26 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
     // MARK: - Articles
 
     func articles(matching query: ArticleQuery) throws -> [ArticleSnapshot] {
+        try matches(query).map(\.snapshot)
+    }
+
+    func rows(matching query: ArticleQuery) throws -> [ArticleRow] {
+        // Only the columns a row draws, so a 500-row list doesn't carry 3 MB of
+        // article bodies to Pane 2 — see `ArticleRow`. Dropped when a search is
+        // running, because that reads the body to match against it.
+        let properties: [PartialKeyPath<Article>]? = query.normalizedSearchText == nil
+            ? [\.id, \.feedID, \.title, \.publishedAt, \.isRead]
+            : nil
+        return try matches(query, fetching: properties).map(\.row)
+    }
+
+    /// The one fetch behind both of the above.
+    ///
+    /// `fetching` is SwiftData's `propertiesToFetch`: nil for every column.
+    private func matches(
+        _ query: ArticleQuery,
+        fetching properties: [PartialKeyPath<Article>]? = nil
+    ) throws -> [Article] {
         let (anyFeed, scopeFeedIDs) = try resolve(query.scope)
         let anyReadState = query.readFilter == .all
 
@@ -43,6 +63,10 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
             ]
         )
 
+        if let properties {
+            descriptor.propertiesToFetch = properties
+        }
+
         let search = query.normalizedSearchText
 
         // The limit can only be pushed into the fetch when nothing filters
@@ -51,7 +75,7 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
             descriptor.fetchLimit = limit
         }
 
-        var results = try modelContext.fetch(descriptor).map(\.snapshot)
+        var results = try modelContext.fetch(descriptor)
 
         if let search {
             // Filtered in memory rather than in the predicate: SwiftData's

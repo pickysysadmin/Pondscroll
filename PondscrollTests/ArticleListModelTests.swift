@@ -72,8 +72,8 @@ struct ArticleListModelTests {
     /// Looks a row up by id rather than by position. Two articles seeded with
     /// the same publish date have no defined order between them, so reaching for
     /// `groups.first?.articles.first` picks an arbitrary one of the two.
-    private func snapshot(_ harness: Harness, _ id: String) async throws -> ArticleSnapshot {
-        try #require(try await harness.store.article(id: id))
+    private func snapshot(_ harness: Harness, _ id: String) async throws -> ArticleRow {
+        try #require(try await harness.store.article(id: id)).row
     }
 
     // MARK: - Fetching
@@ -361,21 +361,13 @@ struct ArticleListModelTests {
 
     @Test("A spliced row goes back where it was, not on the end")
     func spliceKeepsPublishOrder() {
-        func snapshot(_ number: Int64, _ published: Date) -> ArticleSnapshot {
-            ArticleSnapshot(
+        func snapshot(_ number: Int64, _ published: Date) -> ArticleRow {
+            ArticleRow(
                 id: Sample.itemID(number),
                 feedID: "feed/2",
                 title: "Title",
-                author: nil,
-                url: nil,
                 publishedAt: published,
-                crawledAt: published,
-                contentHTML: "",
-                extractedHTML: nil,
-                aiSummary: nil,
-                isRead: false,
-                readAt: nil,
-                readingProgress: nil
+                isRead: false
             )
         }
 

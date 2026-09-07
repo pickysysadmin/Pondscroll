@@ -64,6 +64,29 @@ nonisolated struct ArticleSnapshot: Sendable, Identifiable, Hashable {
     let readingProgress: Double?
 }
 
+/// What Pane 2 draws, and nothing it doesn't.
+
+/// A second article type rather than a subset of `ArticleSnapshot`, because the
+/// difference is the article's body and the list is up to 500 rows wide. A
+/// snapshot carries `contentHTML`; publishing 500 of those to SwiftUI meant
+/// handing it ~3 MB of HTML that no row renders, and assigning that array to
+/// the list's observable property cost ~127 ms of main-actor time on every
+/// reload — measured on an iPad Air with a 477-row list, where it was the whole
+/// of the hitch on closing an article. The same assignment with rows costs
+/// 0.7 ms.
+///
+/// Pane 3 still takes the full `ArticleSnapshot`: it is one article and it
+/// needs the body.
+nonisolated struct ArticleRow: Sendable, Identifiable, Hashable {
+    /// GReader long form.
+    let id: String
+    let feedID: String
+    let title: String
+    /// The row's time, and what `ArticleGrouping` buckets by.
+    let publishedAt: Date
+    let isRead: Bool
+}
+
 // MARK: - Pending operation
 
 nonisolated struct PendingOperationSnapshot: Sendable, Identifiable, Hashable {
@@ -129,6 +152,32 @@ extension Article {
             isRead: isRead,
             readAt: readAt,
             readingProgress: readingProgress
+        )
+    }
+}
+
+extension Article {
+    var row: ArticleRow {
+        ArticleRow(
+            id: id,
+            feedID: feedID,
+            title: title,
+            publishedAt: publishedAt,
+            isRead: isRead
+        )
+    }
+}
+
+extension ArticleSnapshot {
+    /// The sticky article arrives as a full snapshot — `article(id:)` is the
+    /// reader's fetch — and is spliced into a list of rows.
+    var row: ArticleRow {
+        ArticleRow(
+            id: id,
+            feedID: feedID,
+            title: title,
+            publishedAt: publishedAt,
+            isRead: isRead
         )
     }
 }

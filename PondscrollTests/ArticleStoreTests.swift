@@ -249,6 +249,60 @@ struct ArticleStoreTests {
         #expect(try await store.existingIDs(among: []).isEmpty)
     }
 
+    // MARK: Rows
+
+    @Test("Rows answer the same query as articles, in the same order")
+    func rowsMatchArticles() async throws {
+        let store = try makeTestStore()
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), published: TestDate.reference, body: "<p>first</p>"),
+            Sample.item(
+                id: Sample.itemID(2),
+                published: TestDate.daysAgo(1),
+                body: "<p>second</p>",
+                isRead: true
+            ),
+        ])
+
+        let query = ArticleQuery(readFilter: .all)
+        let articles = try await store.articles(matching: query)
+        let rows = try await store.rows(matching: query)
+
+        #expect(rows.map(\.id) == articles.map(\.id))
+        #expect(rows.map(\.isRead) == articles.map(\.isRead))
+        #expect(rows.map(\.title) == articles.map(\.title))
+    }
+
+    /// The row fetch asks SwiftData for only the columns a row draws — except
+    /// when a search is running, which reads the body to match against it. This
+    /// is the test that would fail if that exception were dropped.
+    @Test("A row search still matches on body text, not only on the title")
+    func rowSearchReadsTheBody() async throws {
+        let store = try makeTestStore()
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), title: "Untitled", body: "<p>a passkey story</p>"),
+            Sample.item(id: Sample.itemID(2), title: "Untitled", body: "<p>something else</p>"),
+        ])
+
+        let rows = try await store.rows(
+            matching: ArticleQuery(readFilter: .all, searchText: "passkey")
+        )
+
+        #expect(rows.map(\.id) == [Sample.itemID(1)])
+    }
+
+    @Test("Rows honour the read filter")
+    func rowsHonourTheReadFilter() async throws {
+        let store = try makeTestStore()
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), isRead: false),
+            Sample.item(id: Sample.itemID(2), isRead: true),
+        ])
+
+        let unread = try await store.rows(matching: ArticleQuery(readFilter: .unread))
+        #expect(unread.map(\.id) == [Sample.itemID(1)])
+    }
+
     @Test("unreadIDs returns the long form, so it can be diffed against the server")
     func unreadIDsAreCanonical() async throws {
         let store = try makeTestStore()

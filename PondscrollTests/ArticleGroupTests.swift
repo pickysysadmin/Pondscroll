@@ -22,21 +22,13 @@ nonisolated struct ArticleGroupTests {
     /// 2023-11-14 22:13:20 UTC, a Tuesday.
     private static let now = TestDate.reference
 
-    private func article(_ number: Int64, published: Date) -> ArticleSnapshot {
-        ArticleSnapshot(
+    private func article(_ number: Int64, published: Date) -> ArticleRow {
+        ArticleRow(
             id: Sample.itemID(number),
             feedID: "feed/2",
             title: "Title \(number)",
-            author: nil,
-            url: nil,
             publishedAt: published,
-            crawledAt: published,
-            contentHTML: "body",
-            extractedHTML: nil,
-            aiSummary: nil,
-            isRead: false,
-            readAt: nil,
-            readingProgress: nil
+            isRead: false
         )
     }
 
