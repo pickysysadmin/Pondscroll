@@ -153,6 +153,17 @@ nonisolated enum ReaderDocument {
            the glyph doesn't scale up to become the loudest thing in the header. */
         .reader-link { font-size: 0.53em; color: var(--reader-muted); margin-left: 0.5em; }
         img, video, svg { max-width: 100%; height: auto; border-radius: 4px; }
+        /* Block, not the inline an `img` is by default. #72: some bodies —
+           Ars Technica's as FreshRSS delivers it — arrive with the `figure`
+           and `figcaption` around an in-body image stripped, leaving the
+           caption as a bare text run right after the `<img>`. Inline, that
+           text is laid out on the image's own line: beside it when the
+           column is wider than the image, pressed against its bottom edge
+           when it isn't. Block puts whatever follows on its own line, and
+           the margin is the gap a caption needs from the picture it names.
+           Nothing in any subscribed feed uses an image inline within a
+           sentence, which is the one thing this would break. */
+        img, video { display: block; margin: 0.5em 0; }
         /* No `iframe` rule, because no `iframe` reaches this document — the
            sanitizer replaces every one with the card below. What used to be
            here was a `max-height: 80vh` cap, and it was load-bearing: an
