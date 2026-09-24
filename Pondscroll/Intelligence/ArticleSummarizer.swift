@@ -29,9 +29,9 @@ final class ArticleSummarizer: ArticleSummarizing {
 
     /// The window this model actually has, not a number compiled in.
     ///
-    /// `contextSize` is back-deployed to 26.0 and reports 4 096 there; on a
-    /// model with a bigger window it reports the bigger one, and the threshold
-    /// widens with no code change. See `SummaryBudget`.
+    /// `contextSize` reports the window of whichever model the OS ships; when
+    /// that window grows, the threshold widens with no code change. See
+    /// `SummaryBudget`.
     private var contextSize: Int {
         let reported = model.contextSize
         return reported > 0 ? reported : SummaryBudget.fallbackContextSize
@@ -42,8 +42,8 @@ final class ArticleSummarizer: ArticleSummarizing {
     /// Counts the prompt exactly where the model will answer, and estimates
     /// where it won't.
     ///
-    /// `tokenCount(for:)` is a real API as of 26.4 and Pondscroll deploys to
-    /// 26.5, so the exact path is the normal one — the plan predates it and
+    /// `tokenCount(for:)` has been a real API since 26.4 and Pondscroll deploys
+    /// to 27.0, so the exact path is the normal one — the plan predates it and
     /// assumed otherwise. The estimate survives only as a backstop for a model
     /// that is present but declines to tokenize; it counts the same two strings
     /// so the two paths can't disagree about *what* is being measured.
@@ -110,8 +110,38 @@ final class ArticleSummarizer: ArticleSummarizing {
     /// model's own accounting of scaffolding may differ from the sum of the two
     /// counts — so this is the backstop the plan asks for rather than a case
     /// that should never fire.
+    ///
+    /// iOS/macOS 27 replaced `GenerationError` with `LanguageModelError` and
+    /// `SystemLanguageModel.Error`. The SDK doesn't say which one the 27
+    /// runtime actually throws from `streamResponse`, so both are mapped.
     nonisolated static func mapped(_ error: any Error) -> SummarizationError {
         if let known = error as? SummarizationError { return known }
+        if let language = error as? LanguageModelError {
+            switch language {
+            case .contextSizeExceeded:
+                return .articleTooLong
+            case .guardrailViolation, .refusal:
+                return .guardrailViolation
+            default:
+                return .generationFailed(language.localizedDescription)
+            }
+        }
+        if let system = error as? SystemLanguageModel.Error {
+            switch system {
+            case .assetsUnavailable:
+                return .unavailable(.modelNotReady)
+            @unknown default:
+                return .generationFailed(system.localizedDescription)
+            }
+        }
+        return mappedLegacy(error) ?? .generationFailed(error.localizedDescription)
+    }
+
+    /// The 26.x error type, deprecated in 27 but possibly still thrown. The
+    /// warning is silenced here and only here, so any other use of it still
+    /// warns.
+    @diagnose(DeprecatedDeclaration, as: ignored)
+    nonisolated private static func mappedLegacy(_ error: any Error) -> SummarizationError? {
         if let generation = error as? LanguageModelSession.GenerationError {
             switch generation {
             case .exceededContextWindowSize:
@@ -122,6 +152,6 @@ final class ArticleSummarizer: ArticleSummarizing {
                 return .generationFailed(generation.localizedDescription)
             }
         }
-        return .generationFailed(error.localizedDescription)
+        return nil
     }
 }

@@ -94,30 +94,41 @@ struct SummaryAvailabilityTests {
 @Suite("Summary error mapping")
 struct SummarizationErrorTests {
 
-    private func context(_ text: String) -> LanguageModelSession.GenerationError.Context {
-        .init(debugDescription: text)
-    }
-
     /// The backstop the plan asks for, caught regardless of what the pre-check
     /// decided — an estimate can be wrong, and the model's own accounting of
     /// prompt scaffolding needn't match the sum of two token counts.
     @Test("A blown context window becomes 'too long'")
     func contextWindowMapsToTooLong() {
-        let error = LanguageModelSession.GenerationError.exceededContextWindowSize(context("too big"))
+        let error = LanguageModelError.contextSizeExceeded(
+            .init(contextSize: 4_096, tokenCount: 5_000, debugDescription: "too big")
+        )
         #expect(ArticleSummarizer.mapped(error) == .articleTooLong)
     }
 
     /// Its own case because it isn't a malfunction. A security feed carries
     /// plenty of text a guardrail declines.
-    @Test("A guardrail refusal is not reported as a failure")
+    @Test("A guardrail violation is not reported as a failure")
     func guardrailMapsToItsOwnCase() {
-        let error = LanguageModelSession.GenerationError.guardrailViolation(context("nope"))
+        let error = LanguageModelError.guardrailViolation(.init(debugDescription: "nope"))
         #expect(ArticleSummarizer.mapped(error) == .guardrailViolation)
+    }
+
+    @Test("A refusal reads the same as a guardrail")
+    func refusalMapsToGuardrail() {
+        let error = LanguageModelError.refusal(.init(explanation: "no", debugDescription: "no"))
+        #expect(ArticleSummarizer.mapped(error) == .guardrailViolation)
+    }
+
+    /// Resolves on its own, the same as the availability check's reason.
+    @Test("Missing model assets read as 'not ready'")
+    func assetsUnavailableMapsToNotReady() {
+        let error = SystemLanguageModel.Error.assetsUnavailable(.init(debugDescription: "downloading"))
+        #expect(ArticleSummarizer.mapped(error) == .unavailable(.modelNotReady))
     }
 
     @Test("Other generation errors keep their description")
     func otherErrorsCarryTheirDetail() {
-        let error = LanguageModelSession.GenerationError.rateLimited(context("slow down"))
+        let error = LanguageModelError.rateLimited(.init(resetDate: nil, debugDescription: "slow down"))
         guard case .generationFailed(let detail) = ArticleSummarizer.mapped(error) else {
             Issue.record("Expected a generation failure")
             return
@@ -143,6 +154,39 @@ struct SummarizationErrorTests {
         for error in errors {
             #expect(error.localizedDescription.isEmpty == false)
         }
+    }
+}
+
+/// The 26.x error type, deprecated in 27. Still mapped because the SDK doesn't
+/// say whether the 27 runtime stopped throwing it.
+@Suite("Summary error mapping, legacy type")
+@diagnose(DeprecatedDeclaration, as: ignored)
+struct LegacySummarizationErrorTests {
+
+    private func context(_ text: String) -> LanguageModelSession.GenerationError.Context {
+        .init(debugDescription: text)
+    }
+
+    @Test("A blown context window becomes 'too long'")
+    func contextWindowMapsToTooLong() {
+        let error = LanguageModelSession.GenerationError.exceededContextWindowSize(context("too big"))
+        #expect(ArticleSummarizer.mapped(error) == .articleTooLong)
+    }
+
+    @Test("A guardrail violation is not reported as a failure")
+    func guardrailMapsToItsOwnCase() {
+        let error = LanguageModelSession.GenerationError.guardrailViolation(context("nope"))
+        #expect(ArticleSummarizer.mapped(error) == .guardrailViolation)
+    }
+
+    @Test("Other generation errors keep their description")
+    func otherErrorsCarryTheirDetail() {
+        let error = LanguageModelSession.GenerationError.rateLimited(context("slow down"))
+        guard case .generationFailed(let detail) = ArticleSummarizer.mapped(error) else {
+            Issue.record("Expected a generation failure")
+            return
+        }
+        #expect(!detail.isEmpty)
     }
 }
 

@@ -383,8 +383,8 @@ struct ArticleSummaryModelTests {
         let harness = try harness()
         let article = try await seed(harness.store)
         await harness.model.prepare(article: article, html: article.contentHTML)
-        harness.summarizer.failure = LanguageModelSession.GenerationError
-            .exceededContextWindowSize(.init(debugDescription: "over"))
+        harness.summarizer.failure = LanguageModelError
+            .contextSizeExceeded(.init(contextSize: 4_096, tokenCount: 5_000, debugDescription: "over"))
 
         await harness.model.summarizeIfNeeded()
 
@@ -399,7 +399,7 @@ struct ArticleSummaryModelTests {
         let harness = try harness()
         let article = try await seed(harness.store)
         await harness.model.prepare(article: article, html: article.contentHTML)
-        harness.summarizer.failure = LanguageModelSession.GenerationError
+        harness.summarizer.failure = LanguageModelError
             .guardrailViolation(.init(debugDescription: "declined"))
 
         await harness.model.summarizeIfNeeded()

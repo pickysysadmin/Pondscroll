@@ -10,9 +10,9 @@ import Foundation
 /// The plan asked for the window size and the margin to live in a single
 /// constant in a single file, so that widening the model on a future OS is one
 /// number. It turned out better than that: **the window is a public API.**
-/// `SystemLanguageModel.contextSize` reports it (4 096 today, back-deployed to
-/// that value on 26.0–26.3), so a model with a larger window on iOS 27 widens
-/// Pondscroll's threshold by itself with nothing to edit. What is left here is
+/// `SystemLanguageModel.contextSize` reports it, so a model with a larger
+/// window on a later OS widens Pondscroll's threshold by itself with nothing
+/// to edit. What is left here is
 /// the part Apple cannot tell us — how much of that window to keep back — and
 /// the fallbacks for when the model can't be asked at all.
 ///
@@ -32,14 +32,14 @@ nonisolated enum SummaryBudget {
     static let reservedTokens = 1_024
 
     /// Used only when `SystemLanguageModel.contextSize` can't be read, which on
-    /// a 26.5 deployment target means never. Matches what the back-deployed
-    /// implementation returns.
+    /// a 27.0 deployment target means never. Matches the window the 26.x model
+    /// reported.
     static let fallbackContextSize = 4_096
 
     /// The estimator's ratio, used **only** when `tokenCount(for:)` throws.
     ///
     /// The plan assumed this was the primary path. It isn't — Foundation Models
-    /// exposes an exact count as of 26.4, and Pondscroll deploys to 26.5 — so
+    /// has exposed an exact count since 26.4, and Pondscroll deploys to 27.0 — so
     /// this is the backstop for a model that is present but refuses to
     /// tokenize, not the mechanism.
     static let charactersPerToken = 4.0
