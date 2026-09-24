@@ -111,12 +111,26 @@ final class LocalReadabilityExtractor {
 
     // MARK: - Parsing
 
-    private func parse(html: String, baseURL: URL, script: String) async throws -> ExtractedArticle {
+    /// The flags every extraction web view starts with, apart so a test can
+    /// assert on them — as `ArticleWebView.makeConfiguration` is for the
+    /// reader's. The content blocker is added by `parse`, since compiling it
+    /// is asynchronous.
+    static func makeConfiguration() -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         // Only the injected script runs. `evaluateJavaScript` is unaffected by
         // this — it is the *content's* JavaScript that's disabled.
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        // `Sec-GPC: 1` on anything the page does fetch. The blocker below
+        // normally leaves nothing to fetch, but its compile failure is
+        // swallowed and degrades to subresources loading — and then they
+        // carry the opt-out, as the reader's do.
+        configuration.defaultWebpagePreferences.globalPrivacyControlEnabled = true
+        return configuration
+    }
+
+    private func parse(html: String, baseURL: URL, script: String) async throws -> ExtractedArticle {
+        let configuration = Self.makeConfiguration()
         // Readability needs the DOM and nothing else, so every subresource the
         // page asks for is blocked: no images, no fonts, no trackers, no ad
         // frames. It is faster as well as quieter — reading an article's text

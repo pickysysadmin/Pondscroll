@@ -283,6 +283,13 @@ struct ArticleWebViewTests {
     }
 
     @MainActor
+    @Test("Requests the reader makes carry Global Privacy Control")
+    func configurationEnablesGlobalPrivacyControl() {
+        let configuration = ArticleWebView.makeConfiguration(ArticleWebView.Coordinator())
+        #expect(configuration.defaultWebpagePreferences.globalPrivacyControlEnabled)
+    }
+
+    @MainActor
     @Test("Disabling content JavaScript leaves the app's own scripts in place")
     func configurationKeepsTheProgressScript() {
         // `allowsContentJavaScript` governs the *content's* scripting only, so

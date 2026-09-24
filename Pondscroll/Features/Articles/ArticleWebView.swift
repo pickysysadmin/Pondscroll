@@ -418,6 +418,17 @@ struct ArticleWebView {
         // could never render — so relaxing this line would no longer bring
         // embeds back on its own, and shouldn't be attempted as a way to.
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        // Global Privacy Control: every request this document makes — the
+        // images and other subresources a feed points at third-party hosts —
+        // carries `Sec-GPC: 1`. The header is the whole of the benefit;
+        // `navigator.globalPrivacyControl` is set too, but with content
+        // scripting off nothing here can read it. `defaultWebpagePreferences`
+        // again, so it covers every frame and every subresource.
+        //
+        // Referrers are deliberately left alone, and `overrideReferrer` is
+        // not the next step: `EmbedPlaceholder` records why — hosts that check
+        // the referrer to stop hotlinking stop serving the article's images.
+        configuration.defaultWebpagePreferences.globalPrivacyControlEnabled = true
         #if canImport(UIKit)
         configuration.allowsInlineMediaPlayback = true
         #endif
