@@ -10,8 +10,8 @@ import Foundation
 /// Holding back optional work when the system asks — issue #77.
 ///
 /// The signal itself, SwiftUI's `systemPrefersReducedResourceUsage`, can't be
-/// raised by hand, so these drive `AppEnvironment` directly through the setter
-/// `RootView` feeds it with. Real environment, store and queue with only HTTP
+/// raised by hand, so these set the property `RootView` feeds it into and call
+/// the catch-up `RootView` runs on returning to the foreground. Real environment, store and queue with only HTTP
 /// gated, for the reason `ClearCacheTests` gives.
 @Suite("Reduced resource usage", .serialized)
 struct ReducedResourceUsageTests {
@@ -88,7 +88,7 @@ struct ReducedResourceUsageTests {
         defer { StubURLProtocol.reset() }
 
         let environment = makeEnvironment()
-        await environment.setPrefersReducedResourceUsage(true)
+        environment.prefersReducedResourceUsage = true
         await environment.refresh(userInitiated: false)
 
         #expect(StubURLProtocol.requests.isEmpty)
@@ -96,49 +96,83 @@ struct ReducedResourceUsageTests {
         #expect(environment.lastSyncedAt == nil)
     }
 
-    @Test("Clearing the preference runs the held sync")
+    /// Apple's guidance: don't start expensive work in response to the
+    /// preference changing. A preference that flips back and forth would
+    /// otherwise sync on every flip.
+    @Test("Clearing the preference runs nothing by itself")
     @MainActor
-    func clearingRunsTheHeldRefresh() async {
+    func clearingAloneRunsNothing() async {
         Self.installServer()
         defer { StubURLProtocol.reset() }
 
         let environment = makeEnvironment()
-        await environment.setPrefersReducedResourceUsage(true)
+        environment.prefersReducedResourceUsage = true
         await environment.refresh(userInitiated: false)
-        await environment.setPrefersReducedResourceUsage(false)
+        environment.prefersReducedResourceUsage = false
+
+        #expect(StubURLProtocol.requests.isEmpty)
+        #expect(environment.isRefreshDeferred)
+    }
+
+    @Test("Returning to the foreground runs the held sync")
+    @MainActor
+    func catchUpRunsTheHeldRefresh() async {
+        Self.installServer()
+        defer { StubURLProtocol.reset() }
+
+        let environment = makeEnvironment()
+        environment.prefersReducedResourceUsage = true
+        await environment.refresh(userInitiated: false)
+        environment.prefersReducedResourceUsage = false
+        await environment.catchUpOnDeferredWork()
 
         #expect(Self.pulled())
         #expect(!environment.isRefreshDeferred)
         #expect(environment.lastSyncedAt != nil)
     }
 
-    /// Nothing held means nothing to run: toggling the preference on its own
-    /// must not become a way to trigger a sync.
-    @Test("Clearing with nothing held makes no request")
+    @Test("Returning while still reduced keeps holding")
     @MainActor
-    func clearingWithNothingHeldIsFree() async {
+    func catchUpWhileReducedHolds() async {
         Self.installServer()
         defer { StubURLProtocol.reset() }
 
         let environment = makeEnvironment()
-        await environment.setPrefersReducedResourceUsage(true)
-        await environment.setPrefersReducedResourceUsage(false)
+        environment.prefersReducedResourceUsage = true
+        await environment.refresh(userInitiated: false)
+        await environment.catchUpOnDeferredWork()
+
+        #expect(StubURLProtocol.requests.isEmpty)
+        #expect(environment.isRefreshDeferred)
+    }
+
+    /// Every return to the foreground calls the catch-up, so with nothing held
+    /// it has to cost nothing.
+    @Test("Returning with nothing held makes no request")
+    @MainActor
+    func catchUpWithNothingHeldIsFree() async {
+        Self.installServer()
+        defer { StubURLProtocol.reset() }
+
+        let environment = makeEnvironment()
+        await environment.catchUpOnDeferredWork()
 
         #expect(StubURLProtocol.requests.isEmpty)
     }
 
-    @Test("The launch favicon backfill is held, and released on clearing")
+    @Test("The launch favicon backfill is held, and released on returning")
     @MainActor
     func iconBackfillIsHeld() async {
         Self.installServer()
         defer { StubURLProtocol.reset() }
 
         let environment = makeEnvironment()
-        await environment.setPrefersReducedResourceUsage(true)
+        environment.prefersReducedResourceUsage = true
         await environment.loadFromCache()
         #expect(environment.isIconBackfillDeferred)
 
-        await environment.setPrefersReducedResourceUsage(false)
+        environment.prefersReducedResourceUsage = false
+        await environment.catchUpOnDeferredWork()
         #expect(!environment.isIconBackfillDeferred)
     }
 
@@ -151,7 +185,7 @@ struct ReducedResourceUsageTests {
         defer { StubURLProtocol.reset() }
 
         let environment = makeEnvironment()
-        await environment.setPrefersReducedResourceUsage(true)
+        environment.prefersReducedResourceUsage = true
         await environment.loadFromCache()
         await environment.refresh(userInitiated: false)
         await environment.refresh(userInitiated: true)
@@ -160,9 +194,10 @@ struct ReducedResourceUsageTests {
         #expect(!environment.isRefreshDeferred)
         #expect(!environment.isIconBackfillDeferred)
 
-        // Already caught up, so clearing has nothing left to send.
+        // Already caught up, so returning has nothing left to send.
         Self.installServer()
-        await environment.setPrefersReducedResourceUsage(false)
+        environment.prefersReducedResourceUsage = false
+        await environment.catchUpOnDeferredWork()
         #expect(StubURLProtocol.requests.isEmpty)
     }
 
@@ -177,7 +212,7 @@ struct ReducedResourceUsageTests {
         await environment.refresh(userInitiated: true)
         try await environment.queue.setRead(Sample.itemID(Self.firstItem), true)
 
-        await environment.setPrefersReducedResourceUsage(true)
+        environment.prefersReducedResourceUsage = true
         Self.installServer()
         await environment.pushPendingChanges()
 

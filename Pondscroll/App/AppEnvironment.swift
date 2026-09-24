@@ -239,14 +239,16 @@ final class AppEnvironment {
 
     /// Issue #77: the system is asking apps to hold back optional work, under
     /// thermal or battery pressure. `RootView` feeds it from SwiftUI's
-    /// `systemPrefersReducedResourceUsage`; set it through
-    /// `setPrefersReducedResourceUsage(_:)` so clearing it runs what was held.
+    /// `systemPrefersReducedResourceUsage`.
     ///
     /// Only work nobody asked for is held: the launch sync and the favicon
     /// backfill. A user-initiated refresh, opening an article, full text and
     /// summarize all go ahead, and so does `pushPendingChanges` — that protects
     /// read state rather than being optional.
-    private(set) var prefersReducedResourceUsage = false
+    ///
+    /// Clearing it runs nothing by itself; `catchUpOnDeferredWork()` does, on
+    /// the next return to the foreground. See there for why.
+    var prefersReducedResourceUsage = false
     /// An automatic refresh arrived while resource usage was reduced. Cleared by
     /// any refresh that actually runs, so a pull-to-refresh in the meantime
     /// means there is nothing left to catch up on.
@@ -814,7 +816,7 @@ final class AppEnvironment {
         // `isPurging`, not `isRunning` — the clear's own last stage calls this
         // method, and guarding on the whole run would have it wait for itself.
         if cacheClearState.isPurging { return }
-        // Issue #77. Held rather than dropped: clearing the preference runs it.
+        // Issue #77. Held rather than dropped: `catchUpOnDeferredWork` runs it.
         if !userInitiated && prefersReducedResourceUsage {
             isRefreshDeferred = true
             return
@@ -855,11 +857,16 @@ final class AppEnvironment {
         syncTask = nil
     }
 
-    /// Records the system's preference, and runs whatever it held back once it
-    /// clears. Issue #77.
-    func setPrefersReducedResourceUsage(_ reduced: Bool) async {
-        prefersReducedResourceUsage = reduced
-        guard !reduced else { return }
+    /// Runs whatever reduced resource usage held back, once it no longer
+    /// applies. Issue #77.
+    ///
+    /// Called as the app comes back to the foreground, not when the preference
+    /// clears. Apple's documentation for `systemPrefersReducedResourceUsage`
+    /// says to avoid starting expensive work in response to it changing, and a
+    /// preference that flips back and forth would otherwise sync on every flip.
+    /// Until then a pull-to-refresh still works, and satisfies this as well.
+    func catchUpOnDeferredWork() async {
+        guard !prefersReducedResourceUsage else { return }
         if isRefreshDeferred {
             // Runs the backfill as well, so the icons need no second look.
             await refresh(userInitiated: false)

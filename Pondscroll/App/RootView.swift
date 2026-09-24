@@ -14,8 +14,9 @@ import SwiftUI
 struct RootView: View {
 
     @Environment(AppEnvironment.self) private var environment
-    /// Watched for one thing only: the moment the reading session ends and the
-    /// unsent read state has to go to the server. See `BackgroundPush`.
+    /// Watched for two things: the moment the reading session ends and the
+    /// unsent read state has to go to the server (see `BackgroundPush`), and
+    /// the return that catches up on work held back for issue #77.
     @Environment(\.scenePhase) private var scenePhase
     /// Issue #77. Handed to `AppEnvironment`, which decides what to hold back.
     @Environment(\.systemPrefersReducedResourceUsage) private var prefersReducedResourceUsage
@@ -171,10 +172,16 @@ struct RootView: View {
             guard BackgroundPush.endsTheSession(phase) else { return }
             BackgroundPush.run { await environment.pushPendingChanges() }
         }
-        // Clearing it is what runs the launch sync and favicon backfill that
-        // were held back while it was set.
+        // Issue #77. Recorded only; clearing it starts nothing by itself.
         .onChange(of: prefersReducedResourceUsage) { _, reduced in
-            Task { await environment.setPrefersReducedResourceUsage(reduced) }
+            environment.prefersReducedResourceUsage = reduced
+        }
+        // Coming back is what runs the launch sync and favicon backfill that
+        // reduced resource usage held back — see `catchUpOnDeferredWork` for
+        // why it waits for this rather than for the preference to clear.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await environment.catchUpOnDeferredWork() }
         }
         .sheet(item: $sheet) { sheet in
             Group {
@@ -191,9 +198,8 @@ struct RootView: View {
         }
         .task {
             // First, so the favicon backfill in `loadFromCache` and the launch
-            // sync below both see it. Nothing is deferred yet, so this runs
-            // nothing itself.
-            await environment.setPrefersReducedResourceUsage(prefersReducedResourceUsage)
+            // sync below both see it.
+            environment.prefersReducedResourceUsage = prefersReducedResourceUsage
             // Before the cache is read, not after: the fixture *is* the cache
             // for a seeded UI-test run, and a no-op for every other launch.
             await environment.seedUITestFixtureIfRequested()
