@@ -433,8 +433,8 @@ struct ArticleSummaryModelTests {
         #expect(try await harness.store.article(id: article.id)?.aiSummary == nil)
     }
 
-    /// The next-article button can outrun the model. Whatever the old article's
-    /// stream eventually says must not land on the new one.
+    /// Closing one article and opening another can outrun the model. Whatever
+    /// the old article's stream eventually says must not land on the new one.
     @Test("Moving to another article abandons the summary in flight")
     func movingOnDiscardsTheStream() async throws {
         let harness = try harness()

@@ -47,8 +47,8 @@ final class ArticleSummaryModel {
 
     private(set) var articleID: String?
     private var text = ""
-    /// Same guard as the reader's and the list's: `measure` is async and the
-    /// next-article button can outrun it.
+    /// Same guard as the reader's and the list's: `measure` is async and
+    /// closing one article and opening another can outrun it.
     private var prepareToken = 0
     private var generation: Task<Void, Never>?
 
@@ -193,7 +193,7 @@ final class ArticleSummaryModel {
                     text: text,
                     instructions: instructions
                 ) {
-                    // The reader can move to the next article mid-stream.
+                    // The reader can move to another article mid-stream.
                     guard articleID == id else { return }
                     summary = snapshot
                 }

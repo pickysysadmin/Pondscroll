@@ -69,9 +69,9 @@ final class ArticleReaderModel {
     private var progressArticleID: String?
     private var persistedProgress: Double?
 
-    /// Same guard as `ArticleListModel.load()`. The next-article button can
-    /// retrigger `open(_:)` faster than the store answers, and the completion
-    /// order isn't the order the calls were made in.
+    /// Same guard as `ArticleListModel.load()`. Closing one article and opening
+    /// another can retrigger `open(_:)` faster than the store answers, and the
+    /// completion order isn't the order the calls were made in.
     private var loadToken = 0
 
     init(

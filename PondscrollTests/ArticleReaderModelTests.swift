@@ -497,9 +497,9 @@ struct ArticleReaderModelTests {
         #expect(harness.model.restoreProgress == nil)
     }
 
-    /// The next-article button opens the following article without the reader
-    /// disappearing, so `open(_:)` is the only thing that can save the position
-    /// of the one being left.
+    /// `open(_:)` saves the position of the article being left, so a switch
+    /// that never passes through the reader disappearing still can't lose it.
+    /// None does since the next-article button went (#14); this keeps it so.
     @Test("Moving to another article saves the position of the one being left")
     func openFlushesTheOutgoingArticle() async throws {
         let harness = try harness()

@@ -31,8 +31,8 @@ struct ArticleReaderView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     let articleID: String
-    /// The detail column's stack, owned by `RootView`. The X button and the
-    /// next-article button both write to it; there is no other dismissal.
+    /// The detail column's stack, owned by `RootView`. The X button and
+    /// swipe-back pop it, and `RootView` empties it on a scope change.
     @Binding var path: [String]
 
     @State private var isShowingTypography = false

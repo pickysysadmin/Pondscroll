@@ -127,8 +127,8 @@ struct RootView: View {
         // sidebar having to be dismissed by hand.
         //
         // Driven from `path` rather than from the row tap, so every route into
-        // the reader is covered — the next-article button and a scope change
-        // popping the stack included. Collapsed iPhone ignores
+        // the reader is covered — a relaunch restoring the open article and a
+        // scope change popping the stack included. Collapsed iPhone ignores
         // `columnVisibility` entirely, which is the right answer there: the
         // stack already shows one pane at a time.
         .onChange(of: path) { _, path in
@@ -144,8 +144,9 @@ struct RootView: View {
                 columnVisibility = path.isEmpty ? .all : .detailOnly
             }
             // Written from `path` for the same reason the column visibility is:
-            // every route into and out of the reader moves it, the next-article
-            // button included, and none of them is a single tap to hang this on.
+            // every route into and out of the reader moves it, swipe-back and a
+            // relaunch's restore included, and none of them is a single tap to
+            // hang this on.
             environment.readingSession.setOpenArticleID(path.last)
         }
         // The cache has just been emptied — an account removed, or a different
