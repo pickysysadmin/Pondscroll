@@ -2715,5 +2715,23 @@ every click lost. Treat it as no evidence that synthesized clicks work. The unif
 was not readable from the agent's shell, so the cause — most likely a macOS 27 privacy
 permission for the test runner — is still to be found in System Settings.
 
-Still to do for #83: the visual pass on 27 (glass bars, `RootView` column animation,
-`InteractivePopGestureEnabler`), and the macOS click question above.
+**Visual pass on 27 (Eric, on device, 2026-09-24).** Fine: Pane 2's bottom bar, the
+sidebar's version stamp and sync banner, the split-view column hiding on open and
+returning after the pop on close, rotation, and swipe-back. The reader's "above the bar"
+message was not tested.
+
+**One change: article text no longer scrolls under the reader's bottom bar.** The bar
+now sits in a frame of its own and the text is cut off at its top edge. Pane 2's bar,
+built the same way (`.safeAreaInset(edge: .bottom)`), still has rows scrolling under it,
+so the difference is in how the reader's `WKWebView` representable meets the inset on
+27, not in the bar. Nothing in `ArticleWebView` sets `contentInsetAdjustmentBehavior`,
+`ignoresSafeArea` or scroll insets, so it was relying on system behaviour that moved.
+Not reproduced in the simulator: the seeded fixture article is too short to scroll under
+the bar.
+
+The checklist also asked about a next-article button. There isn't one — it was removed in
+`434672b` — but comments in `RootView`, `ArticleReaderView`, `ArticleReaderModel`,
+`ArticleSummaryModel` and two test files still describe it.
+
+Still open for #83: the reader bar above, and the macOS click question (Eric deferred
+the permission check).
