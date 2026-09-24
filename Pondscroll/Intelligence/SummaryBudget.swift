@@ -29,11 +29,21 @@ nonisolated enum SummaryBudget {
     /// summary is a couple of hundred tokens; the rest is margin, because the
     /// cost of being wrong in this direction is a failed generation on an
     /// article the button said was fine.
+    ///
+    /// Measured on 27.0 (AFM 3 Core Advanced, 8 192-token window, #75): the
+    /// default prompt's summaries ran 125–177 output tokens, and the framework
+    /// added a flat 8 tokens to what `tokenCount(for:)` reported. So the default
+    /// uses about a sixth of this. The rest is for the prompt being the user's
+    /// to edit: "in detail, section by section" wrote past 1 700 tokens and
+    /// overran the window anyway. The window caps input and output together, and
+    /// running out mid-answer throws `contextSizeExceeded`, which
+    /// `ArticleSummarizer` maps.
     static let reservedTokens = 1_024
 
     /// Used only when `SystemLanguageModel.contextSize` can't be read, which on
     /// a 27.0 deployment target means never. Matches the window the 26.x model
-    /// reported.
+    /// reported. It is deliberately smaller than 27's 8 192, so a fallback errs
+    /// towards greying the button out.
     static let fallbackContextSize = 4_096
 
     /// The estimator's ratio, used **only** when `tokenCount(for:)` throws.

@@ -30,8 +30,9 @@ final class ArticleSummarizer: ArticleSummarizing {
     /// The window this model actually has, not a number compiled in.
     ///
     /// `contextSize` reports the window of whichever model the OS ships; when
-    /// that window grows, the threshold widens with no code change. See
-    /// `SummaryBudget`.
+    /// that window grows, the threshold widens with no code change. On 27.0 it
+    /// reports 8 192, double 26.x's 4 096, which leaves an input budget of about
+    /// 28 000 characters of English. See `SummaryBudget`.
     private var contextSize: Int {
         let reported = model.contextSize
         return reported > 0 ? reported : SummaryBudget.fallbackContextSize
