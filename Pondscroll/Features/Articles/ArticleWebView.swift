@@ -62,15 +62,21 @@ struct ArticleWebView {
         /// to. Nil for an article the app couldn't place, which loads as
         /// `about:blank`.
         var loadedBaseURL: URL?
-        /// Set beside `loadHTMLString` and cleared by the first main-frame
-        /// navigation that matches it, so the allowance covers the app's own
-        /// load and nothing after it.
+        /// The navigation `loadHTMLString` returned, and the only one the
+        /// policy lets happen in place. Cleared once it has been allowed.
         ///
         /// Matching on the URL alone would not do: the base URL comes from the
         /// feed, so a feed that links an article to its own address could have
         /// the reader load the live page in place — the same substitution the
         /// policy exists to prevent, spelled with a URL the policy recognises.
-        var awaitingDocumentLoad = false
+        ///
+        /// Compared by identity against `mainFrameNavigation`, which ties the
+        /// allowance to this load rather than to "a load is outstanding". A
+        /// `<meta http-equiv="refresh">` in the feed's markup — even a
+        /// zero-second one aimed at the base URL itself — arrives as a navigation
+        /// of its own, never as this one: checked against 27's WebKit before
+        /// relying on it (#80).
+        var documentLoad: WKNavigation?
         /// The most recent script, re-applied on `didFinish` in case typography
         /// changed while the document was still parsing — `setProperty` before
         /// `documentElement` exists does nothing.
@@ -131,12 +137,13 @@ struct ArticleWebView {
                 targetFrame: targetFrame,
                 to: navigationAction.request.url,
                 base: loadedBaseURL,
-                awaitingDocumentLoad: awaitingDocumentLoad
+                awaitingDocumentLoad: documentLoad != nil
+                    && navigationAction.mainFrameNavigation === documentLoad
             ) {
             case .allow:
                 return .allow
             case .allowDocumentLoad:
-                awaitingDocumentLoad = false
+                documentLoad = nil
                 return .allow
             case .openExternally(let url):
                 Self.openExternally(url)
@@ -267,8 +274,9 @@ struct ArticleWebView {
     /// `https://example.com` navigates to `https://example.com/`, and
     /// cancelling a document's own load would leave the reader blank. A nil
     /// base — an article link `webBaseURL` won't place — loads `about:blank`.
-    /// It is also matched only while a load is outstanding, since the base URL
-    /// is itself the feed's to choose.
+    /// It is also matched only when `awaitingDocumentLoad` says the action
+    /// belongs to the app's own load — the delegate derives that from
+    /// `mainFrameNavigation` — since the base URL is itself the feed's to choose.
     ///
     /// **Only a tap leaves for the browser.** Handing every cancelled
     /// navigation to `openExternally` would trade a page the feed opens inside
@@ -508,8 +516,7 @@ struct ArticleWebView {
             // main-frame navigation out to the browser.
             let documentBase = Self.webBaseURL(baseURL)
             coordinator.loadedBaseURL = documentBase
-            coordinator.awaitingDocumentLoad = true
-            webView.loadHTMLString(html, baseURL: documentBase)
+            coordinator.documentLoad = webView.loadHTMLString(html, baseURL: documentBase)
             return
         }
 
