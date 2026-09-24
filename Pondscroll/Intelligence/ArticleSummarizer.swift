@@ -103,17 +103,20 @@ final class ArticleSummarizer: ArticleSummarizing {
         }
     }
 
-    /// Turns the framework's errors into the four the reader knows how to say.
+    /// Turns the framework's errors into the ones the reader knows how to say.
     ///
-    /// `exceededContextWindowSize` is caught **regardless** of what the
-    /// pre-check decided. The estimate can be wrong — and on the exact path the
-    /// model's own accounting of scaffolding may differ from the sum of the two
-    /// counts — so this is the backstop the plan asks for rather than a case
-    /// that should never fire.
+    /// `contextSizeExceeded` is caught **regardless** of what the pre-check
+    /// decided. The estimate can be wrong — and on the exact path the model's
+    /// own accounting of scaffolding may differ from the sum of the two counts —
+    /// so this is the backstop the plan asks for rather than a case that should
+    /// never fire.
     ///
-    /// iOS/macOS 27 replaced `GenerationError` with `LanguageModelError` and
-    /// `SystemLanguageModel.Error`. The SDK doesn't say which one the 27
-    /// runtime actually throws from `streamResponse`, so both are mapped.
+    /// Only the 27 error types. Apple's documentation for the deprecated
+    /// `LanguageModelSession.GenerationError` says apps built with Xcode 26 keep
+    /// catching it "until you rebuild with Xcode 27", so a build from this SDK
+    /// never sees it (#74). `LanguageModelSession.Error` — concurrent requests,
+    /// transcript mutation — is misuse a fresh session per summary can't commit,
+    /// and falls through to `generationFailed`.
     nonisolated static func mapped(_ error: any Error) -> SummarizationError {
         if let known = error as? SummarizationError { return known }
         if let language = error as? LanguageModelError {
@@ -122,6 +125,12 @@ final class ArticleSummarizer: ArticleSummarizing {
                 return .articleTooLong
             case .guardrailViolation, .refusal:
                 return .guardrailViolation
+            case .unsupportedLanguageOrLocale:
+                return .unsupportedLanguage
+            case .rateLimited:
+                return .busy
+            case .timeout:
+                return .timedOut
             default:
                 return .generationFailed(language.localizedDescription)
             }
@@ -134,24 +143,6 @@ final class ArticleSummarizer: ArticleSummarizing {
                 return .generationFailed(system.localizedDescription)
             }
         }
-        return mappedLegacy(error) ?? .generationFailed(error.localizedDescription)
-    }
-
-    /// The 26.x error type, deprecated in 27 but possibly still thrown. The
-    /// warning is silenced here and only here, so any other use of it still
-    /// warns.
-    @diagnose(DeprecatedDeclaration, as: ignored)
-    nonisolated private static func mappedLegacy(_ error: any Error) -> SummarizationError? {
-        if let generation = error as? LanguageModelSession.GenerationError {
-            switch generation {
-            case .exceededContextWindowSize:
-                return .articleTooLong
-            case .guardrailViolation, .refusal:
-                return .guardrailViolation
-            default:
-                return .generationFailed(generation.localizedDescription)
-            }
-        }
-        return nil
+        return .generationFailed(error.localizedDescription)
     }
 }

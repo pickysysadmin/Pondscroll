@@ -85,6 +85,16 @@ nonisolated enum SummarizationError: Error, Equatable {
     /// of text that trips a guardrail.
     case guardrailViolation
 
+    /// The article is in a language the model doesn't handle. A property of
+    /// the article, not a fault — the framework's own text tells the reader to
+    /// "try a different language or locale", which they can't.
+    case unsupportedLanguage
+
+    /// Rate limited: too many requests in a short window. Clears on its own.
+    case busy
+
+    case timedOut
+
     case generationFailed(String)
 }
 
@@ -99,6 +109,12 @@ extension SummarizationError: LocalizedError {
             "There's no article text to summarize."
         case .guardrailViolation:
             "Apple Intelligence declined to summarize this article."
+        case .unsupportedLanguage:
+            "Apple Intelligence can't summarize articles in this language yet."
+        case .busy:
+            "Apple Intelligence is busy. Try again in a moment."
+        case .timedOut:
+            "Apple Intelligence took too long to respond. Try again."
         case .generationFailed(let detail):
             "The summary couldn't be generated: \(detail)"
         }

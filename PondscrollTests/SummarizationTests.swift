@@ -90,7 +90,7 @@ struct SummaryAvailabilityTests {
     }
 }
 
-/// Turning the framework's errors into the four the reader can say.
+/// Turning the framework's errors into the ones the reader can say.
 @Suite("Summary error mapping")
 struct SummarizationErrorTests {
 
@@ -126,9 +126,45 @@ struct SummarizationErrorTests {
         #expect(ArticleSummarizer.mapped(error) == .unavailable(.modelNotReady))
     }
 
+    /// The framework's own text says to "try a different language or locale",
+    /// which a reader of someone else's article can't.
+    @Test("An unsupported language gets its own wording")
+    func unsupportedLanguageMapsToItsOwnCase() {
+        let error = LanguageModelError.unsupportedLanguageOrLocale(
+            .init(languageCode: .russian, debugDescription: "ru")
+        )
+        #expect(ArticleSummarizer.mapped(error) == .unsupportedLanguage)
+    }
+
+    @Test("Rate limiting reads as busy")
+    func rateLimitedMapsToBusy() {
+        let error = LanguageModelError.rateLimited(.init(resetDate: nil, debugDescription: "slow down"))
+        #expect(ArticleSummarizer.mapped(error) == .busy)
+    }
+
+    @Test("A timeout gets its own wording")
+    func timeoutMapsToTimedOut() {
+        let error = LanguageModelError.timeout(.init(debugDescription: "slow"))
+        #expect(ArticleSummarizer.mapped(error) == .timedOut)
+    }
+
     @Test("Other generation errors keep their description")
     func otherErrorsCarryTheirDetail() {
-        let error = LanguageModelError.rateLimited(.init(resetDate: nil, debugDescription: "slow down"))
+        let error = LanguageModelError.unsupportedGenerationGuide(
+            .init(schemaName: nil, debugDescription: "guide")
+        )
+        guard case .generationFailed(let detail) = ArticleSummarizer.mapped(error) else {
+            Issue.record("Expected a generation failure")
+            return
+        }
+        #expect(!detail.isEmpty)
+    }
+
+    /// Misuse of a session, which a fresh session per summary can't commit —
+    /// but if it happens it must still say something.
+    @Test("Session misuse falls through with its description")
+    func sessionErrorsCarryTheirDetail() {
+        let error = LanguageModelSession.Error.concurrentRequests
         guard case .generationFailed(let detail) = ArticleSummarizer.mapped(error) else {
             Issue.record("Expected a generation failure")
             return
@@ -149,44 +185,12 @@ struct SummarizationErrorTests {
     func everyErrorReads() {
         let errors: [SummarizationError] = [
             .unavailable(.deviceNotEligible), .articleTooLong, .emptyArticle,
-            .guardrailViolation, .generationFailed("detail"),
+            .guardrailViolation, .unsupportedLanguage, .busy, .timedOut,
+            .generationFailed("detail"),
         ]
         for error in errors {
             #expect(error.localizedDescription.isEmpty == false)
         }
-    }
-}
-
-/// The 26.x error type, deprecated in 27. Still mapped because the SDK doesn't
-/// say whether the 27 runtime stopped throwing it.
-@Suite("Summary error mapping, legacy type")
-@diagnose(DeprecatedDeclaration, as: ignored)
-struct LegacySummarizationErrorTests {
-
-    private func context(_ text: String) -> LanguageModelSession.GenerationError.Context {
-        .init(debugDescription: text)
-    }
-
-    @Test("A blown context window becomes 'too long'")
-    func contextWindowMapsToTooLong() {
-        let error = LanguageModelSession.GenerationError.exceededContextWindowSize(context("too big"))
-        #expect(ArticleSummarizer.mapped(error) == .articleTooLong)
-    }
-
-    @Test("A guardrail violation is not reported as a failure")
-    func guardrailMapsToItsOwnCase() {
-        let error = LanguageModelSession.GenerationError.guardrailViolation(context("nope"))
-        #expect(ArticleSummarizer.mapped(error) == .guardrailViolation)
-    }
-
-    @Test("Other generation errors keep their description")
-    func otherErrorsCarryTheirDetail() {
-        let error = LanguageModelSession.GenerationError.rateLimited(context("slow down"))
-        guard case .generationFailed(let detail) = ArticleSummarizer.mapped(error) else {
-            Issue.record("Expected a generation failure")
-            return
-        }
-        #expect(!detail.isEmpty)
     }
 }
 
