@@ -2671,3 +2671,44 @@ the ordering end to end on the markup `rss.fizi.ca` actually returns. The fixtur
 real feeds' markup, because the whole difficulty of this issue was that the duplicate is
 invisible in the publisher's XML. 750 unit tests green on the iPhone simulator, 749 on
 macOS.
+
+### #83 — Xcode 27 housekeeping (in progress) 2026-09-23
+
+**Recommended settings accepted.** Xcode 27's "Update to recommended settings" changed
+less than feared: `LastUpgradeCheck` / the scheme's `LastUpgradeVersion` 2660 → 2700,
+`DEAD_CODE_STRIPPING = YES` on the project and every target, and
+`STRING_CATALOG_GENERATE_SYMBOLS = YES` at project level. None of the deliberate settings
+moved — `SWIFT_VERSION = 6.0`, MainActor default isolation, approachable concurrency,
+`ENABLE_OUTGOING_NETWORK_CONNECTIONS`, and the platform list without visionOS all survive.
+
+**macOS builds clean** before and after the settings change: zero compiler warnings. The
+only flagged line is `appintentsmetadataprocessor`'s "no AppIntents.framework dependency",
+which is tooling noise.
+
+**Test results, all on the new settings:**
+
+- iPhone 17, iOS 27.0: 770 unit tests green; UI 34 passed, 2 skipped (the iPad-only and
+  largest-text gates).
+- iPad Pro 11-inch (M5), iOS 27.0: UI 35 passed, 1 failed —
+  `LayoutTests.testBarsSurviveTheLargestTextSize` ("`articles.bar.markAllRead` is present
+  but unreachable … at AX5"). It passed 2 of 2 run in isolation, so it joins
+  `testSummarySheetIsUsableAtTheLargestTextSize` as a largest-text test that flakes under
+  parallel load rather than a regression.
+- macOS 27.0: 769 unit tests green. **UI: 11 passed, 20 failed, 4 skipped.** Every failure
+  is a mouse click with no effect — "The reader did not open", "Pane 2's typography popover
+  did not open", "Tapping the all-articles filter didn't select it". Keyboard input
+  (`⌘,` opens Settings) and scrolling work in the same run, and the same row taps pass on
+  iOS 27.
+
+**The macOS click failures are unresolved.** What is known: the synthesized tap targets
+the right point (995, 364 — the centre of the first row's AX frame), the app renders
+normally throughout the screen recording, and the pointer never moves to the tap. It
+reproduced with `testNavigatesAllThreePanesAndBack` run on its own with no other test
+process running. Eric suspects the MacBook Air stalling under test load; the isolated
+failure argues against that, but the suite was not re-run on an idle machine. Next step
+is to click a row by hand in a ⌘R build: if the reader opens, the app is fine and the
+runner's clicks are being dropped (check Privacy & Security → Accessibility); if it
+doesn't, it is an app bug on macOS 27.
+
+Still to do for #83: the visual pass on 27 (glass bars, `RootView` column animation,
+`InteractivePopGestureEnabler`), and the macOS click question above.
