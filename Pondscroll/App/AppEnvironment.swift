@@ -237,6 +237,24 @@ final class AppEnvironment {
     /// `.idle` between runs; the Settings section renders `message`.
     private(set) var cacheClearState: CacheClearState = .idle
 
+    /// Issue #77: the system is asking apps to hold back optional work, under
+    /// thermal or battery pressure. `RootView` feeds it from SwiftUI's
+    /// `systemPrefersReducedResourceUsage`; set it through
+    /// `setPrefersReducedResourceUsage(_:)` so clearing it runs what was held.
+    ///
+    /// Only work nobody asked for is held: the launch sync and the favicon
+    /// backfill. A user-initiated refresh, opening an article, full text and
+    /// summarize all go ahead, and so does `pushPendingChanges` — that protects
+    /// read state rather than being optional.
+    private(set) var prefersReducedResourceUsage = false
+    /// An automatic refresh arrived while resource usage was reduced. Cleared by
+    /// any refresh that actually runs, so a pull-to-refresh in the meantime
+    /// means there is nothing left to catch up on.
+    private(set) var isRefreshDeferred = false
+    /// The launch favicon backfill was skipped for the same reason. A refresh
+    /// that runs does the backfill too, so it clears this as well.
+    private(set) var isIconBackfillDeferred = false
+
     /// True until an account exists. The sign-in sheet is modal on this.
     var needsAccount: Bool { credentials == nil }
 
@@ -796,6 +814,11 @@ final class AppEnvironment {
         // `isPurging`, not `isRunning` — the clear's own last stage calls this
         // method, and guarding on the whole run would have it wait for itself.
         if cacheClearState.isPurging { return }
+        // Issue #77. Held rather than dropped: clearing the preference runs it.
+        if !userInitiated && prefersReducedResourceUsage {
+            isRefreshDeferred = true
+            return
+        }
         if let syncTask {
             // Joining skips `performRefresh`, and with it the only thing
             // `userInitiated` controls — so it happens here or not at all. A
@@ -832,7 +855,24 @@ final class AppEnvironment {
         syncTask = nil
     }
 
+    /// Records the system's preference, and runs whatever it held back once it
+    /// clears. Issue #77.
+    func setPrefersReducedResourceUsage(_ reduced: Bool) async {
+        prefersReducedResourceUsage = reduced
+        guard !reduced else { return }
+        if isRefreshDeferred {
+            // Runs the backfill as well, so the icons need no second look.
+            await refresh(userInitiated: false)
+        } else if isIconBackfillDeferred {
+            isIconBackfillDeferred = false
+            await loadMissingIcons()
+        }
+    }
+
     private func performRefresh(userInitiated: Bool) async {
+        // Whatever was held back, this run does.
+        isRefreshDeferred = false
+        isIconBackfillDeferred = false
         if userInitiated {
             // A user pulling to refresh is entitled to another go at an icon
             // whose host was down. An automatic refresh isn't.
@@ -921,6 +961,12 @@ final class AppEnvironment {
     /// sidebar is populated before the first sync returns.
     func loadFromCache() async {
         await sidebar.load()
+        // Issue #77. The refresh that normally follows does the backfill too,
+        // but it may be held as well, or not follow at all without an account.
+        if prefersReducedResourceUsage {
+            isIconBackfillDeferred = true
+            return
+        }
         await loadMissingIcons()
     }
 

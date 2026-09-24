@@ -17,6 +17,8 @@ struct RootView: View {
     /// Watched for one thing only: the moment the reading session ends and the
     /// unsent read state has to go to the server. See `BackgroundPush`.
     @Environment(\.scenePhase) private var scenePhase
+    /// Issue #77. Handed to `AppEnvironment`, which decides what to hold back.
+    @Environment(\.systemPrefersReducedResourceUsage) private var prefersReducedResourceUsage
 
     /// Nil at launch, deliberately.
     ///
@@ -169,6 +171,11 @@ struct RootView: View {
             guard BackgroundPush.endsTheSession(phase) else { return }
             BackgroundPush.run { await environment.pushPendingChanges() }
         }
+        // Clearing it is what runs the launch sync and favicon backfill that
+        // were held back while it was set.
+        .onChange(of: prefersReducedResourceUsage) { _, reduced in
+            Task { await environment.setPrefersReducedResourceUsage(reduced) }
+        }
         .sheet(item: $sheet) { sheet in
             Group {
                 switch sheet {
@@ -183,6 +190,10 @@ struct RootView: View {
             .preferredColorScheme(environment.settings.theme.colorScheme)
         }
         .task {
+            // First, so the favicon backfill in `loadFromCache` and the launch
+            // sync below both see it. Nothing is deferred yet, so this runs
+            // nothing itself.
+            await environment.setPrefersReducedResourceUsage(prefersReducedResourceUsage)
             // Before the cache is read, not after: the fixture *is* the cache
             // for a seeded UI-test run, and a no-op for every other launch.
             await environment.seedUITestFixtureIfRequested()
