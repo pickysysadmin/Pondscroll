@@ -72,15 +72,41 @@ SLOW_SUITES=(
 # machine to grant automation permission.
 [[ "$DEVICES" == "both" ]] && DEVICES="iphone ipad"
 
-# Sets DESTINATION and SIM for one device, and rejects an unknown one before
-# any test runs rather than partway through a sweep.
+# The runtime the simulators come from — the deployment target. Device names
+# repeat across installed runtimes (an iPhone 17 on 26.5 and on 27.0), so a name
+# alone is ambiguous: xcodebuild skips the copy that can't run the app, but
+# `simctl bootstatus` by name can boot that one and leave the real destination
+# cold. Each device is resolved to this runtime's UDID instead.
+SIM_OS="${SIM_OS:-27.0}"
+
+# The UDID of the simulator called $1 on iOS $SIM_OS, or nothing.
+sim_udid() {
+  xcrun simctl list devices available | awk -v header="-- iOS $SIM_OS --" -v name="$1 (" '
+    /^-- / { inRuntime = ($0 == header); next }
+    inRuntime {
+      line = $0; sub(/^ +/, "", line)
+      if (index(line, name) == 1 && match(line, /\([0-9A-F]+(-[0-9A-F]+)+\)/)) {
+        print substr(line, RSTART + 1, RLENGTH - 2); exit
+      }
+    }'
+}
+
+# Sets DESTINATION and SIM for one device, and rejects an unknown or missing one
+# before any test runs rather than partway through a sweep. SIM is the UDID.
 resolve_device() {
+  local name
   case "$1" in
-    iphone) DESTINATION='platform=iOS Simulator,name=iPhone 17'; SIM="iPhone 17" ;;
-    ipad)   DESTINATION='platform=iOS Simulator,name=iPad Pro 11-inch (M5)'; SIM="iPad Pro 11-inch (M5)" ;;
-    mac)    DESTINATION='platform=macOS'; SIM="" ;;
+    iphone) name="iPhone 17" ;;
+    ipad)   name="iPad Pro 11-inch (M5)" ;;
+    mac)    DESTINATION='platform=macOS'; SIM=""; return 0 ;;
     *) print -u2 "unknown device '$1' (want: iphone, ipad, mac, both)"; return 2 ;;
   esac
+  SIM="$(sim_udid "$name")"
+  if [[ -z "$SIM" ]]; then
+    print -u2 "no '$name' simulator on iOS $SIM_OS"
+    return 2
+  fi
+  DESTINATION="platform=iOS Simulator,id=$SIM"
 }
 for device in ${=DEVICES}; do resolve_device "$device" || exit 2; done
 
