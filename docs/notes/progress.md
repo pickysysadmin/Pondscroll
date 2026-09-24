@@ -2705,10 +2705,15 @@ the right point (995, 364 — the centre of the first row's AX frame), the app r
 normally throughout the screen recording, and the pointer never moves to the tap. It
 reproduced with `testNavigatesAllThreePanesAndBack` run on its own with no other test
 process running. Eric suspects the MacBook Air stalling under test load; the isolated
-failure argues against that, but the suite was not re-run on an idle machine. Next step
-is to click a row by hand in a ⌘R build: if the reader opens, the app is fine and the
-runner's clicks are being dropped (check Privacy & Security → Accessibility); if it
-doesn't, it is an app bug on macOS 27.
+failure argues against that, but the suite was not re-run on an idle machine.
+
+**The app is fine; the runner's clicks are being dropped.** On 2026-09-24 Eric clicked a
+row by hand in a ⌘R build on macOS 27 and the reader opened. That also explains the one
+passing test that clicks, `PerformanceTests.testSwitchingScopesStaysResponsive`: it
+counts nine scope switches without checking any of them took effect, so it passes with
+every click lost. Treat it as no evidence that synthesized clicks work. The unified log
+was not readable from the agent's shell, so the cause — most likely a macOS 27 privacy
+permission for the test runner — is still to be found in System Settings.
 
 Still to do for #83: the visual pass on 27 (glass bars, `RootView` column animation,
 `InteractivePopGestureEnabler`), and the macOS click question above.
