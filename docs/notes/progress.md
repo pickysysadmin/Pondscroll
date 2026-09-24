@@ -2735,3 +2735,36 @@ The checklist also asked about a next-article button. There isn't one — it was
 
 Still open for #83: the reader bar above, and the macOS click question (Eric deferred
 the permission check).
+
+### #84 — Reader text under the bottom bar again ✅ 2026-09-24
+
+Found in #83's visual pass: on 27 the reader's text stopped at the top edge of the glass
+bottom bar instead of scrolling behind it. Reproduced on the iPhone 17 simulator on main
+with the fixture articles lengthened to 40 paragraphs — the stock six are too short to
+reach the bar, which is why no existing UI test could have noticed.
+
+No layout code changed in any of the 27 commits, and none of #79's minimisation prototype
+was ever committed, so it is the system's behaviour that moved: SwiftUI now sizes the
+`WKWebView` representable to stop at a `.safeAreaInset(edge: .bottom)` instead of running
+it underneath. Pane 2's `List` still runs under its identical bar.
+
+The fix is `.ignoresSafeArea(.container, edges: .bottom)` on the web view, **iOS only**.
+Checked by screenshot at the top, mid-article and at the end: text runs behind the glass,
+the last paragraph still scrolls clear of the bar (the web view's scroll view insets its
+content by it), and the progress meter reaches 100%. macOS is left alone — the problem was
+never seen there, and AppKit's web view may not apply that inset, which would put the end
+of every article under the bar. It is unchecked on the Mac for the same reason as #83's
+click failures.
+
+770 unit tests green on the iPhone simulator, 769 on macOS; UI 34 passed + 2 skipped on
+iPhone, 35 passed + 1 skipped on iPad (`testSummarySheetIsUsableAtTheLargestTextSize`,
+Apple Intelligence unavailable on the host at the time). macOS builds clean.
+
+### #85 — Next-article comments ✅ 2026-09-24
+
+The button went in #14 but eight comments across `RootView`, `ArticleReaderView`,
+`ArticleReaderModel`, `ArticleSummaryModel` and two test files still justified code by it,
+enough to put it into #83's device checklist. Rewritten to the routes that exist — the X,
+swipe-back, a scope change, a relaunch's restore, and closing one article to open another.
+The guards themselves stay: that last route races the store exactly as the button did.
+Comment-only.

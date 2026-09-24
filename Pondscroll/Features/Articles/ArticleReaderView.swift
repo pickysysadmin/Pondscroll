@@ -263,6 +263,18 @@ struct ArticleReaderView: View {
                 initialProgress: model.restoreProgress
             )
             .accessibilityIdentifier("reader.body")
+            #if os(iOS)
+            // Under the glass bar, not above it. Until the move to 27 the web
+            // view ran under the bottom `safeAreaInset` on its own; since then
+            // SwiftUI stops it at the bar's top edge, so the text was cut off
+            // there instead of scrolling behind the glass. No layout code
+            // changed, so it is the system's behaviour that moved (#84). The
+            // web view's scroll view still insets its content by the bar, so
+            // the last line scrolls clear of it — checked on the iPhone
+            // simulator. iOS only because the Mac was never seen doing either,
+            // and AppKit's web view may not apply that inset.
+            .ignoresSafeArea(.container, edges: .bottom)
+            #endif
         } else {
             Color.clear
         }
