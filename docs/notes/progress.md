@@ -2758,7 +2758,8 @@ click failures.
 
 770 unit tests green on the iPhone simulator, 769 on macOS; UI 34 passed + 2 skipped on
 iPhone, 35 passed + 1 skipped on iPad (`testSummarySheetIsUsableAtTheLargestTextSize`,
-Apple Intelligence unavailable on the host at the time). macOS builds clean.
+Apple Intelligence unavailable on the host at the time). macOS builds clean. Eric
+confirmed the fix on device the same day.
 
 ### #85 — Next-article comments ✅ 2026-09-24
 
