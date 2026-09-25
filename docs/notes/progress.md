@@ -2733,8 +2733,9 @@ The checklist also asked about a next-article button. There isn't one — it was
 `434672b` — but comments in `RootView`, `ArticleReaderView`, `ArticleReaderModel`,
 `ArticleSummaryModel` and two test files still describe it.
 
-Still open for #83: the reader bar above, and the macOS click question (Eric deferred
-the permission check).
+#83 closed 2026-09-24. The reader bar became #84 and the comments #85, both fixed. The
+macOS click failures are deferred to the next app update by Eric's call — start there
+with the Accessibility permission check above before trusting any Mac UI run.
 
 ### #84 — Reader text under the bottom bar again ✅ 2026-09-24
 
