@@ -496,10 +496,11 @@ struct ArticleReaderView: View {
         // rather than as a link.
         //
         // The title rides along as the subject, which Mail puts in the
-        // subject line (#87); an untitled article leaves it blank rather than
-        // sending "Untitled".
+        // subject line, and as a message above the link, for share extensions
+        // like Proton Mail's that never ask for a subject (#87). An untitled
+        // article sends neither rather than "Untitled".
         if let url = model.article?.url, ArticleWebView.isWebURL(url) {
-            ShareLink(item: url, subject: shareSubject) {
+            ShareLink(item: url, subject: shareTitle, message: shareTitle) {
                 Image(systemName: "square.and.arrow.up")
                     .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
                     .contentShape(.rect)
@@ -525,7 +526,7 @@ struct ArticleReaderView: View {
         }
     }
 
-    private var shareSubject: Text? {
+    private var shareTitle: Text? {
         guard let title = model.article?.title, !title.isEmpty else { return nil }
         return Text(verbatim: title)
     }

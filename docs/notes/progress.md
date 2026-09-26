@@ -2800,12 +2800,19 @@ already one tap away through the share sheet's Copy. If that changes, the gentle
 version is two representations on one pasteboard item (plain title plus the title as a
 rich-text link) rather than one "Title — URL" string.
 
-### #87 — Article title as the Mail subject 🟡 2026-09-25
+### #87 — Article title as the Mail subject ✅ 2026-09-25
 
-The reader's share button now hands `ShareLink` the article's title as its `subject`,
-which Mail uses for the subject line. The body is unchanged: still just the link. The
-title is the one Swift holds (`article.title`), as with #86's copy glyph, and an untitled
-article passes no subject rather than "Untitled". Activities with no subject field, like
-Messages or Copy, ignore it. iOS and macOS build. No automated test reaches the share
-sheet's contents, so this still needs checking on a device: Share → Mail on iOS, and the
-Mail share service on macOS.
+The reader's share button now hands `ShareLink` the article's title twice: as its
+`subject`, which Mail uses for the subject line, and as its `message`, which lands in the
+body above the link. The title is the one Swift holds (`article.title`), as with #86's
+copy glyph, and an untitled article passes neither rather than "Untitled".
+
+The message is there for Proton Mail, Eric's default, which ignores the subject. Checked
+under the debugger on device: SwiftUI hands the sheet one `ActivitySubjectProvider`
+whose `activityViewController(_:subjectForActivityType:)` returns the title for any
+activity type, but a breakpoint on that method showed 0 hits across presenting the sheet
+and picking Proton Mail. Proton's share extension only takes the URL, so nothing the app
+passes through the standard sheet can fill its subject. Apple Mail wasn't tried (not
+installed); by Eric's call we assume the subject works there. Adding the message means
+other targets get the title too, like Messages and Notes, which was accepted. iOS and
+macOS build.
