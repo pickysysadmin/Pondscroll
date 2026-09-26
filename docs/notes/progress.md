@@ -2799,3 +2799,13 @@ down: the icon sits beside the headline, so it should copy the headline, and the
 already one tap away through the share sheet's Copy. If that changes, the gentlest
 version is two representations on one pasteboard item (plain title plus the title as a
 rich-text link) rather than one "Title — URL" string.
+
+### #87 — Article title as the Mail subject 🟡 2026-09-25
+
+The reader's share button now hands `ShareLink` the article's title as its `subject`,
+which Mail uses for the subject line. The body is unchanged: still just the link. The
+title is the one Swift holds (`article.title`), as with #86's copy glyph, and an untitled
+article passes no subject rather than "Untitled". Activities with no subject field, like
+Messages or Copy, ignore it. iOS and macOS build. No automated test reaches the share
+sheet's contents, so this still needs checking on a device: Share → Mail on iOS, and the
+Mail share service on macOS.

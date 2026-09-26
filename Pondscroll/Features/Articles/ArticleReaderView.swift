@@ -494,8 +494,12 @@ struct ArticleReaderView: View {
         // URL use. `ShareLink` is the third route the feed-supplied URL takes
         // out of the document, and it reads a `file://` as a file to hand over
         // rather than as a link.
+        //
+        // The title rides along as the subject, which Mail puts in the
+        // subject line (#87); an untitled article leaves it blank rather than
+        // sending "Untitled".
         if let url = model.article?.url, ArticleWebView.isWebURL(url) {
-            ShareLink(item: url) {
+            ShareLink(item: url, subject: shareSubject) {
                 Image(systemName: "square.and.arrow.up")
                     .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
                     .contentShape(.rect)
@@ -519,6 +523,11 @@ struct ArticleReaderView: View {
             .accessibilityLabel("Share article")
             .accessibilityIdentifier("reader.bar.share")
         }
+    }
+
+    private var shareSubject: Text? {
+        guard let title = model.article?.title, !title.isEmpty else { return nil }
+        return Text(verbatim: title)
     }
 
     // MARK: - Typography controls
