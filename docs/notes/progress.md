@@ -2771,7 +2771,7 @@ swipe-back, a scope change, a relaunch's restore, and closing one article to ope
 The guards themselves stay: that last route races the store exactly as the button did.
 Comment-only.
 
-### #86 — Copy the article title 🟡 2026-09-25
+### #86 — Copy the article title ✅ 2026-09-25
 
 A copy glyph now sits after the headline's ↗, at the same size and muted colour. A tap
 puts the title on the pasteboard and swaps the glyph for an accent checkmark for 1.5s;
@@ -2791,6 +2791,11 @@ The policy table gains `copy-title` as a tenth destination (1,080 rows) and a se
 saying only a tap on that URL copies. Checked the rendering in light and dark through
 WebKit (`qlmanage` on the generated header). That caught the glyph drawing in the
 headline's colour, because `.reader-title a { color: inherit }` outranked `.reader-copy`.
-The 53 tests in the three affected suites pass on macOS, and iOS builds. Not yet tried
-on a device: that WebKit reports a tap on the custom scheme as `.linkActivated` (it
-should, since it's an ordinary `<a href>`), and the pasteboard write itself.
+The 53 tests in the three affected suites pass on macOS, and iOS builds. Eric confirmed
+it on device the same day.
+
+Title only, by Eric's call. Copying title and URL together was considered and turned
+down: the icon sits beside the headline, so it should copy the headline, and the URL is
+already one tap away through the share sheet's Copy. If that changes, the gentlest
+version is two representations on one pasteboard item (plain title plus the title as a
+rich-text link) rather than one "Title — URL" string.
