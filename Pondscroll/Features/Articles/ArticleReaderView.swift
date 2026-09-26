@@ -260,7 +260,8 @@ struct ArticleReaderView: View {
                 onProgress: { [model = self.model] value in
                     model.reportScrollProgress(value)
                 },
-                initialProgress: model.restoreProgress
+                initialProgress: model.restoreProgress,
+                copyableTitle: article.title
             )
             .accessibilityIdentifier("reader.body")
             #if os(iOS)

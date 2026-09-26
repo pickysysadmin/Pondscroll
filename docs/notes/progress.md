@@ -2770,3 +2770,27 @@ enough to put it into #83's device checklist. Rewritten to the routes that exist
 swipe-back, a scope change, a relaunch's restore, and closing one article to open another.
 The guards themselves stay: that last route races the store exactly as the button did.
 Comment-only.
+
+### #86 — Copy the article title 🟡 2026-09-25
+
+A copy glyph now sits after the headline's ↗, at the same size and muted colour. A tap
+puts the title on the pasteboard and swaps the glyph for an accent checkmark for 1.5s;
+VoiceOver gets a "Title copied" announcement. Untitled articles get no glyph.
+
+It is a link rather than a button because content JavaScript is off in the reader, and a
+link is also what VoiceOver and the keyboard already activate. It is its own `<a>` next
+to the headline's, not inside it, so the tap doesn't also leave for the browser. It points
+at `ReaderDocument.copyTitleURL` (`pondscroll-reader:copy-title`), and
+`ArticleWebView.policy` turns what would have been `.openExternally` to that URL into a
+new `.copyTitle` route. Deriving it from `.openExternally` means only a real tap
+qualifies: a meta refresh to the same URL is still blocked. A feed can put that URL in its
+own markup, but the coordinator copies the title Swift holds (`copyableTitle`) and never
+reads text from the document, so all the feed gets is a second copy button.
+
+The policy table gains `copy-title` as a tenth destination (1,080 rows) and a sentence
+saying only a tap on that URL copies. Checked the rendering in light and dark through
+WebKit (`qlmanage` on the generated header). That caught the glyph drawing in the
+headline's colour, because `.reader-title a { color: inherit }` outranked `.reader-copy`.
+The 53 tests in the three affected suites pass on macOS, and iOS builds. Not yet tried
+on a device: that WebKit reports a tap on the custom scheme as `.linkActivated` (it
+should, since it's an ordinary `<a href>`), and the pasteboard write itself.

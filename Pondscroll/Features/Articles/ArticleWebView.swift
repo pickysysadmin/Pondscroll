@@ -53,6 +53,10 @@ struct ArticleWebView {
     /// applies once per load — a font-size change, which doesn't reload, can't
     /// scroll the reader back to a position they have since moved away from.
     let initialProgress: Double?
+    /// The article's title as plain text, for the copy glyph beside the
+    /// headline. Carried separately from `html` because the document is the
+    /// feed's to shape, and what reaches the pasteboard shouldn't be.
+    let copyableTitle: String
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -96,6 +100,9 @@ struct ArticleWebView {
         /// finishes, taken at the moment the load started and cleared as soon as
         /// it is handed over. Nil means the document opens at the top.
         var pendingRestore: Double?
+        /// What the copy glyph beside the headline copies. Reassigned on every
+        /// `sync`, like `onProgress`, so it is always the article on screen.
+        var copyableTitle = ""
 
         func userContentController(
             _ controller: WKUserContentController,
@@ -148,6 +155,9 @@ struct ArticleWebView {
             case .openExternally(let url):
                 Self.openExternally(url)
                 return .cancel
+            case .copyTitle:
+                copyTitle(in: webView)
+                return .cancel
             case .block:
                 return .cancel
             }
@@ -166,6 +176,24 @@ struct ArticleWebView {
             guard let latestScript, latestScript != appliedScript else { return }
             appliedScript = latestScript
             webView.evaluateJavaScript(latestScript, completionHandler: nil)
+        }
+
+        /// Puts the article's title on the pasteboard (#86).
+        ///
+        /// The title Swift holds, never text read out of the document: the
+        /// feed can plant the copy link in its own markup, and this way that
+        /// buys it nothing but a second copy button.
+        private func copyTitle(in webView: WKWebView) {
+            guard !copyableTitle.isEmpty else { return }
+            #if canImport(UIKit)
+            UIPasteboard.general.string = copyableTitle
+            #elseif canImport(AppKit)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(copyableTitle, forType: .string)
+            #endif
+            webView.evaluateJavaScript(ReaderDocument.copiedScript, completionHandler: nil)
+            // The checkmark is the sighted confirmation; this is VoiceOver's.
+            AccessibilityNotification.Announcement("Title copied").post()
         }
 
         private static func openExternally(_ url: URL) {
@@ -231,6 +259,9 @@ struct ArticleWebView {
         case allowDocumentLoad
         /// A tapped link, which leaves for the browser.
         case openExternally(URL)
+        /// A tap on the copy glyph beside the headline: the title goes on the
+        /// pasteboard, and nothing navigates.
+        case copyTitle
         /// A navigation nobody asked for: cancelled, and nothing opened.
         case block
     }
@@ -382,13 +413,16 @@ struct ArticleWebView {
             base: base,
             awaitingDocumentLoad: awaitingDocumentLoad
         )
+        guard case .openExternally(let target) = decision else { return decision }
+        // The copy glyph is a link so that it can be tapped with content
+        // JavaScript off, and derived from `.openExternally` so that it takes
+        // exactly a tap's conditions: the main frame or a new window, and never
+        // a submission or a navigation nobody asked for.
+        if target == ReaderDocument.copyTitleURL { return .copyTitle }
         // A feed supplies the URL and the system opener hands whatever it gets
         // to whichever app registered the scheme, so a tap on `file://` or
         // `shortcuts://` is a feed picking what launches. Nothing opens.
-        if case .openExternally(let target) = decision, !isWebURL(target) {
-            return .block
-        }
-        return decision
+        return isWebURL(target) ? decision : .block
     }
 
     /// Built here rather than inline in `makeWebView` so a test can assert on
@@ -492,6 +526,7 @@ struct ArticleWebView {
 
         coordinator.latestScript = script
         coordinator.onProgress = onProgress
+        coordinator.copyableTitle = copyableTitle
 
         guard coordinator.loadedDocumentID == documentID else {
             coordinator.loadedDocumentID = documentID

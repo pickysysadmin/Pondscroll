@@ -21,7 +21,7 @@ import WebKit
 /// ones nobody did.
 ///
 /// So this suite enumerates the cross product — 6 navigation types x 3 target
-/// frames x 9 URLs x 3 base URLs x 2 load states, 972 rows — and asserts the
+/// frames x 10 URLs x 3 base URLs x 2 load states, 1,080 rows — and asserts the
 /// *shape* of the answer rather than the answer. Each test below is one
 /// sentence about the allow-list that must hold for every row. Widening the
 /// policy by a branch fails whichever sentence the branch contradicts, whether
@@ -64,7 +64,8 @@ nonisolated struct NavigationPolicyTableTests {
 
     /// A destination for every branch: nothing, each spelling of the base, the
     /// no-base document, somewhere else entirely, and the three schemes a feed
-    /// would pick if the scheme gate were not there.
+    /// would pick if the scheme gate were not there — and the copy glyph's own
+    /// link, which a feed can write into its markup as easily as the reader can.
     static let destinations: [(name: String, value: URL?)] = [
         ("nil", nil),
         ("base-with-path", URL(string: "https://feed.example/article")),
@@ -75,6 +76,7 @@ nonisolated struct NavigationPolicyTableTests {
         ("elsewhere-http", URL(string: "http://attacker.example/collect")),
         ("javascript", URL(string: "javascript:void(0)")),
         ("file", URL(string: "file:///Applications/Calculator.app")),
+        ("copy-title", ReaderDocument.copyTitleURL),
     ]
 
     /// One cell of the table, carrying enough of itself to name the failure.
@@ -133,17 +135,18 @@ nonisolated struct NavigationPolicyTableTests {
     /// otherwise turn every test below into a vacuous truth.
     @Test("The table covers the cross product, and every route occurs in it")
     func theTableIsExhaustive() {
-        #expect(Self.table.count == 6 * 3 * 9 * 3 * 2)
+        #expect(Self.table.count == 6 * 3 * 10 * 3 * 2)
 
         let routes = Set(Self.table.map { row -> String in
             switch row.route {
             case .allow: "allow"
             case .allowDocumentLoad: "allowDocumentLoad"
             case .openExternally: "openExternally"
+            case .copyTitle: "copyTitle"
             case .block: "block"
             }
         })
-        #expect(routes == ["allow", "allowDocumentLoad", "openExternally", "block"])
+        #expect(routes == ["allow", "allowDocumentLoad", "openExternally", "copyTitle", "block"])
     }
 
     // MARK: - The four sentences
@@ -154,7 +157,7 @@ nonisolated struct NavigationPolicyTableTests {
     /// frame the article is in, and every condition on it is asserted here at
     /// once: the main frame, an outstanding load, and a URL that resolves to
     /// the base the reader passed to `loadHTMLString` — `about:blank` when it
-    /// passed none. Nothing else in 972 rows may reach it.
+    /// passed none. Nothing else in 1,080 rows may reach it.
     @Test("Only the reader's own document load proceeds in place")
     func onlyTheDocumentLoadProceedsInPlace() {
         for row in Self.table where row.route == .allowDocumentLoad {
@@ -225,7 +228,7 @@ nonisolated struct NavigationPolicyTableTests {
         let submissions = Self.table.filter {
             $0.navigationType == .formSubmitted || $0.navigationType == .formResubmitted
         }
-        #expect(submissions.count == 2 * 3 * 9 * 3 * 2)
+        #expect(submissions.count == 2 * 3 * 10 * 3 * 2)
 
         for row in submissions {
             #expect(row.route == .block, "a submission got out: \(row)")
@@ -293,7 +296,7 @@ nonisolated struct NavigationPolicyTableTests {
                 #expect(!isSubmission, "a submission was allowed into a subframe: \(row)")
             case .block:
                 #expect(isSubmission, "an embed was refused: \(row)")
-            case .allowDocumentLoad, .openExternally:
+            case .allowDocumentLoad, .openExternally, .copyTitle:
                 Issue.record("a subframe reached \(row.route): \(row)")
             }
         }
@@ -316,6 +319,45 @@ nonisolated struct NavigationPolicyTableTests {
             && row.destinationName.hasPrefix("elsewhere")
         {
             #expect(row.route == .block, "\(row)")
+        }
+    }
+
+    /// **The copy glyph copies on a tap and at no other time.**
+    ///
+    /// `.copyTitle` is carved out of `.openExternally`, so it has to carry
+    /// exactly a tap's conditions. A `<meta http-equiv="refresh">` aimed at the
+    /// copy URL must not write to the pasteboard as the article scrolls past,
+    /// and the carve-out must not leak to any other destination.
+    @Test("Only a tap on the copy link copies, and it opens nothing")
+    func copyingIsTapsOnTheCopyLinkOnly() {
+        for row in Self.table where row.route == .copyTitle {
+            #expect(row.destinationName == "copy-title", "\(row)")
+            #expect(row.targetFrame != .subframe, "\(row)")
+            #expect(
+                row.navigationType == .linkActivated || row.targetFrame == .newWindow,
+                "something nobody tapped copied: \(row)"
+            )
+        }
+        for row in Self.table where row.destinationName == "copy-title" {
+            switch row.route {
+            case .copyTitle, .block:
+                continue
+            case .allow:
+                #expect(row.targetFrame == .subframe, "\(row)")
+            case .allowDocumentLoad, .openExternally:
+                Issue.record("the copy URL went somewhere: \(row)")
+            }
+        }
+
+        // And it works: a plain tap on the glyph copies, whatever the base.
+        let tapped = Self.table.filter {
+            $0.navigationType == .linkActivated
+                && $0.destinationName == "copy-title"
+                && $0.targetFrame == .main
+        }
+        #expect(!tapped.isEmpty)
+        for row in tapped {
+            #expect(row.route == .copyTitle, "\(row)")
         }
     }
 

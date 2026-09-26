@@ -152,6 +152,26 @@ nonisolated enum ReaderDocument {
         /* 0.53em *of the headline* is 0.88em of the body: the byline's size, so
            the glyph doesn't scale up to become the loudest thing in the header. */
         .reader-link { font-size: 0.53em; color: var(--reader-muted); margin-left: 0.5em; }
+        /* The copy glyph beside it, at the same size and colour so the two read
+           as a pair. Its own link rather than part of the headline's, so a tap
+           on it copies instead of leaving. The padding is the tap target: on a
+           non-replaced inline element it widens what a finger can hit without
+           moving the line, and the margin puts the drawn glyph back at the
+           arrow's own spacing. Qualified by `.reader-title`, or the headline
+           rule's `color: inherit` outranks it and the glyph draws as loud as
+           the headline. */
+        .reader-title .reader-copy {
+          font-size: 0.53em;
+          color: var(--reader-muted);
+          padding: 0.5em 0.35em;
+          margin-left: 0.15em;
+        }
+        /* The class beats the bare `svg` rule below, which would otherwise size
+           the glyph by `auto`. */
+        .reader-copy svg { width: 0.95em; height: 0.95em; vertical-align: -0.05em; border-radius: 0; }
+        .reader-copy .reader-copied-glyph { display: none; }
+        .reader-copy.reader-copied .reader-copy-glyph { display: none; }
+        .reader-copy.reader-copied .reader-copied-glyph { display: inline; color: var(--reader-accent); }
         img, video, svg { max-width: 100%; height: auto; border-radius: 4px; }
         /* Block, not the inline an `img` is by default. #72: some bodies —
            Ars Technica's as FreshRSS delivers it — arrive with the `figure`
@@ -240,7 +260,10 @@ nonisolated enum ReaderDocument {
         if !header.dateLine.isEmpty {
             lines.append("<p class=\"reader-date\">\(escaped(header.dateLine))</p>")
         }
-        lines.append("<h1 class=\"reader-title\">\(headline(title, url: header.url))</h1>")
+        // No copy control for an untitled article: "Untitled" is the reader's
+        // placeholder, not text anyone wants on the pasteboard.
+        let copy = header.title.isEmpty ? "" : copyTitleHTML
+        lines.append("<h1 class=\"reader-title\">\(headline(title, url: header.url))\(copy)</h1>")
         if !header.byline.isEmpty {
             lines.append("<p class=\"reader-byline\">\(escaped(header.byline))</p>")
         }
@@ -271,6 +294,56 @@ nonisolated enum ReaderDocument {
         let glyph = "<span class=\"reader-link\" aria-hidden=\"true\">\u{2197}</span>"
         return "<a href=\"\(escaped(url.absoluteString))\">\(words)\(glyph)</a>"
     }
+
+    /// Where the copy glyph beside the headline points (#86).
+    ///
+    /// Not a real address: `ArticleWebView.policy` recognises a tap on it and
+    /// answers `.copyTitle`, and the coordinator puts the title it already
+    /// holds on the pasteboard. A link rather than a scripted button, because
+    /// content JavaScript is off in this document — and a link is also what
+    /// VoiceOver and the keyboard already know how to activate.
+    ///
+    /// A feed can write this URL into its own markup, and all that buys it is
+    /// a link that copies the article's title — the text copied never comes
+    /// from the document, so there is nothing for the feed to choose.
+    static let copyTitleURL = URL(string: "pondscroll-reader:copy-title")!
+
+    /// The class the copy link carries, and that `copiedScript` toggles.
+    static let copyTitleClass = "reader-copy"
+
+    /// The copy link. The two glyphs are drawn after SF Symbols'
+    /// `doc.on.doc` and `checkmark`; the second is shown for a moment after
+    /// a copy, since nothing else on screen would say it happened.
+    private static let copyTitleHTML = """
+        <a class="\(copyTitleClass)" href="\(copyTitleURL.absoluteString)" aria-label="Copy title">\
+        <svg class="reader-copy-glyph" viewBox="0 0 16 16" aria-hidden="true" fill="none" \
+        stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">\
+        <rect x="5.25" y="5.25" width="9" height="9.5" rx="1.75"/>\
+        <path d="M10.75 5.25V3a1.75 1.75 0 0 0-1.75-1.75H3A1.75 1.75 0 0 0 1.25 3v6.5A1.75 1.75 0 0 0 3 11.25h2.25"/>\
+        </svg>\
+        <svg class="reader-copied-glyph" viewBox="0 0 16 16" aria-hidden="true" fill="none" \
+        stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">\
+        <path d="M2.5 8.5l3.5 3.5 7.5-8"/>\
+        </svg></a>
+        """
+
+    /// How long the checkmark stands in for the copy glyph, in milliseconds.
+    static let copiedFeedbackDuration = 1500
+
+    /// Swaps the copy glyph for a checkmark, then back. Run by the coordinator
+    /// through `evaluateJavaScript`, which content JavaScript being off does
+    /// not affect.
+    static let copiedScript = """
+    (function () {
+      var link = document.querySelector('.reader-header .\(copyTitleClass)');
+      if (!link) { return; }
+      link.classList.add('reader-copied');
+      clearTimeout(link.__pondscrollCopied);
+      link.__pondscrollCopied = setTimeout(function () {
+        link.classList.remove('reader-copied');
+      }, \(copiedFeedbackDuration));
+    })();
+    """
 
     /// Makes plain text safe to interpolate into the document.
     ///

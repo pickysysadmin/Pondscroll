@@ -140,7 +140,7 @@ struct ReaderDocumentTests {
         // The element, not the bare class name — every one of these also
         // appears in the stylesheet above the body.
         let document = html(header: header(url: nil))
-        #expect(document.contains("<h1 class=\"reader-title\">A Headline</h1>"))
+        #expect(document.contains("<h1 class=\"reader-title\">A Headline<a class=\"reader-copy\""))
         #expect(!document.contains("<span class=\"reader-link\""))
         #expect(!document.contains("<a href="))
     }
@@ -152,9 +152,41 @@ struct ReaderDocumentTests {
         // promise a tap that does nothing.
         for candidate in ["file:///Applications/", "shortcuts://run-shortcut?name=x"] {
             let document = html(header: header(url: URL(string: candidate)))
-            #expect(document.contains("<h1 class=\"reader-title\">A Headline</h1>"))
+            #expect(document.contains("<h1 class=\"reader-title\">A Headline<a class=\"reader-copy\""))
             #expect(!document.contains("<a href="))
         }
+    }
+
+    @Test("The headline carries a copy link, outside the link to the article")
+    func headlineHasACopyLink() {
+        // Outside, or a tap on the glyph would be a tap on the headline and
+        // leave for the browser instead of copying.
+        let document = html(header: header(url: URL(string: "https://example.com/a")))
+        let copyLink = "<a class=\"reader-copy\" href=\"\(ReaderDocument.copyTitleURL.absoluteString)\""
+        #expect(document.contains("</span></a>" + copyLink))
+        #expect(document.contains("aria-label=\"Copy title\""))
+        // The copy link routes on its URL; if it drifts, taps open nothing.
+        #expect(
+            ArticleWebView.policy(
+                navigationType: .linkActivated,
+                targetFrame: .main,
+                to: ReaderDocument.copyTitleURL,
+                base: URL(string: "https://example.com/a"),
+                awaitingDocumentLoad: false
+            ) == .copyTitle
+        )
+    }
+
+    @Test("An untitled article has nothing to copy")
+    func untitledHasNoCopyLink() {
+        let document = html(header: header(title: ""))
+        #expect(!document.contains("<a class=\"reader-copy\""))
+    }
+
+    @Test("The copied script toggles the class the copy link carries")
+    func copiedScriptMatchesTheLink() {
+        #expect(ReaderDocument.copiedScript.contains(".\(ReaderDocument.copyTitleClass)'"))
+        #expect(html().contains("<a class=\"\(ReaderDocument.copyTitleClass)\""))
     }
 
     @Test("An empty title is drawn as Untitled")
