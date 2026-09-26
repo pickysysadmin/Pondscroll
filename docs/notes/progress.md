@@ -2816,3 +2816,8 @@ passes through the standard sheet can fill its subject. Apple Mail wasn't tried 
 installed); by Eric's call we assume the subject works there. Adding the message means
 other targets get the title too, like Messages and Notes, which was accepted. iOS and
 macOS build.
+
+Eric confirmed it on device the same day. With the message added, Proton Mail put the
+title in the subject line after all, so it seems to take its subject from the shared
+text rather than from the subject the sheet offers. Whether it also left the title in
+the body wasn't checked. Shipped as is.
