@@ -2821,3 +2821,15 @@ Eric confirmed it on device the same day. With the message added, Proton Mail pu
 title in the subject line after all, so it seems to take its subject from the shared
 text rather than from the subject the sheet offers. Whether it also left the title in
 the body wasn't checked. Shipped as is.
+
+### #88 — Room under the article's last line ✅ 2026-10-08
+
+The reader document's `body` bottom padding went from `32px` to `5em`, about three lines
+at the 1.55 line height, and in `em` so it grows with the text size. The web view's
+scroll view already stops content above the glass bar (#84); this padding sits on top
+of that, so the last line scrolls well up past the bar instead of only just clearing it,
+as it did on a Bleeping Computer article. Side effects accepted: an article short enough
+to fit one screen may now scroll a little, and the progress meter only reaches the end
+once you're past the padding. iOS builds.
+
+Eric confirmed it on device the same day.
