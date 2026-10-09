@@ -3018,3 +3018,81 @@ the main actor's longest gap under 100 ms. All three fail against the old
 that the reload's cost mostly came from the store blocking main. No device or macOS
 runtime check. macOS builds, and the macOS binary probe showed the same macro
 behavior. The unit suite passes serially: 793 tests, 0 failures.
+
+### #95 — Perf series re-measured on an iPhone 13 Pro ✅ 2026-10-09
+
+**Verdict: nothing is over a frame budget on old hardware.** Measured on Goose-iPhone, an
+iPhone 13 Pro (iPhone14,2, iOS 27.0.1, 120 Hz ProMotion), over USB, with `-O` builds. On
+most store numbers the A15 matched or beat the iPhone 18 Pro simulator. No new issues filed.
+
+**1. Store probe** (throwaway Swift Testing file, deleted; on-disk store, 2,000 articles ×
+~10 KB, 50 feeds, fresh `SwiftDataStore` per run, median of 5):
+
+| Measurement | 13 Pro | Simulator (from #89–#94) |
+|---|---|---|
+| `rows(matching:)` unsearched, limit 500 | 9.8 ms | — |
+| `rows(matching:)` searched ("zebra") | 43 ms | ~110 ms |
+| Longest main-actor gap during that search | 2.2 ms | 2.0–2.6 ms |
+| `unreadCount(inScope: .all)` | 0.19 ms | 0.2–0.8 ms |
+| `unreadCounts()` | 5.2 ms | ~5 ms warm |
+| `article(id:)` | 0.19 ms | 0.13–0.17 ms |
+| `PreparedItem.prepare`, 100 items | 51 ms (off main) | 35–45 ms |
+| `upsert` of 100 prepared | 12 ms | ~10 ms |
+| `setRead` 50 ids: fetch / mutate / save / full call | 1.3 / 0.15 / 5.9 / 7.1 ms | — |
+| `setRead` 200 ids | 4.1 / 0.6 / 23 / 36 ms | — |
+| `setRead` 2,000 ids | 42 / 6.8 / 304 / 345 ms | 300–520 ms total |
+| `ArticlePlainText.forSummary`, 200 KB | 70 ms (off main since #90) | 48 ms |
+| `FeedIconCache` miss / hit, 32 px | 0.2 ms (34 ms once, ImageIO cold) / 0.2 µs | 0.4–2 ms / 0.15–0.6 µs |
+| `FeedIconCache` miss / hit, 180 px | 0.4 ms / 0.85 µs | — |
+| Footprint after the store probe | 88 MB | — |
+
+The bulk save is still the only large cost, and it scales linearly (~0.15 ms an id).
+
+**2. UI tripwires** (`PerformanceTests`, one device, `-parallel-testing-enabled NO`): all three
+pass, in line with the iPhone 17 Pro simulator figures in the file's header. Swipe 2.76 s
+(sim 2.67), scope switch 5.37 s (5.27), reader round trip 6.29 s (6.67).
+
+**3. Instruments.** A throwaway UI test drove 4 reader round trips, 24 swipes through the
+120-article fixture, 3 scope switches and Mark All Read. It ran under Time Profiler and
+then under Animation Hitches, with `xctrace record --all-processes` (traces kept in the
+session scratchpad, not the repo).
+- *Hitches:* 16 in ~150 s, all ≤ 2 frames at 120 Hz (8.3 / 16.7 ms), except a 167 ms one at
+  launch and a 33 ms one on the first reader open. Scrolling had 5 hitches across 24 swipes.
+  Mark All Read had none.
+- *Main thread:* no store or sync code on main anywhere (one sample per trace, the
+  `rows(matching:)` call-site hop and the store `init` at launch), so #94 holds. About 70% of
+  the main-thread stretches over 33 ms were XCUITest's own accessibility snapshots
+  (`XCTElementSnapshotRequest`) running inside the app. That includes nearly all the 80–90 ms
+  "Potential Interaction Delay" hangs Instruments flagged. With those set aside, scrolling
+  showed ~20 ms stretches of UIKit idle-time cell prefetch and self-sizing (no app frames),
+  and scope switches showed 75–120 ms SwiftUI and Core Animation layout passes for the
+  navigation push. Those cost at most 2 frames each (16.7 ms at 120 Hz) in the hitch trace.
+  The "Brief Unresponsiveness" (115 ms) at Mark All Read is ~58 ms of CPU spread over 250 ms:
+  the dialog dismissing and the list emptying, all in SwiftUI.
+- *Symbolication gotcha:* `xctrace` didn't symbolicate system frames from the 13 Pro
+  ("Timeline modification failed -- dylibs overlap" against the iOS DeviceSupport
+  symbols). The workaround: the shared-cache slide is per boot, so attach LLDB to any app
+  on the same boot (`device select <name>`, `device process attach --pid`, then sleep ~20 s
+  in batch mode before using the target) and resolve the addresses with
+  `SBTarget.ResolveLoadAddress`.
+
+**4. Real account on LAN Wi-Fi** (dev account `claude`, timed by a throwaway UI test and
+read off a Time Profiler trace, since polling the status label through XCUITest is too
+coarse for syncs this short):
+- First full sync from empty (490 unread): "Updated" appeared 1.25 s after Sign In, with
+  ~1 s of sync and store CPU. Favicon backfill was on the CPU in the next 250 ms.
+- Steady-state sync: ~0.25–0.5 s of activity each (3 runs).
+- Mark All Read, 490 unread: list empty within 0.22 s (the poll's resolution), ~110 ms of
+  queue and store CPU. The push-and-pull sync afterwards took ~0.3 s.
+- Longest non-XCTest main-thread stretch in any of these: 51 ms, all SwiftUI rendering, no
+  store code.
+- Sign-in needs the `API Key` line from `docs/DEV_INSTANCE.md` (as Chunk 8 found), not
+  `Password`.
+
+**Decision: no optimistic Mark All Read clear.** A realistic backlog empties the list in
+under a quarter second on the oldest supported-class phone. Folded into the plan beside
+the store design.
+
+**Side effects:** the dev account's 490 unread articles are now all marked read on the
+server. Goose-iPhone is left signed in to the dev account with this build installed.
+The probe and the three throwaway UI tests are deleted.

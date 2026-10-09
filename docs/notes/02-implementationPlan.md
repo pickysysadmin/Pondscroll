@@ -126,6 +126,8 @@ protocol FeedStore: Sendable {
 
 **Bodies are sanitized before the store, not in it (#92).** `upsert` takes `PreparedItem`s, whose only initializer runs `ItemDTO.contentHTML` (pruner, then sanitizer, then re-cap), and `DTOMapping` copies that string rather than reading the DTO's property. `SyncEngine.fetchMissingBodies` builds them with `PreparedItem.prepare`, a `@concurrent` task group capped at one task per core, so the work is off the main actor whatever #94 turns out to be. Any new ingest path has to go through `PreparedItem` too. That's the point: the sanitizer is a security boundary (#55, #70), and the store can't take a body that skipped it.
 
+**Device baseline (#95).** On an iPhone 13 Pro (iOS 27, 120 Hz) every store call is off the main thread and none blocks the main thread longer than a frame. Mark All Read on 490 real unread articles empties the list in under 0.25 s, so it stays a store-first write: **don't add an optimistic list clear** unless a new measurement shows it's needed. When reading a device trace driven by XCUITest, set aside the main-thread time under `XCTElementSnapshotRequest`/`XCTAccessibilityFramework`. That's the runner's accessibility snapshots running inside the app, and it accounted for most of the long main-thread stretches in #95's traces. The numbers and method are in #95's entry in `progress.md`.
+
 Views depend on the protocol, never on `ModelContext` directly. `@Query` is used only where a view genuinely needs live SwiftData observation, and those call sites are listed in the chunk that introduces them so they're easy to find if the store is ever swapped.
 
 ## Chunks
