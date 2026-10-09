@@ -191,6 +191,15 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
         return Set(try modelContext.fetch(descriptor).map(\.id))
     }
 
+    func unreadCount(inScope scope: ArticleQuery.Scope) throws -> Int {
+        let (anyFeed, scopeFeedIDs) = try resolve(scope)
+        return try modelContext.fetchCount(FetchDescriptor<Article>(
+            predicate: #Predicate<Article> { article in
+                (anyFeed || scopeFeedIDs.contains(article.feedID)) && !article.isRead
+            }
+        ))
+    }
+
     func newestCrawledAt(inScope scope: ArticleQuery.Scope) throws -> Date? {
         let (anyFeed, scopeFeedIDs) = try resolve(scope)
         var descriptor = FetchDescriptor<Article>(
@@ -207,22 +216,47 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
     }
 
     func unreadCounts() throws -> UnreadCounts {
-        var descriptor = FetchDescriptor<Article>(predicate: #Predicate { !$0.isRead })
-        descriptor.propertiesToFetch = [\.feedID]
-        let unread = try modelContext.fetch(descriptor)
+        // One count per feed rather than one fetch of every unread row (#89):
+        // this runs after every open, toggle and sync, and the old cost grew
+        // with the unread backlog. Feeds carry their icons, so fetch only the
+        // two columns the roll-up reads.
+        var feedDescriptor = FetchDescriptor<Feed>()
+        feedDescriptor.propertiesToFetch = [\.id, \.categoryID]
+        let feeds = try modelContext.fetch(feedDescriptor)
 
         var byFeed: [String: Int] = [:]
-        for article in unread {
-            byFeed[article.feedID, default: 0] += 1
-        }
-
         var byCategory: [String: Int] = [:]
-        for feed in try modelContext.fetch(FetchDescriptor<Feed>()) {
-            guard let categoryID = feed.categoryID, let count = byFeed[feed.id] else { continue }
-            byCategory[categoryID, default: 0] += count
+        for feed in feeds {
+            let feedID = feed.id
+            let count = try modelContext.fetchCount(FetchDescriptor<Article>(
+                predicate: #Predicate { !$0.isRead && $0.feedID == feedID }
+            ))
+            // Absent rather than zero, as the per-row tally always left them.
+            guard count > 0 else { continue }
+            byFeed[feedID] = count
+            if let categoryID = feed.categoryID {
+                byCategory[categoryID, default: 0] += count
+            }
         }
 
-        return UnreadCounts(byFeed: byFeed, byCategory: byCategory, total: unread.count)
+        // The total is its own count so that unread articles whose feed has no
+        // row still reach it. `replaceFeeds` deletes those, so the shortfall is
+        // normally zero and the fallback below never runs.
+        let total = try modelContext.fetchCount(
+            FetchDescriptor<Article>(predicate: #Predicate { !$0.isRead })
+        )
+        if byFeed.values.reduce(0, +) < total {
+            let known = feeds.map(\.id)
+            var orphans = FetchDescriptor<Article>(
+                predicate: #Predicate { !$0.isRead && !known.contains($0.feedID) }
+            )
+            orphans.propertiesToFetch = [\.feedID]
+            for article in try modelContext.fetch(orphans) {
+                byFeed[article.feedID, default: 0] += 1
+            }
+        }
+
+        return UnreadCounts(byFeed: byFeed, byCategory: byCategory, total: total)
     }
 
     func prune(readBefore date: Date) throws {

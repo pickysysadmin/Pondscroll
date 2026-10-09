@@ -151,7 +151,7 @@ final class ArticleListModel {
 
         do {
             var results = try await articles.rows(matching: query)
-            let unread = try await articles.unreadIDs(inScope: query.scope).count
+            let unread = try await articles.unreadCount(inScope: query.scope)
 
             if let sticky = try await stickyArticle(missingFrom: results, query: query) {
                 results = Self.splice(sticky, into: results)

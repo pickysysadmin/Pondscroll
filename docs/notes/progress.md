@@ -2833,3 +2833,24 @@ to fit one screen may now scroll a little, and the progress meter only reaches t
 once you're past the padding. iOS builds.
 
 Eric confirmed it on device the same day.
+
+### #89 — Count unread with `fetchCount` ✅ 2026-10-08
+
+Pane 2's header count now comes from a new `ArticleStore.unreadCount(inScope:)`, a
+`fetchCount` with `unreadIDs(inScope:)`'s predicate and scope resolution, so the list no
+longer builds a set of every unread id on each load. `unreadIDs` stays for sync
+reconciliation and mark-all-read. `unreadCounts()` now runs one `fetchCount` per feed,
+fetches feeds with only `id` and `categoryID` (no icons), and takes the total from its own
+`fetchCount(!isRead)`. Its semantics haven't changed: feeds with nothing unread are left
+out of `byFeed`, and an unread article whose feed has no row still counts in the total
+*and* in `byFeed` under its feed id (`PruningTests` relies on the second part). When the
+per-feed sum falls short of the total, a fallback fetch tallies those orphan rows.
+`replaceFeeds` deletes them, so in practice the fallback never runs.
+
+Re-measured with the issue's probe (on-disk store, 2,000 unread, 50 feeds, `-O`, iPhone 18
+Pro simulator, fresh store per run): header count 30–44 ms → 0.2–0.8 ms, and
+`unreadCounts()` 48 ms → ~5 ms warm (15 ms on the first run). Skipped the optional
+`[feedID, isRead]` compound index because it's a schema change and the counts are already
+cheap. New tests cover `unreadCount(inScope:)` across all/category/feed (an empty
+category counts 0) and an article with no feed row. The unit suite passes serially:
+776 tests, 0 failures.

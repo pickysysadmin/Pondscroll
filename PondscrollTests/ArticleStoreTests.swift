@@ -347,4 +347,49 @@ struct ArticleStoreTests {
         let store = try makeTestStore()
         #expect(try await store.unreadCounts() == UnreadCounts.empty)
     }
+
+    @Test("An unread article whose feed has no row still counts")
+    func unreadCountsIncludeArticlesWithoutAFeedRow() async throws {
+        let store = try makeTestStore()
+        try await store.replaceFeeds(from: [Sample.subscription(id: "feed/2")])
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), feedID: "feed/2"),
+            Sample.item(id: Sample.itemID(2), feedID: "feed/9"),
+            Sample.item(id: Sample.itemID(3), feedID: "feed/9", isRead: true),
+        ])
+
+        let counts = try await store.unreadCounts()
+        #expect(counts.total == 2)
+        #expect(counts.byFeed == ["feed/2": 1, "feed/9": 1])
+    }
+
+    @Test("unreadCount(inScope:) agrees with unreadIDs(inScope:) in every scope")
+    func unreadCountMatchesUnreadIDs() async throws {
+        let store = try makeTestStore()
+        try await store.replaceCategories(from: [Sample.folder("News"), Sample.folder("Empty")])
+        try await store.replaceFeeds(from: [
+            Sample.subscription(id: "feed/2", categoryID: "user/-/label/News"),
+            Sample.subscription(id: "feed/3", categoryID: "user/-/label/News"),
+            Sample.subscription(id: "feed/4", categoryID: nil),
+        ])
+        try await store.upsert([
+            Sample.item(id: Sample.itemID(1), feedID: "feed/2"),
+            Sample.item(id: Sample.itemID(2), feedID: "feed/2", isRead: true),
+            Sample.item(id: Sample.itemID(3), feedID: "feed/3"),
+            Sample.item(id: Sample.itemID(4), feedID: "feed/4"),
+        ])
+
+        let expected: [(ArticleQuery.Scope, Int)] = [
+            (.all, 3),
+            (.category("user/-/label/News"), 2),
+            (.feed("feed/2"), 1),
+            (.feed("feed/4"), 1),
+            // An empty category is zero, not everything.
+            (.category("user/-/label/Empty"), 0),
+        ]
+        for (scope, count) in expected {
+            #expect(try await store.unreadCount(inScope: scope) == count, "\(scope)")
+            #expect(try await store.unreadIDs(inScope: scope).count == count, "\(scope)")
+        }
+    }
 }

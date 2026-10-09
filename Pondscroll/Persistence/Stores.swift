@@ -72,6 +72,10 @@ nonisolated protocol ArticleStore: Sendable {
     /// read elsewhere.
     func unreadIDs(inScope scope: ArticleQuery.Scope) async throws -> Set<String>
 
+    /// How many articles in a scope are unread. `unreadIDs(inScope:)` counted
+    /// without building the set — Pane 2's header reads this on every load.
+    func unreadCount(inScope scope: ArticleQuery.Scope) async throws -> Int
+
     /// The newest `crawledAt` among the scope's unread articles, or nil when it
     /// has none.
     ///
