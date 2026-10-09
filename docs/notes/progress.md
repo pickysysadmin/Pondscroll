@@ -2854,3 +2854,9 @@ Pro simulator, fresh store per run): header count 30–44 ms → 0.2–0.8 ms, a
 cheap. New tests cover `unreadCount(inScope:)` across all/category/feed (an empty
 category counts 0) and an article with no feed row. The unit suite passes serially:
 776 tests, 0 failures.
+
+There was no on-device check, on purpose. Over a Wi-Fi debugger the change is too
+small to notice, and measuring it would have meant shipping a build with timing logs in
+it. The simulator ratios are what the issue asked for, and a slower phone slows the
+old and new paths alike. If the app still feels slow on device once the rest of the
+perf series has landed, record an Instruments trace of a full open-and-back cycle.
