@@ -32,7 +32,10 @@ nonisolated protocol ArticleStore: Sendable {
     /// article already cached is left alone, because the server's view of read
     /// state arrives through `setRead` during reconciliation, not through a
     /// content fetch that may predate a local tap.
-    func upsert(_ items: [ItemDTO]) async throws
+    ///
+    /// Takes `PreparedItem`s so the body arrives already sanitized, and so the
+    /// filtering happens before the store rather than inside it. See there.
+    func upsert(_ items: [PreparedItem]) async throws
 
     func setRead(_ id: String, _ isRead: Bool) async throws
     func setRead(_ ids: [String], _ isRead: Bool) async throws
@@ -100,6 +103,12 @@ extension ArticleStore {
     /// Every locally-unread article id, across all feeds.
     func unreadIDs() async throws -> Set<String> {
         try await unreadIDs(inScope: .all)
+    }
+
+    /// Prepares `items` and writes them in. For callers that have no batch
+    /// worth parallelizing on their own: the UI-test fixture, and tests.
+    func upsert(_ items: [ItemDTO]) async throws {
+        try await upsert(await PreparedItem.prepare(items))
     }
 }
 

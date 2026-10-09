@@ -200,7 +200,10 @@ actor SyncEngine {
         for start in stride(from: 0, to: missing.count, by: Self.contentBatchSize) {
             let batch = Array(missing[start..<min(start + Self.contentBatchSize, missing.count)])
             let items = try await api.contents(ids: batch)
-            try await articles.upsert(items)
+            // Sanitized here, across cores, so the store only copies strings in.
+            // Inside the store this was ~90 % of the upsert, run serially while
+            // every other read waited.
+            try await articles.upsert(await PreparedItem.prepare(items))
             report.fetchedArticles += items.count
         }
     }

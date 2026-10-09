@@ -154,6 +154,26 @@ struct SyncEngineTests {
         #expect(requested == [[fresh]])
     }
 
+    @Test("A body fetched by sync is sanitized before it's stored")
+    func fetchedBodiesAreSanitized() async throws {
+        // The sync path filters bodies before handing them to the store. If
+        // that plumbing ever stops calling the sanitizer, this is what notices.
+        let rig = try Rig()
+        let id = Sample.itemID(1)
+
+        rig.api.unreadIDsResult = [id]
+        rig.api.contentsResult = [
+            id: Sample.item(id: id, body: "<p>kept</p><script>alert(1)</script>")
+        ]
+
+        _ = try await rig.engine.sync()
+
+        let body = try #require(try await rig.store.article(id: id)?.contentHTML)
+        #expect(body.contains("kept"))
+        #expect(!body.contains("<script"))
+        #expect(!body.contains("alert"))
+    }
+
     // MARK: - Reconciling read state
 
     @Test("A local unread article absent from the server's ids becomes read")

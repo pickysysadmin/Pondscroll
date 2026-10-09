@@ -104,21 +104,21 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
         return try modelContext.fetch(descriptor).first?.snapshot
     }
 
-    func upsert(_ items: [ItemDTO]) throws {
+    func upsert(_ items: [PreparedItem]) throws {
         // Ids are normalized up front: a row keyed on the decimal form
         // `stream/items/ids` returns would look new on every single sync.
-        let incoming = items.compactMap { dto -> (String, ItemDTO)? in
-            guard let id = ItemIdentifier.canonical(dto.id) else { return nil }
-            return (id, dto)
+        let incoming = items.compactMap { item -> (String, PreparedItem)? in
+            guard let id = ItemIdentifier.canonical(item.dto.id) else { return nil }
+            return (id, item)
         }
         guard !incoming.isEmpty else { return }
 
         var known = try articles(withIDs: incoming.map(\.0))
 
-        for (id, dto) in incoming {
+        for (id, item) in incoming {
             if let article = known[id] {
-                article.apply(dto)
-            } else if let article = Article(dto) {
+                article.apply(item)
+            } else if let article = Article(item) {
                 modelContext.insert(article)
                 // Registered immediately so a payload repeating the same id
                 // updates the row it just inserted instead of inserting twice.

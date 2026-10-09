@@ -89,7 +89,7 @@ As built in Chunk 2:
 protocol ArticleStore: Sendable {
     func articles(matching query: ArticleQuery) async throws -> [ArticleSnapshot]
     func article(id: String) async throws -> ArticleSnapshot?
-    func upsert(_ items: [ItemDTO]) async throws
+    func upsert(_ items: [PreparedItem]) async throws  // + an [ItemDTO] convenience in an extension
     func setRead(_ id: String, _ isRead: Bool) async throws
     func setRead(_ ids: [String], _ isRead: Bool) async throws
     func setExtractedHTML(_ html: String?, id: String) async throws   // Chunk 8
@@ -123,6 +123,8 @@ protocol FeedStore: Sendable {
 **The store deals in snapshots, not `@Model` instances.** SwiftData models are reference types bound to the context that vended them and are not `Sendable`, so returning one across the store's actor boundary doesn't compile under Swift 6. `ArticleSnapshot`, `FeedSnapshot` and `CategorySnapshot` are value copies. `SwiftDataStore` is a `@ModelActor` implementing all three protocols — one actor, because feeds, categories, articles and the operation queue share a container and queries like `unreadCounts()` join across them.
 
 **Open problem (#94): the store actor runs on the main thread.** Measured 2026-10-08 while working on #91: `Thread.isMainThread` is true inside `SwiftDataStore`, even when it's built in a `Task.detached`, and a main-actor heartbeat stalls for the whole of every store call. Until #94 is fixed, don't count on store work being off the main actor. That includes #92's "outside the store actor" premise.
+
+**Bodies are sanitized before the store, not in it (#92).** `upsert` takes `PreparedItem`s, whose only initializer runs `ItemDTO.contentHTML` (pruner, then sanitizer, then re-cap), and `DTOMapping` copies that string rather than reading the DTO's property. `SyncEngine.fetchMissingBodies` builds them with `PreparedItem.prepare`, a `@concurrent` task group capped at one task per core, so the work is off the main actor whatever #94 turns out to be. Any new ingest path has to go through `PreparedItem` too. That's the point: the sanitizer is a security boundary (#55, #70), and the store can't take a body that skipped it.
 
 Views depend on the protocol, never on `ModelContext` directly. `@Query` is used only where a view genuinely needs live SwiftData observation, and those call sites are listed in the chunk that introduces them so they're easy to find if the store is ever swapped.
 

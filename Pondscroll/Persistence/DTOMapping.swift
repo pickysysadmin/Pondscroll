@@ -65,7 +65,11 @@ extension Feed {
 extension Article {
     /// Nil if the id can't be normalized to the long form the store keys on.
     /// A row keyed on the decimal form would look new on every single sync.
-    convenience init?(_ dto: ItemDTO) {
+    ///
+    /// Takes a `PreparedItem` rather than the bare DTO so the body is the one
+    /// already sanitized, and isn't sanitized again here.
+    convenience init?(_ item: PreparedItem) {
+        let dto = item.dto
         guard let id = ItemIdentifier.canonical(dto.id) else { return nil }
         self.init(
             id: id,
@@ -80,7 +84,7 @@ extension Article {
             // — see `ItemDTO.storedCrawledAt(now:)` for why an unbounded one
             // reaches Mark All Read.
             crawledAt: dto.storedCrawledAt(),
-            contentHTML: dto.contentHTML,
+            contentHTML: item.contentHTML,
             isRead: dto.isRead,
             // The crawl date, never `.now`, for an article that arrives already
             // read. The API carries no read timestamp, so this is a guess either
@@ -107,13 +111,14 @@ extension Article {
     /// **`readingProgress` survives too, and matters most of the three.** It is
     /// where the user stopped reading; a sync that reset it would take their
     /// place away from them, which is the whole defect Issue 32 reported.
-    func apply(_ dto: ItemDTO) {
+    func apply(_ item: PreparedItem) {
+        let dto = item.dto
         feedID = dto.feedID
         title = dto.title ?? ""
         author = dto.author
         url = dto.url
         publishedAt = dto.publishedAt
         if let crawledAt = dto.crawledAt { self.crawledAt = crawledAt }
-        contentHTML = dto.contentHTML
+        contentHTML = item.contentHTML
     }
 }

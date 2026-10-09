@@ -2926,3 +2926,33 @@ delayed, and it means every store call blocks the UI, not just search. Not fixed
 There was no on-device check, on purpose (Eric's call). The simulator probe above is the
 measurement. The main-thread store finding is filed as #94, to look at after the perf
 series, and noted in the plan beside the `SwiftDataStore` design.
+
+### #92 — Sanitize article bodies before the store, in parallel ✅ 2026-10-08
+
+Bodies are no longer pruned and sanitized inside `SwiftDataStore`. The new `PreparedItem`
+holds an `ItemDTO` and its finished `contentHTML`. Its only initializer reads
+`ItemDTO.contentHTML`, so the pruner-then-sanitizer order and the re-cap are unchanged.
+`ArticleStore.upsert` now takes `[PreparedItem]`, and `Article.init`/`apply` in
+`DTOMapping` copy the prepared string rather than calling the sanitizer again. A body
+can't reach the store without passing the sanitizer, because the store accepts nothing
+else. An `upsert(_: [ItemDTO])` convenience in a protocol extension prepares and then
+forwards. The UI-test fixture and the existing tests use it, so none of their call sites
+changed.
+
+`SyncEngine.fetchMissingBodies` calls `PreparedItem.prepare` on each content batch.
+It's `@concurrent`, because under approachable concurrency a plain nonisolated async
+function would run on the sync engine's actor. It's a task group that keeps at most
+`activeProcessorCount` tasks in flight, so a batch of 4 MB bodies doesn't hold 100 of
+them at once, and it returns results in input order.
+
+New tests: a `<script>` in a body fetched by sync doesn't survive into the store
+(`SyncEngineTests`), and `PreparedItemTests` covers order with more items than cores, a
+sanitized body and an empty batch. The unit suite passes serially: 784 tests, 0 failures.
+
+Re-measured with a throwaway probe (100 items × ~10 KB HTML, on-disk store, `-O`, iPhone
+18 Pro simulator, 5 runs). Serial preparation took 150–163 ms, and the store held on
+top of that for 10–18 ms. Now preparation takes 35–45 ms of wall-clock time outside the
+store, and the store holds for ~10 ms. That's ~16× less store time per batch. A main-actor
+heartbeat during `prepare` never stalled for more than 4.4 ms, so the work is off the main
+actor, which matters while #94 (the store on the main thread) is open.
+

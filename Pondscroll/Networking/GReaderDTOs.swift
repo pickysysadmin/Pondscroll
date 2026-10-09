@@ -239,7 +239,9 @@ nonisolated struct ItemDTO: Decodable, Sendable, Equatable {
     /// The cost sits here rather than in `ArticleReaderModel.bodyHTML` because
     /// that property is read from the view's `body`: filtering there would scan
     /// the whole article on every render, which is the defect #43 already fixed
-    /// once. This runs per item per sync, off the main actor.
+    /// once. This runs once per item per sync, in `PreparedItem.prepare`, across
+    /// cores and before the store, which stores that result and never reads this
+    /// property itself. See #92.
     ///
     /// It also repairs the truncation described above — a body cut mid-tag by
     /// the cap comes back out well-formed, since the filter re-serializes what
