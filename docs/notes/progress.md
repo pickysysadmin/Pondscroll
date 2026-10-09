@@ -2881,3 +2881,7 @@ is now off the main actor anyway.
 Re-measured with a throwaway probe (200 KB body, `-O`, iPhone 18 Pro simulator, 5 runs).
 The old inline scan took 48–49 ms. The longest main-actor gap during the new `prepare`
 was 0.05–0.63 ms. The unit suite passes serially: 777 tests, 0 failures.
+
+There was no on-device check, on purpose (Eric's call, same reasoning as #89). The
+simulator ratio is what the issue asked for, and a slower phone slows the old and new
+paths alike.
