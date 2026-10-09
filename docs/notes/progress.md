@@ -2922,3 +2922,7 @@ The probe also found that **`SwiftDataStore` runs on the main thread.** `Thread.
 is true inside it even when it's built in a `Task.detached`. A main-actor heartbeat stalls
 for the whole of a store call (~110 ms per search fetch). That's why the keystrokes were
 delayed, and it means every store call blocks the UI, not just search. Not fixed here.
+
+There was no on-device check, on purpose (Eric's call). The simulator probe above is the
+measurement. The main-thread store finding is filed as #94, to look at after the perf
+series, and noted in the plan beside the `SwiftDataStore` design.
