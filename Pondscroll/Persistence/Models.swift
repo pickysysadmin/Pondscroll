@@ -8,7 +8,7 @@ import SwiftData
 
 // Every model is `nonisolated`. The project builds with
 // `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, which would otherwise pin these
-// to the main actor and make them unreachable from the `@ModelActor` store that
+// to the main actor and make them unreachable from the store actor that
 // owns them. See `SwiftDataStore`.
 
 // MARK: - FeedCategory

@@ -2990,3 +2990,31 @@ pixel decode at render time, which is why the issue's in-app figure was higher (
 ms). New tests cover the cache: fallbacks, decoding once, new bytes as a new key, scale in
 the key, the bound, and the downsampled size. The sidebar load test checks `feedsByID`.
 The unit suite passes serially: 790 tests, 0 failures. macOS builds.
+
+
+### #94 — Move the store off the main thread ✅ 2026-10-08
+
+**Cause:** `@ModelActor` itself, not the project's build settings. The macro's
+`DefaultSerialModelExecutor` runs every job on the main thread. A standalone macOS
+binary built with `swiftc`, with no default `MainActor` isolation, does the same thing,
+so `SWIFT_DEFAULT_ACTOR_ISOLATION` isn't involved. Building the actor in
+`Task.detached` doesn't help either, because the executor goes to main anyway. A
+hand-written actor that owns a `ModelContext` runs on the cooperative pool.
+
+**Fix:** `SwiftDataStore` is now a plain actor with `nonisolated let modelContainer`,
+a `let modelContext` and an `init(modelContainer:)` that builds the context. Callers
+didn't change, and the test helper that reaches into `modelContext` still compiles.
+
+**Measured** (iPhone 18 Pro simulator, `-O`, on-disk store, 2,000 articles × ~10 KB,
+`rows(matching:)` with a search, 5 runs). The fetch itself still takes 106–116 ms.
+The longest main-actor gap during it was 115–138 ms before the fix, the whole fetch,
+and 2.0–2.6 ms after it, which is the heartbeat's own tick.
+
+New `StoreThreadingTests` check that store code runs off the main thread whether the
+store is built on main or detached, and that a 200 ms block inside the store leaves
+the main actor's longest gap under 100 ms. All three fail against the old
+`@ModelActor`. The plan's open-problem note now describes the plain-actor design.
+#92's "outside the store actor" premise holds again, and so does #93(c)'s point
+that the reload's cost mostly came from the store blocking main. No device or macOS
+runtime check. macOS builds, and the macOS binary probe showed the same macro
+behavior. The unit suite passes serially: 793 tests, 0 failures.

@@ -8,16 +8,30 @@ import SwiftData
 
 /// The SwiftData implementation of both store protocols.
 ///
-/// A `@ModelActor` so every fetch and mutation happens off the main actor on a
+/// An actor so every fetch and mutation happens off the main actor on a
 /// context it owns exclusively — sync writes thousands of rows and must not
 /// stall Pane 2's scrolling. Callers get value-type snapshots back; no
 /// `ModelContext` and no `@Model` instance ever crosses this boundary.
 ///
+/// Deliberately not `@ModelActor` (#94). That macro's executor,
+/// `DefaultSerialModelExecutor`, runs every job on the main thread, wherever
+/// the actor is built and with or without default `MainActor` isolation
+/// (measured on the iOS 27.0 simulator and macOS 27.0). A plain actor runs on
+/// the cooperative pool, and its serial isolation gives the context the
+/// one-at-a-time access it needs. `StoreThreadingTests` pins this.
+///
 /// One actor implements both protocols because feeds, categories and articles
 /// share a container, and queries like `unreadCounts()` and a category-scoped
 /// article fetch have to join across them in a single context.
-@ModelActor
 actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
+
+    nonisolated let modelContainer: ModelContainer
+    let modelContext: ModelContext
+
+    init(modelContainer: ModelContainer) {
+        self.modelContainer = modelContainer
+        self.modelContext = ModelContext(modelContainer)
+    }
 
     /// Ceiling on ids per `IN`-style predicate. A sync can hand over tens of
     /// thousands of ids at once, and one predicate that wide is slower than
