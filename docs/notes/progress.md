@@ -2885,3 +2885,26 @@ was 0.05–0.63 ms. The unit suite passes serially: 777 tests, 0 failures.
 There was no on-device check, on purpose (Eric's call, same reasoning as #89). The
 simulator ratio is what the issue asked for, and a slower phone slows the old and new
 paths alike.
+
+### #91 — Debounce Pane 2 search ✅ 2026-10-08
+
+Pane 2 no longer loads on every keystroke. The new `ArticleListModel.searchTextChanged()`
+cancels whatever load the previous edit scheduled and starts a new one after
+`searchDebounce` (250 ms), so a burst of typing reaches the store once. Typing "zebra"
+used to queue five ~180 ms full scans; now it queues one. An edit that leaves the search
+empty loads straight away, so the clear button, closing search and backspacing to nothing
+all snap the list back.
+
+The view calls it from `onChange(of: model.searchText)` on the list itself. It replaces the
+`onChange` on the field, which closing search removed in the same update that cleared the
+text. The clear button and `toggleSearch()` now just set the text to empty and let the
+`onChange` load. Before, they loaded as well as the `onChange`, so each clear ran two loads.
+It isn't a `task(id:)` because that reruns on every reader pop, the same reason the sync
+reload is an `onChange`. Didn't add a `Task.isCancelled` check inside `load()`, because the
+store call can't be cancelled and the debounce is what fixes the problem.
+
+New tests: an edit waits out the debounce, each edit cancels the one before, and clearing
+loads straight away (it has a 1-hour debounce and a 1-minute time limit, so if the clear
+were debounced the test would fail). No UI test types into the search field. `LaunchTests`
+only checks that the field is reachable. The unit suite passes serially: 780 tests,
+0 failures. macOS builds.

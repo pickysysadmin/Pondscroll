@@ -142,6 +142,83 @@ struct ArticleListModelTests {
         #expect(harness.model.scopeUnreadCount == 2)
     }
 
+    @Test("A search edit waits out the debounce before it loads")
+    func searchEditIsDebounced() async throws {
+        let harness = try harness()
+        let match = try await seed(harness.store, 1, title: "Tesla in China")
+        try await seed(harness.store, 2, title: "Something else", body: "no match here")
+        let model = ArticleListModel(
+            articles: harness.store,
+            queue: harness.queue,
+            calendar: Self.calendar,
+            now: { TestDate.reference },
+            searchDelay: .milliseconds(50)
+        )
+        await model.load()
+
+        model.searchText = "tesla"
+        model.searchTextChanged()
+        #expect(model.matchCount == 2)
+
+        await model.pendingSearch?.value
+        #expect(listedIDs(model) == [match])
+    }
+
+    @Test("Each search edit cancels the load the previous one scheduled")
+    func searchEditSupersedesThePrevious() async throws {
+        let harness = try harness()
+        let match = try await seed(harness.store, 1, title: "Tesla in China")
+        try await seed(harness.store, 2, title: "Something else", body: "no match here")
+        let model = ArticleListModel(
+            articles: harness.store,
+            queue: harness.queue,
+            calendar: Self.calendar,
+            now: { TestDate.reference },
+            searchDelay: .milliseconds(50)
+        )
+
+        var superseded: [Task<Void, Never>] = []
+        for text in ["t", "te", "tes", "tesl"] {
+            model.searchText = text
+            model.searchTextChanged()
+            superseded.append(try #require(model.pendingSearch))
+        }
+        model.searchText = "tesla"
+        model.searchTextChanged()
+        await model.pendingSearch?.value
+
+        #expect(superseded.filter { !$0.isCancelled }.isEmpty)
+        #expect(listedIDs(model) == [match])
+    }
+
+    // A debounce that never ends: if clearing waited for it, the time limit is
+    // what fails the test.
+    @Test("Clearing the search loads at once and drops the pending search",
+          .timeLimit(.minutes(1)))
+    func clearingSearchSkipsTheDebounce() async throws {
+        let harness = try harness()
+        try await seed(harness.store, 1, title: "Tesla in China")
+        try await seed(harness.store, 2, title: "Something else", body: "no match here")
+        let model = ArticleListModel(
+            articles: harness.store,
+            queue: harness.queue,
+            calendar: Self.calendar,
+            now: { TestDate.reference },
+            searchDelay: .seconds(3600)
+        )
+
+        model.searchText = "tesla"
+        model.searchTextChanged()
+        let typed = try #require(model.pendingSearch)
+
+        model.searchText = ""
+        model.searchTextChanged()
+        await model.pendingSearch?.value
+
+        #expect(typed.isCancelled)
+        #expect(model.matchCount == 2)
+    }
+
     @Test("The scope's unread count ignores the read filter too")
     func scopeUnreadCountIgnoresTheReadFilter() async throws {
         let harness = try harness()

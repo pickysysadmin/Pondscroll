@@ -10,7 +10,7 @@ import Foundation
 /// **No `@Query`.** Same reasoning as `SidebarModel`: the list needs a scoped,
 /// searched, read-filtered fetch that `ArticleQuery` already expresses, and
 /// expressing it as a `@Query` would need a `ModelContext` in the view. Reloads
-/// are explicit — after a scope change, a filter change, a keystroke, a sync,
+/// are explicit — after a scope change, a filter change, a search edit, a sync,
 /// a read-state change, and on returning to the foreground.
 ///
 /// **Every read-state change here goes through `PendingOperationQueue`.**
@@ -25,11 +25,21 @@ final class ArticleListModel {
     /// sorts late isn't dropped before the filter sees it.
     nonisolated static let fetchLimit = 500
 
+    /// How long the search field has to sit still before it's searched.
+    ///
+    /// A search loads every body in scope and filters them in memory, ~180 ms
+    /// on 2,000 articles, and the store actor can't abandon one it has started.
+    /// Loading per keystroke queued a full scan per character, with the reader
+    /// and Pane 1's counts waiting behind them (#91).
+    nonisolated static let searchDebounce: Duration = .milliseconds(250)
+
     private let articles: any ArticleStore
     private let queue: PendingOperationQueue
     private let calendar: Calendar
     /// Injected so the midnight boundary is testable without the wall clock.
     private let now: @Sendable () -> Date
+    /// `searchDebounce`, injected so a test needn't wait it out.
+    private let searchDelay: Duration
 
     // MARK: Inputs
 
@@ -65,10 +75,14 @@ final class ArticleListModel {
     /// when a different article or a different scope is chosen.
     private(set) var stickyArticleID: String?
 
-    /// Guards against an older in-flight load overwriting a newer one. Typing
-    /// in the search field starts one per keystroke and the store is an actor,
+    /// Guards against an older in-flight load overwriting a newer one. A sync,
+    /// a reader pop and a search can all start one, and the store is an actor,
     /// so completion order isn't the order they were started in.
     private var loadToken = 0
+
+    /// The load `searchTextChanged()` has scheduled, still waiting out the
+    /// debounce or running. Readable so a test can await it.
+    private(set) var pendingSearch: Task<Void, Never>?
 
     /// Where the read filter is remembered between launches. Nil in tests and
     /// wherever nothing should be written down.
@@ -80,7 +94,8 @@ final class ArticleListModel {
         scope: ArticleQuery.Scope = .all,
         session: ReadingSessionStore? = nil,
         calendar: Calendar = .current,
-        now: @escaping @Sendable () -> Date = { .now }
+        now: @escaping @Sendable () -> Date = { .now },
+        searchDelay: Duration = ArticleListModel.searchDebounce
     ) {
         self.articles = articles
         self.queue = queue
@@ -88,6 +103,7 @@ final class ArticleListModel {
         self.session = session
         self.calendar = calendar
         self.now = now
+        self.searchDelay = searchDelay
         // Read here rather than restored by `RootView` alongside the scope and
         // the open article, because Pane 2's first load starts from its own
         // `.task(id: scope)` and can win that race — a filter applied afterwards
@@ -143,6 +159,24 @@ final class ArticleListModel {
     }
 
     // MARK: - Loading
+
+    /// Reloads for an edit to `searchText` — once the typing stops.
+    ///
+    /// Each call cancels the one before, so only the last edit in a burst
+    /// reaches the store. An empty search loads straight away: clearing the
+    /// field or closing search should snap the list back, and an unsearched
+    /// load is the cheap, limited one.
+    func searchTextChanged() {
+        pendingSearch?.cancel()
+        let delay = query.normalizedSearchText == nil ? nil : searchDelay
+        pendingSearch = Task { [weak self] in
+            if let delay {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+            }
+            await self?.load()
+        }
+    }
 
     func load() async {
         loadToken += 1

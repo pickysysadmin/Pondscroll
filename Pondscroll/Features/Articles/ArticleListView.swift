@@ -180,6 +180,12 @@ struct ArticleListView: View {
             }
             Task { await reload() }
         }
+        // Debounced in the model, and not `task(id:)` for the same reason as
+        // above. Here rather than on the field, which closing search removes in
+        // the same update that clears the text — the clear has to land.
+        .onChange(of: model.searchText) {
+            model.searchTextChanged()
+        }
         .onChange(of: scenePhase) { _, phase in
             // A list left open across midnight has "TODAY" headers that are no
             // longer today. Re-grouping re-reads the clock.
@@ -343,7 +349,6 @@ struct ArticleListView: View {
             if !text.wrappedValue.isEmpty {
                 Button {
                     text.wrappedValue = ""
-                    Task { await model.load() }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(Palette.tertiaryText)
@@ -360,9 +365,6 @@ struct ArticleListView: View {
         // merge its subtree — otherwise the field is unreachable, exactly as
         // Pane 1's disclosure chevron was.
         .accessibilityElement(children: .contain)
-        .onChange(of: text.wrappedValue) {
-            Task { await model.load() }
-        }
     }
 
     // MARK: - Rows
@@ -659,9 +661,7 @@ struct ArticleListView: View {
             isSearchFocused = true
         } else {
             isSearchFocused = false
-            guard !model.searchText.isEmpty else { return }
             model.searchText = ""
-            Task { await model.load() }
         }
     }
 
