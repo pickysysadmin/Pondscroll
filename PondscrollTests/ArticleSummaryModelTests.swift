@@ -79,7 +79,10 @@ struct ArticleSummaryModelTests {
         let model: ArticleSummaryModel
     }
 
-    private func harness() throws -> Harness {
+    private func harness(
+        plainText: @escaping @Sendable (String, String) async -> String
+            = ArticleSummaryModel.plainText(title:html:)
+    ) throws -> Harness {
         let store = try makeTestStore()
         let summarizer = FakeSummarizer()
         let settings = AppSettings(storage: InMemorySettingsStore())
@@ -90,7 +93,8 @@ struct ArticleSummaryModelTests {
             model: ArticleSummaryModel(
                 articles: store,
                 summarizer: summarizer,
-                settings: settings
+                settings: settings,
+                plainText: plainText
             )
         )
     }
@@ -150,6 +154,37 @@ struct ArticleSummaryModelTests {
         // Nothing was scanned this time, and the previous scan didn't survive.
         #expect(harness.model.isButtonDisabled)
         #expect(harness.model.lengthCheck == nil)
+    }
+
+    /// The scan runs off the main actor (#90), so the reader can move to another
+    /// article while it's still going. The first article's text arriving late
+    /// must not replace the second's, nor be measured.
+    @Test("An article opened mid-scan wins over the one it replaced")
+    func laterPrepareWinsOverSlowScan() async throws {
+        let gate = ScanGate()
+        let harness = try harness { title, html in
+            if title == "First" { await gate.wait() }
+            return ArticlePlainText.forSummary(title: title, html: html)
+        }
+        let first = try await seed(
+            harness.store, id: Sample.itemID(1), title: "First", body: "<p>Old body.</p>"
+        )
+        let second = try await seed(
+            harness.store, id: Sample.itemID(2), title: "Second", body: "<p>New body.</p>"
+        )
+
+        let opening = Task { await harness.model.prepare(article: first, html: first.contentHTML) }
+        #expect(await waitUntil { gate.isWaiting })
+        // Mid-scan: nothing from any earlier article is left to summarize.
+        #expect(harness.model.isButtonDisabled)
+
+        await harness.model.prepare(article: second, html: second.contentHTML)
+        gate.open()
+        await opening.value
+
+        #expect(harness.model.articleID == second.id)
+        #expect(harness.summarizer.measured.map(\.text) == ["Second\n\nNew body."])
+        #expect(!harness.model.isButtonDisabled)
     }
 
     /// `modelNotReady` resolves on its own and Apple Intelligence can be
@@ -456,5 +491,26 @@ struct ArticleSummaryModelTests {
         #expect(harness.model.summary.isEmpty)
         #expect(try await harness.store.article(id: first.id)?.aiSummary == nil)
         #expect(try await harness.store.article(id: second.id)?.aiSummary == nil)
+    }
+}
+
+/// Holds a scan open until the test lets it go, so the order of two prepares is
+/// chosen rather than raced.
+@MainActor
+private final class ScanGate {
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var isOpen = false
+
+    var isWaiting: Bool { waiter != nil }
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func open() {
+        isOpen = true
+        waiter?.resume()
+        waiter = nil
     }
 }

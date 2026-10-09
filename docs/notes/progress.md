@@ -2860,3 +2860,24 @@ small to notice, and measuring it would have meant shipping a build with timing 
 it. The simulator ratios are what the issue asked for, and a slower phone slows the
 old and new paths alike. If the app still feels slow on device once the rest of the
 perf series has landed, record an Instruments trace of a full open-and-back cycle.
+
+### #90 — Summary plain-text scan off the main actor ✅ 2026-10-08
+
+`ArticleSummaryModel.prepare` no longer runs `ArticlePlainText.forSummary` on the main
+actor. The new `plainText(title:html:)` wraps it in `Task.detached(priority:
+.userInitiated)`, for the same reason `ArticleReaderModel.countWords` does. The
+"skip when unavailable" guard still runs before the scan. A `prepareToken` check now runs
+after the scan's await, so an article opened mid-scan wins. `text` is cleared before
+anything suspends, so a tap during the scan can't summarize the previous article's text.
+The scan is an `init` parameter that defaults to `plainText(title:html:)`, and it exists
+only so the new test can hold the first article's scan open while a second is prepared.
+That test fails if the post-scan token check is removed: the old article's text gets
+measured.
+
+Skipped the optional single-scan dedupe with `ReadingEstimate.wordCount`. The two models
+are prepared independently, and sharing the plain text would couple them for a scan that
+is now off the main actor anyway.
+
+Re-measured with a throwaway probe (200 KB body, `-O`, iPhone 18 Pro simulator, 5 runs).
+The old inline scan took 48–49 ms. The longest main-actor gap during the new `prepare`
+was 0.05–0.63 ms. The unit suite passes serially: 777 tests, 0 failures.

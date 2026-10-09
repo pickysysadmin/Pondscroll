@@ -29,6 +29,10 @@ final class ArticleSummaryModel {
     private let articles: any ArticleStore
     private let summarizer: any ArticleSummarizing
     private let settings: AppSettings
+    /// Turns the body on screen into the text the model is given. A parameter
+    /// only so a test can hold one scan open and race another article past it;
+    /// the app always gets `plainText(title:html:)`.
+    private let plainText: @Sendable (_ title: String, _ html: String) async -> String
 
     /// Re-read on every `prepare`, not cached at launch: `modelNotReady`
     /// resolves on its own, and Apple Intelligence can be switched off in
@@ -47,19 +51,23 @@ final class ArticleSummaryModel {
 
     private(set) var articleID: String?
     private var text = ""
-    /// Same guard as the reader's and the list's: `measure` is async and
-    /// closing one article and opening another can outrun it.
+    /// Same guard as the reader's and the list's: the scan and `measure` are
+    /// both async, and closing one article and opening another can outrun
+    /// either.
     private var prepareToken = 0
     private var generation: Task<Void, Never>?
 
     init(
         articles: any ArticleStore,
         summarizer: any ArticleSummarizing,
-        settings: AppSettings
+        settings: AppSettings,
+        plainText: @escaping @Sendable (_ title: String, _ html: String) async -> String
+            = ArticleSummaryModel.plainText(title:html:)
     ) {
         self.articles = articles
         self.summarizer = summarizer
         self.settings = settings
+        self.plainText = plainText
     }
 
     // MARK: - What the bar shows
@@ -122,21 +130,38 @@ final class ArticleSummaryModel {
         phase = isCached ? .finished : .idle
         lengthCheck = nil
 
-        // The scan is the expensive half of `prepare` and it runs on the main
-        // actor, so a device that can't summarize must not pay for it: the
-        // button is hidden there and nothing reads `text`. Clearing rather than
-        // leaving the previous article's is what keeps that second half true.
-        // Same class as #39 and #40, and the third step of #42.
-        guard availability.isAvailable else {
-            text = ""
-            return
-        }
+        // Cleared before anything else can suspend: the previous article's text
+        // must not be what a tap mid-scan summarizes, and on a device that
+        // can't summarize nothing will replace it.
+        text = ""
 
-        text = ArticlePlainText.forSummary(title: article.title, html: html)
+        // The scan is the expensive half of `prepare`, so a device that can't
+        // summarize must not pay for it even off the main actor: the button is
+        // hidden there and nothing reads `text`. Same class as #39 and #40, and
+        // the third step of #42.
+        guard availability.isAvailable else { return }
+
+        // Off the main actor since #90 — a 200 KB extracted body was a 74 ms
+        // stall on every open. Like `measure`, it can be outrun by the next
+        // article, hence the token check before publishing.
+        let scanned = await plainText(article.title, html)
+        guard token == prepareToken else { return }
+        text = scanned
         guard !text.isEmpty else { return }
         let check = await summarizer.measure(text: text, instructions: settings.aiSystemPrompt)
         guard token == prepareToken else { return }
         lengthCheck = check
+    }
+
+    /// Builds the summary text without blocking the main actor.
+    ///
+    /// `Task.detached` for the same reason as `ArticleReaderModel.countWords`:
+    /// under approachable concurrency a `nonisolated` async function runs on its
+    /// caller's executor, which here is the main actor.
+    nonisolated static func plainText(title: String, html: String) async -> String {
+        await Task.detached(priority: .userInitiated) {
+            ArticlePlainText.forSummary(title: title, html: html)
+        }.value
     }
 
     private func reset() {
