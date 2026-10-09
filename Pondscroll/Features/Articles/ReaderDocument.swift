@@ -119,9 +119,12 @@ nonisolated enum ReaderDocument {
           --reader-rule: \(theme.rule);
         }
         html { -webkit-text-size-adjust: 100%; }
+        /* The bottom padding is a few lines' worth, in `em` so it grows with
+           the text size: the last line scrolls well up past the glass bar
+           instead of stopping just over it (#88). */
         body {
           margin: 0;
-          padding: 16px 16px 32px;
+          padding: 16px 16px 5em;
           background: var(--reader-bg);
           color: var(--reader-fg);
           font-family: var(--reader-font-family);
