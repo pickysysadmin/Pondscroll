@@ -2908,3 +2908,17 @@ loads straight away (it has a 1-hour debounce and a 1-minute time limit, so if t
 were debounced the test would fail). No UI test types into the search field. `LaunchTests`
 only checks that the field is reachable. The unit suite passes serially: 780 tests,
 0 failures. macOS builds.
+
+Measured afterwards with a throwaway probe (on-disk store, 2,000 articles × ~10 KB, 50
+feeds, scope and filter All, `-O`, iPhone 18 Pro simulator, median of 5). It simulated
+typing "zebra" against both the old per-keystroke load and `searchTextChanged()`. One
+search load costs ~110 ms. With 120 ms between keys, the old path ran 5 scans (~550 ms of
+store work) and the new one runs 1 (~110 ms). With 60 ms between keys the old path also
+delayed the keystrokes themselves: the fifth landed at 434 ms instead of 240 ms. Results
+now arrive ~380 ms after the last key instead of ~110 ms, which is the cost of the debounce.
+With 300 ms between keys there's no gain, because every pause is longer than the debounce.
+
+The probe also found that **`SwiftDataStore` runs on the main thread.** `Thread.isMainThread`
+is true inside it even when it's built in a `Task.detached`. A main-actor heartbeat stalls
+for the whole of a store call (~110 ms per search fetch). That's why the keystrokes were
+delayed, and it means every store call blocks the UI, not just search. Not fixed here.
