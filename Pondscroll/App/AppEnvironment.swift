@@ -744,8 +744,9 @@ final class AppEnvironment {
     /// The store is the bulk of it: articles carry their extracted full text and
     /// their AI summary, and feeds carry their downloaded icon, so all three go
     /// with the rows. What's left is the state held outside the store — the
-    /// favicon loader's per-launch lists, the last-synced stamp, and the two
-    /// panes that are already showing what has just been deleted.
+    /// favicon loader's per-launch lists, the decoded icons, the last-synced
+    /// stamp, and the two panes that are already showing what has just been
+    /// deleted.
     /// Returns why the delete failed, or nil. `signOut` and `signIn` ignore it —
     /// both are already reporting through `syncState`, which this sets — but a
     /// cache clear has to know, because it is about to claim the rebuild that
@@ -760,6 +761,7 @@ final class AppEnvironment {
         }
 
         await favicons.forgetEverything()
+        FeedIconCache.shared.removeAll()
         lastSyncedAt = nil
         defaults.removeObject(forKey: Self.lastSyncDefaultsKey)
         // The cache it named has just stopped existing.

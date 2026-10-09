@@ -226,7 +226,7 @@ struct ArticleReaderView: View {
 
     private var sourceName: String {
         guard let feedID = model.article?.feedID else { return "" }
-        return environment.sidebar.feedSnapshots.first { $0.id == feedID }?.title ?? "Unknown feed"
+        return environment.sidebar.feedsByID[feedID]?.title ?? "Unknown feed"
     }
 
     // MARK: - Body

@@ -133,6 +133,9 @@ struct SidebarModelTests {
         #expect(model.uncategorizedFeeds[0].unreadCount == 1)
         // The favicon loader works off these.
         #expect(model.feedSnapshots.count == 2)
+        // Pane 2's rows and the reader's byline look feeds up by id.
+        #expect(model.feedsByID.keys.sorted() == ["feed/1", "feed/9"])
+        #expect(model.feedsByID["feed/9"]?.title == "Loose")
     }
 
     @MainActor

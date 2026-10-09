@@ -5,6 +5,9 @@
 
 import Testing
 import Foundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 @testable import Pondscroll
 
 @Suite("Feed icons — fallback and sniffing")
@@ -39,6 +42,92 @@ nonisolated struct FeedIconTests {
     @Test("A real image resolves to itself")
     func validImageResolves() {
         #expect(FeedIcon.resolve(Self.onePixelPNG) == .image(Self.onePixelPNG))
+    }
+
+    // MARK: Decode cache
+
+    /// A square PNG of the given side, as an apple-touch-icon would be.
+    static func png(side: Int) throws -> Data {
+        let context = try #require(CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(red: 1, green: 0.5, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        let image = try #require(context.makeImage())
+        let data = NSMutableData()
+        let destination = try #require(
+            CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+        )
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    @MainActor
+    @Test("No bytes and bad bytes both draw the fallback")
+    func cacheFallsBack() {
+        let cache = FeedIconCache()
+        #expect(cache.image(for: nil, scale: 3) == nil)
+        #expect(cache.image(for: Data(), scale: 3) == nil)
+        #expect(cache.image(for: Data("<html>404</html>".utf8), scale: 3) == nil)
+    }
+
+    @MainActor
+    @Test("Each set of bytes is decoded once, fallbacks included")
+    func cacheDecodesOnce() {
+        let cache = FeedIconCache()
+        let bad = Data("<html>404</html>".utf8)
+
+        #expect(cache.image(for: Self.onePixelPNG, scale: 3) != nil)
+        #expect(cache.image(for: bad, scale: 3) == nil)
+        #expect(cache.count == 2)
+
+        // Every row of the same feed, and every rebuild of the same row.
+        #expect(cache.image(for: Self.onePixelPNG, scale: 3) != nil)
+        #expect(cache.image(for: bad, scale: 3) == nil)
+        #expect(cache.count == 2)
+    }
+
+    @MainActor
+    @Test("New bytes for a feed are a new entry, with no invalidation needed")
+    func newBytesAreANewKey() throws {
+        let cache = FeedIconCache()
+        _ = cache.image(for: Self.onePixelPNG, scale: 3)
+        _ = cache.image(for: try Self.png(side: 32), scale: 3)
+        #expect(cache.count == 2)
+
+        cache.removeAll()
+        #expect(cache.count == 0)
+    }
+
+    @MainActor
+    @Test("A different display scale is decoded at its own size")
+    func scaleIsPartOfTheKey() {
+        let cache = FeedIconCache()
+        _ = cache.image(for: Self.onePixelPNG, scale: 2)
+        _ = cache.image(for: Self.onePixelPNG, scale: 3)
+        #expect(cache.count == 2)
+    }
+
+    @MainActor
+    @Test("Reaching the limit starts over rather than growing without bound")
+    func cacheIsBounded() {
+        let cache = FeedIconCache()
+        for index in 0..<FeedIconCache.limit {
+            _ = cache.image(for: Data("not an image \(index)".utf8), scale: 1)
+        }
+        #expect(cache.count == FeedIconCache.limit)
+        _ = cache.image(for: Self.onePixelPNG, scale: 1)
+        #expect(cache.count == 1)
+    }
+
+    @Test("A large icon is stored at drawn size, not source size")
+    func thumbnailIsDownsampled() throws {
+        let thumbnail = try #require(FeedIconCache.thumbnail(try Self.png(side: 180), pixelSize: 60))
+        #expect(thumbnail.width == 60)
+        #expect(thumbnail.height == 60)
     }
 
     // MARK: Sniffing

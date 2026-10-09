@@ -2956,3 +2956,37 @@ store, and the store holds for ~10 ms. That's ~16× less store time per batch. A
 heartbeat during `prepare` never stalled for more than 4.4 ms, so the work is off the main
 actor, which matters while #94 (the store on the main thread) is open.
 
+
+### #93 — Pane 2 minors: favicon cache, feedsByID, reload on push ✅ 2026-10-08
+
+**(a)** `FeedIconView` no longer decodes the favicon in `body`. The new
+`FeedIconCache` (main actor, one `shared` instance) decodes each icon once and stores
+an ImageIO thumbnail at `Metrics.faviconSize` × display scale, so a 512 KB source isn't
+what gets kept. It takes the primary image, because an ICO lists its sizes smallest
+first. It's keyed on the bytes plus pixel size rather than the feed id, so a backfill
+that writes new bytes is a new key and nothing has to invalidate anything. The fallback
+outcome is cached too. `FeedIcon.resolve` is still the rule for what falls back. If
+ImageIO can't thumbnail bytes the platform decoder accepted, the full-size platform
+image is drawn. The cache starts over at 1,000 entries, and `purgeCachedData` empties it
+so a cache clear or account change doesn't leave the old icons in memory. It works
+on macOS as well, through the same ImageIO path.
+
+**(b)** `SidebarModel.load()` builds `feedsByID` once, next to `feedSnapshots`. Pane 2's
+rows and the reader's byline read it instead of building a dictionary (three per row)
+or scanning the array.
+
+**(c) Closed as not needed.** Re-measured after #89 (on-disk store, 2,000 unread × ~10 KB,
+50 feeds, `-O`, iPhone 18 Pro simulator, 5 runs). The reload on push is `list.load`
+8.5–9.3 ms plus `sidebar.load` 5.2–5.6 ms, ~14 ms in all, queued ahead of the reader's
+0.13–0.17 ms `article(id:)`. Skipping it would have needed the app's first
+`horizontalSizeClass` branch, and `RootView` documents that there isn't one. That isn't
+worth ~14 ms. Most of that cost is the store blocking the main thread, which is #94's to
+fix for every store call, not only this one.
+
+Measured with a throwaway probe (500 row builds, `-O`). The old path, `resolve` plus a
+second `UIImage(data:)`, cost 60–76 µs a row for 32 px and 180 px PNGs. A cache hit costs
+0.15–0.6 µs. The first miss costs 0.4–2 ms once per icon. The probe can't see the lazy
+pixel decode at render time, which is why the issue's in-app figure was higher (0.3–0.4
+ms). New tests cover the cache: fallbacks, decoding once, new bytes as a new key, scale in
+the key, the bound, and the downsampled size. The sidebar load test checks `feedsByID`.
+The unit suite passes serially: 790 tests, 0 failures. macOS builds.

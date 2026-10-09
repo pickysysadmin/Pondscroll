@@ -41,6 +41,10 @@ final class SidebarModel {
     private(set) var totalUnread = 0
     /// Raw feed snapshots, kept so the favicon loader knows what's missing bytes.
     private(set) var feedSnapshots: [FeedSnapshot] = []
+    /// The same snapshots by id, for the feed title and favicon on every Pane 2
+    /// row and the reader's byline. Built once per load rather than per lookup:
+    /// a row used to rebuild it three times over (issue #93).
+    private(set) var feedsByID: [String: FeedSnapshot] = [:]
     private(set) var loadFailure: String?
     private(set) var hasLoaded = false
 
@@ -66,6 +70,10 @@ final class SidebarModel {
             let counts = try await articles.unreadCounts()
 
             self.feedSnapshots = feedSnapshots
+            self.feedsByID = Dictionary(
+                feedSnapshots.map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
             self.categories = Self.build(
                 categories: categorySnapshots,
                 feeds: feedSnapshots,

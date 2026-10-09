@@ -70,10 +70,7 @@ struct ArticleListView: View {
     /// rather than fetched again — Pane 1 has already loaded them, and there are
     /// as many as the user has subscriptions.
     private var feedsByID: [String: FeedSnapshot] {
-        Dictionary(
-            environment.sidebar.feedSnapshots.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        environment.sidebar.feedsByID
     }
 
     var body: some View {
