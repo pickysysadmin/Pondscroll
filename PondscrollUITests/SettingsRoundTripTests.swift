@@ -46,8 +46,8 @@ nonisolated final class SettingsRoundTripTests: XCTestCase {
 
         let larger = UITest.element("reader.type.larger", in: app)
         XCTAssertTrue(larger.waitForExistence(timeout: 5), "The larger-text button is missing")
-        larger.tap()
-        larger.tap()
+        larger.tapOrClick()
+        larger.tapOrClick()
 
         XCTAssertTrue(
             reset.isEnabled,
@@ -75,7 +75,7 @@ nonisolated final class SettingsRoundTripTests: XCTestCase {
             "The font size came back at its default — the change didn't persist"
         )
 
-        resetAgain.tap()
+        resetAgain.tapOrClick()
         XCTAssertFalse(
             resetAgain.isEnabled,
             "Reset to Defaults left something non-default behind"
@@ -102,8 +102,8 @@ nonisolated final class SettingsRoundTripTests: XCTestCase {
 
         let larger = UITest.element("articles.type.larger", in: app)
         XCTAssertTrue(larger.waitForExistence(timeout: 5), "The larger-text button is missing")
-        larger.tap()
-        larger.tap()
+        larger.tapOrClick()
+        larger.tapOrClick()
         XCTAssertTrue(listReset.isEnabled, "Two taps on larger text wrote nothing")
 
         // Relaunching rather than dismissing the popover and carrying on: a tap
@@ -210,7 +210,7 @@ nonisolated final class SettingsRoundTripTests: XCTestCase {
         let light = picker.descendants(matching: .any)["Light"].firstMatch
         XCTAssertTrue(light.waitForExistence(timeout: 5), "No Light segment in the icon picker")
         XCTAssertFalse(light.isSelected, "A wiped scratch suite should start on the dark icon")
-        light.tap()
+        light.tapOrClick()
         app.terminate()
 
         let relaunched = UITest.launch(UITest.seeded, extra: [UITest.keepSettings])

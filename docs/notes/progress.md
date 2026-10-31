@@ -3096,3 +3096,38 @@ the store design.
 **Side effects:** the dev account's 490 unread articles are now all marked read on the
 server. Goose-iPhone is left signed in to the dev account with this build installed.
 The probe and the three throwaway UI tests are deleted.
+
+### JSON project format (Xcode 27.2) ✅ 2026-10-31
+
+`project.pbxproj` (634 lines) became `project.xcproj` (222 lines) through Xcode 27.2's
+File inspector → Project Format → JSON (`c9e51a8`). Resolved build settings came out
+identical for all three targets in Debug and Release on iphonesimulator and macosx, which
+was checked by diffing `-showBuildSettings` against a `main` worktree. The project now
+needs Xcode 27 or later. Don't set a 27.1 deployment target: 27.2's macOS SDK wrongly
+accepts it (187160501).
+
+### #83 reopened — macOS UI clicks were `tap()`, not a permission ✅ 2026-10-31
+
+**The cause of the 20 Mac UI failures deferred above:** every one pressed a control with
+`XCUIElement.tap()`, which on macOS 27 is a touch event the app ignores. `click()` works.
+The Xcode 27 SDK declares `tap()` under `XCUIElementTouchEvents` and `click()` under
+`XCUIElementMouseEvents`. Xcode 27.2's notes mention touch input on a "MacBook with
+Touch", which is probably why the two stopped being interchangeable. The same `tap()`
+calls passed on the Mac in August.
+
+**It was isolated with one test changed a step at a time**
+(`testNavigatesAllThreePanesAndBack`): Xcode granted, then the runner granted, both still
+failed with "Pane 3 did not appear". Switching the row press to `click()` moved the
+failure to the next `tap()`, and switching that one too made the test pass.
+
+**Fix:** `XCUIElement.tapOrClick()` in `UITestSupport.swift` (`click()` on macOS, `tap()`
+elsewhere) replaces 54 of the 55 `.tap()` calls in `PondscrollUITests`. The one
+left is an `XCUICoordinate` tap in `dismissPopover`'s iOS-only branch. **Use it, not `tap()`,
+in new UI tests.**
+
+**Permissions, for the record:** macOS 27 renamed Privacy & Security → Accessibility to
+**Device Control and Data Access**, so the "Accessibility permission check" above points
+at a pane that no longer exists. Eric granted Xcode and PondscrollUITests-Runner there
+while this was being found. It wasn't tested whether the suite needs those grants.
+
+macOS UI: 31 passed, 0 failed, 4 skipped (all platform gates), up from 11 / 20 / 4.

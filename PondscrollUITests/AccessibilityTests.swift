@@ -51,7 +51,7 @@ nonisolated final class AccessibilityTests: XCTestCase {
         XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
         XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
 
-        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        UITest.articleRows(in: app).element(boundBy: 0).tapOrClick()
         XCTAssertTrue(
             UITest.element("reader.body", in: app).waitForExistence(timeout: 10),
             "The reader did not open"

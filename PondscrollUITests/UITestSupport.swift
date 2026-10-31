@@ -141,7 +141,7 @@ enum UITest {
             guard sidebar.waitForExistence(timeout: 10) else { return false }
             let unread = element("sidebar.row.all", in: app)
             guard unread.waitForExistence(timeout: 10) else { return false }
-            unread.tap()
+            unread.tapOrClick()
         }
         return list.waitForExistence(timeout: 10)
     }
@@ -152,7 +152,7 @@ enum UITest {
     static func closeReader(in app: XCUIApplication) -> Bool {
         let close = app.buttons["reader.close"].firstMatch
         guard close.waitForExistence(timeout: 10) else { return false }
-        close.tap()
+        close.tapOrClick()
         return true
     }
 
@@ -233,7 +233,7 @@ enum UITest {
     @MainActor
     static func openFirstArticle(in app: XCUIApplication) -> Bool {
         guard waitForSeededRows(in: app) else { return false }
-        articleRows(in: app).element(boundBy: 0).tap()
+        articleRows(in: app).element(boundBy: 0).tapOrClick()
         // The body, not the headline: the headline is inside the web document
         // now, and XCUITest can't see into a rendered one on macOS.
         return element("reader.body", in: app).waitForExistence(timeout: 10)
@@ -252,7 +252,7 @@ enum UITest {
     ) -> Bool {
         let button = app.buttons[identifier].firstMatch
         guard button.waitForExistence(timeout: 10) else { return false }
-        button.tap()
+        button.tapOrClick()
         return element(control, in: app).waitForExistence(timeout: 10)
     }
 
@@ -286,7 +286,7 @@ enum UITest {
             // so the popover stayed up and every caller over the reader failed.
             let dismissRegion = app.otherElements["PopoverDismissRegion"]
             if dismissRegion.exists {
-                dismissRegion.tap()
+                dismissRegion.tapOrClick()
             } else {
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
             }
@@ -313,13 +313,13 @@ enum UITest {
         // Pane 1 has to be on screen for its toolbar to be, and on the phone
         // that may mean coming back from Pane 2.
         if isCompact, !element("sidebar.root", in: app).exists {
-            app.navigationBars.buttons.element(boundBy: 0).tap()
+            app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
         }
         // `.firstMatch`: a toolbar button's identifier matches both the button
         // and its image.
         let gear = app.buttons["sidebar.settings"].firstMatch
         guard gear.waitForExistence(timeout: 10) else { return false }
-        gear.tap()
+        gear.tapOrClick()
         #endif
         return element("settings.root", in: app).waitForExistence(timeout: 10)
     }
@@ -340,7 +340,7 @@ enum UITest {
         }
         #else
         let done = app.buttons["settings.done"].firstMatch
-        if done.exists { done.tap() }
+        if done.exists { done.tapOrClick() }
         #endif
         return element("sidebar.root", in: app).waitForExistence(timeout: 10)
             || element("articles.root", in: app).waitForExistence(timeout: 10)
@@ -367,7 +367,7 @@ enum UITest {
         let segment = element("settings.reading.progressPlacement", in: app)
             .descendants(matching: .any)[name].firstMatch
         guard segment.waitForExistence(timeout: 5) else { return false }
-        segment.tap()
+        segment.tapOrClick()
         return closeSettings(in: app) && openArticleList(in: app)
     }
 
@@ -395,7 +395,7 @@ enum UITest {
         let larger = element("reader.type.larger", in: app)
         var enlargements = 0
         while larger.isEnabled, enlargements < 20 {
-            larger.tap()
+            larger.tapOrClick()
             enlargements += 1
         }
         return dismissPopover("reader.type.larger", in: app)
@@ -466,5 +466,28 @@ enum UITest {
         // comparison between two runs of the same screen.
         let luma = 0.299 * Double(pixel[0]) + 0.587 * Double(pixel[1]) + 0.114 * Double(pixel[2])
         return luma / 255
+    }
+}
+
+extension XCUIElement {
+
+    /// The one way this target presses a control: a mouse click on macOS and
+    /// a tap everywhere else. Use it instead of `tap()`.
+    ///
+    /// Since macOS 27.0 (first seen 2026-09-24, still so on Xcode 27.2) a
+    /// `tap()` on the Mac is a touch event, which the app's controls ignore, so
+    /// the press is silently lost and the pointer never moves. Before that it
+    /// behaved as a click (31 Mac UI tests green in August), which is why the
+    /// target was written with `tap()` throughout. That was 20 of the 35
+    /// Mac UI tests failing in #83, all of them with a control that "did not
+    /// open". In the Xcode 27 SDK `tap()` is declared in
+    /// `XCUIElementTouchEvents` and `click()` in `XCUIElementMouseEvents`.
+    @MainActor
+    func tapOrClick() {
+        #if os(macOS)
+        click()
+        #else
+        tap()
+        #endif
     }
 }

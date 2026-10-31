@@ -113,7 +113,7 @@ nonisolated final class LaunchTests: XCTestCase {
         if isCompact {
             let unread = app.descendants(matching: .any)["sidebar.row.all"]
             XCTAssertTrue(unread.waitForExistence(timeout: 5), "The Unread row did not appear")
-            unread.tap()
+            unread.tapOrClick()
         }
 
         let list = app.descendants(matching: .any)["articles.root"]
@@ -155,12 +155,12 @@ nonisolated final class LaunchTests: XCTestCase {
         if isCompact {
             let unread = app.descendants(matching: .any)["sidebar.row.all"]
             XCTAssertTrue(unread.waitForExistence(timeout: 5), "The Unread row did not appear")
-            unread.tap()
+            unread.tapOrClick()
         }
 
         let search = app.descendants(matching: .any)["articles.bar.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5), "Search button did not appear")
-        search.tap()
+        search.tapOrClick()
 
         let field = app.descendants(matching: .any)["articles.search.field"]
         XCTAssertTrue(field.waitForExistence(timeout: 5), "Search field is unreachable")
@@ -182,7 +182,7 @@ nonisolated final class LaunchTests: XCTestCase {
         // and its image, and the plain subscript throws on two matches.
         let settings = app.buttons["sidebar.settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "Settings button did not appear")
-        settings.tap()
+        settings.tapOrClick()
 
         let root = app.descendants(matching: .any)["settings.root"]
         XCTAssertTrue(root.waitForExistence(timeout: 5), "Settings did not appear")

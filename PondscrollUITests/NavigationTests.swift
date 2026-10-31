@@ -206,7 +206,7 @@ nonisolated final class NavigationTests: XCTestCase {
         }
 
         let firstRow = UITest.articleRows(in: app).element(boundBy: 0)
-        firstRow.tap()
+        firstRow.tapOrClick()
 
         // The body is a `WKWebView`, so its *content* isn't assertable on macOS
         // — AppKit reports empty labels for a rendered web document. Its
@@ -220,7 +220,7 @@ nonisolated final class NavigationTests: XCTestCase {
         // and its image, and the plain subscript throws on two matches.
         let close = app.buttons["reader.close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 5), "The reader has no close button")
-        close.tap()
+        close.tapOrClick()
 
         XCTAssertTrue(
             UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
@@ -249,7 +249,7 @@ nonisolated final class NavigationTests: XCTestCase {
         for attempt in 1...2 {
             let row = UITest.element(rowID, in: app)
             XCTAssertTrue(row.waitForExistence(timeout: 10), "Row missing on attempt \(attempt)")
-            row.tap()
+            row.tapOrClick()
 
             let title = UITest.element("reader.body", in: app)
             XCTAssertTrue(
@@ -259,7 +259,7 @@ nonisolated final class NavigationTests: XCTestCase {
 
             let close = app.buttons["reader.close"].firstMatch
             XCTAssertTrue(close.waitForExistence(timeout: 5), "No close button on attempt \(attempt)")
-            close.tap()
+            close.tapOrClick()
             XCTAssertTrue(
                 UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
                 "Did not return to Pane 2 on attempt \(attempt)"
@@ -283,7 +283,7 @@ nonisolated final class NavigationTests: XCTestCase {
         let sidebar = UITest.element("sidebar.root", in: app)
         XCTAssertTrue(sidebar.exists, "Pane 1 should be on screen before an article is opened")
 
-        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        UITest.articleRows(in: app).element(boundBy: 0).tapOrClick()
         XCTAssertTrue(
             UITest.element("reader.body", in: app).waitForExistence(timeout: 10),
             "The reader did not open"
@@ -294,7 +294,7 @@ nonisolated final class NavigationTests: XCTestCase {
             "Pane 1 is still on screen with an article open"
         )
 
-        app.buttons["reader.close"].firstMatch.tap()
+        app.buttons["reader.close"].firstMatch.tapOrClick()
         XCTAssertTrue(
             UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
             "Closing the reader did not return to Pane 2"
@@ -387,7 +387,7 @@ nonisolated final class NavigationTests: XCTestCase {
         openAndClose(secondID, in: app)
         XCTAssertFalse(UITest.element(firstID, in: app).exists, "Sticky read did not release")
 
-        UITest.element("articles.bar.all", in: app).tap()
+        UITest.element("articles.bar.all", in: app).tapOrClick()
         XCTAssertTrue(
             UITest.element(firstID, in: app).waitForExistence(timeout: 10),
             "The read article is missing from the All filter"
@@ -411,7 +411,7 @@ nonisolated final class NavigationTests: XCTestCase {
         let allScopeFirstID = UITest.articleRows(in: app).element(boundBy: 0).identifier
 
         if UITest.isCompact {
-            app.navigationBars.buttons.element(boundBy: 0).tap()
+            app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
             XCTAssertTrue(
                 UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10),
                 "Could not get back to Pane 1"
@@ -420,7 +420,7 @@ nonisolated final class NavigationTests: XCTestCase {
 
         let feedRow = UITest.element("sidebar.feed.feed/2", in: app)
         XCTAssertTrue(feedRow.waitForExistence(timeout: 10), "The fixture's second feed is missing")
-        feedRow.tap()
+        feedRow.tapOrClick()
 
         XCTAssertTrue(
             UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
@@ -457,7 +457,7 @@ nonisolated final class NavigationTests: XCTestCase {
         XCTAssertFalse(empty.exists, "A category with nothing unread is still in Pane 1")
 
         if UITest.isCompact {
-            UITest.element("sidebar.row.all", in: app).tap()
+            UITest.element("sidebar.row.all", in: app).tapOrClick()
             XCTAssertTrue(
                 UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
                 "Could not get back to Pane 2"
@@ -465,7 +465,7 @@ nonisolated final class NavigationTests: XCTestCase {
         }
         let showAll = UITest.element("articles.bar.all", in: app)
         XCTAssertTrue(showAll.waitForExistence(timeout: 10), "Pane 2's filter is missing")
-        showAll.tap()
+        showAll.tapOrClick()
 
         if UITest.isCompact { returnToSidebar(in: app) }
         XCTAssertTrue(
@@ -491,13 +491,13 @@ nonisolated final class NavigationTests: XCTestCase {
         // nothing at all — the show-all filter is what puts it back on screen.
         let showAll = UITest.element("articles.bar.all", in: app)
         XCTAssertTrue(showAll.waitForExistence(timeout: 10), "Pane 2's filter is missing")
-        showAll.tap()
+        showAll.tapOrClick()
 
         if UITest.isCompact { returnToSidebar(in: app) }
 
         let empty = UITest.element("sidebar.category.user/-/label/Empty Shelf", in: app)
         XCTAssertTrue(empty.waitForExistence(timeout: 10), "The empty category is missing from Pane 1")
-        empty.tap()
+        empty.tapOrClick()
 
         XCTAssertTrue(
             UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
@@ -533,7 +533,7 @@ nonisolated final class NavigationTests: XCTestCase {
         XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
         XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
 
-        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        UITest.articleRows(in: app).element(boundBy: 0).tapOrClick()
 
         let body = UITest.element("reader.body", in: app)
         XCTAssertTrue(body.waitForExistence(timeout: 10), "Pane 3 did not appear")
@@ -557,7 +557,7 @@ nonisolated final class NavigationTests: XCTestCase {
     /// Pops back to Pane 1 on the phone, where the split is a stack.
     @MainActor
     private func returnToSidebar(in app: XCUIApplication) {
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
         XCTAssertTrue(
             UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10),
             "Could not get back to Pane 1"
@@ -568,7 +568,7 @@ nonisolated final class NavigationTests: XCTestCase {
     private func openAndClose(_ rowID: String, in app: XCUIApplication) {
         let row = UITest.element(rowID, in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10), "Row \(rowID) is missing")
-        row.tap()
+        row.tapOrClick()
 
         XCTAssertTrue(
             UITest.element("reader.body", in: app).waitForExistence(timeout: 10),
@@ -576,7 +576,7 @@ nonisolated final class NavigationTests: XCTestCase {
         )
         let close = app.buttons["reader.close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 5), "The reader has no close button")
-        close.tap()
+        close.tapOrClick()
         XCTAssertTrue(
             UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
             "Closing the reader did not return to Pane 2"

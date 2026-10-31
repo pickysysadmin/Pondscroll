@@ -60,7 +60,7 @@ nonisolated final class ReadingSessionRoundTripTests: XCTestCase {
 
         let close = app.buttons["reader.close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 10), "The reader's close button is missing")
-        close.tap()
+        close.tapOrClick()
         XCTAssertTrue(
             UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
             "Closing the reader did not go back to Pane 2"
@@ -91,7 +91,7 @@ nonisolated final class ReadingSessionRoundTripTests: XCTestCase {
 
         let all = app.buttons["articles.bar.all"].firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 10), "The all-articles filter is missing")
-        all.tap()
+        all.tapOrClick()
         XCTAssertTrue(all.isSelected, "Tapping the all-articles filter didn't select it")
         app.terminate()
 

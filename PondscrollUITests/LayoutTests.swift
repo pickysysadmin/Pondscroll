@@ -43,7 +43,7 @@ nonisolated final class LayoutTests: XCTestCase {
         XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
         XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
 
-        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        UITest.articleRows(in: app).element(boundBy: 0).tapOrClick()
         let body = UITest.element("reader.body", in: app)
         XCTAssertTrue(body.waitForExistence(timeout: 10), "The reader did not open")
 
@@ -69,12 +69,12 @@ nonisolated final class LayoutTests: XCTestCase {
         // view is intact rather than collapsed to a stack: closing the reader
         // brings Pane 1 back beside Pane 2, and reopening the article lands in
         // a wide detail column rather than an iPhone-width one.
-        app.buttons["reader.close"].firstMatch.tap()
+        app.buttons["reader.close"].firstMatch.tapOrClick()
         XCTAssertTrue(
             UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10),
             "The sidebar did not come back in landscape — the split view collapsed"
         )
-        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        UITest.articleRows(in: app).element(boundBy: 0).tapOrClick()
         XCTAssertTrue(body.waitForExistence(timeout: 10), "The reader did not reopen in landscape")
         assertReaderFillsTheDetailColumn(app: app, body: body, stage: "landscape, reopened")
 
@@ -150,7 +150,7 @@ nonisolated final class LayoutTests: XCTestCase {
             assertOnScreen(identifier, in: app, context: "Pane 2's bar at AX5")
         }
 
-        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        UITest.articleRows(in: app).element(boundBy: 0).tapOrClick()
         XCTAssertTrue(
             UITest.element("reader.body", in: app).waitForExistence(timeout: 10),
             "The reader did not open"
@@ -170,9 +170,9 @@ nonisolated final class LayoutTests: XCTestCase {
         }
 
         // Pane 1's toolbar is the third bar.
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
         if UITest.isCompact {
-            app.navigationBars.buttons.element(boundBy: 0).tap()
+            app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
         }
         XCTAssertTrue(
             UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10),
@@ -229,7 +229,7 @@ nonisolated final class LayoutTests: XCTestCase {
         XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
         XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
 
-        UITest.articleRows(in: app).element(boundBy: 0).tap()
+        UITest.articleRows(in: app).element(boundBy: 0).tapOrClick()
         XCTAssertTrue(
             UITest.element("reader.body", in: app).waitForExistence(timeout: 15),
             "The reader did not open"
@@ -238,7 +238,7 @@ nonisolated final class LayoutTests: XCTestCase {
         let summarize = UITest.element("reader.bar.summarize", in: app)
         try XCTSkipUnless(summarize.exists, "Apple Intelligence is unavailable on this machine")
         try XCTSkipUnless(summarize.isEnabled, "This article is over the summarization threshold")
-        summarize.tap()
+        summarize.tapOrClick()
 
         let done = app.buttons["summary.done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 20), "The summary sheet never appeared")
@@ -409,7 +409,7 @@ nonisolated final class LayoutTests: XCTestCase {
         let segment = UITest.element("settings.appearance.theme", in: app)
             .descendants(matching: .any)[theme].firstMatch
         XCTAssertTrue(segment.waitForExistence(timeout: 5), "No \(theme) segment in the theme picker")
-        segment.tap()
+        segment.tapOrClick()
         XCTAssertTrue(UITest.closeSettings(in: app), "Settings did not close")
 
         // The window redraws asynchronously; a measurement taken in the same

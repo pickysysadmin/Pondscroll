@@ -74,7 +74,7 @@ nonisolated final class PerformanceTests: XCTestCase {
         XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
 
         if UITest.isCompact {
-            app.navigationBars.buttons.element(boundBy: 0).tap()
+            app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
             XCTAssertTrue(
                 UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10),
                 "Could not get back to Pane 1"
@@ -87,12 +87,12 @@ nonisolated final class PerformanceTests: XCTestCase {
             for _ in 0..<3 {
                 for identifier in scopes {
                     if UITest.isCompact, !UITest.element("sidebar.root", in: app).exists {
-                        app.navigationBars.buttons.element(boundBy: 0).tap()
+                        app.navigationBars.buttons.element(boundBy: 0).tapOrClick()
                         _ = UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10)
                     }
                     let row = UITest.element(identifier, in: app)
                     guard row.waitForExistence(timeout: 10) else { continue }
-                    row.tap()
+                    row.tapOrClick()
                     _ = UITest.element("articles.root", in: app).waitForExistence(timeout: 10)
                     switches += 1
                 }
@@ -128,13 +128,13 @@ nonisolated final class PerformanceTests: XCTestCase {
             for _ in 0..<rounds {
                 let row = UITest.articleRows(in: app).element(boundBy: 0)
                 guard row.waitForExistence(timeout: 10) else { continue }
-                row.tap()
+                row.tapOrClick()
                 guard UITest.element("reader.body", in: app).waitForExistence(timeout: 15) else {
                     continue
                 }
                 let close = app.buttons["reader.close"].firstMatch
                 guard close.waitForExistence(timeout: 10) else { continue }
-                close.tap()
+                close.tapOrClick()
                 _ = UITest.element("articles.root", in: app).waitForExistence(timeout: 10)
                 opened += 1
             }
