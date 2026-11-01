@@ -3128,6 +3128,7 @@ in new UI tests.**
 **Permissions, for the record:** macOS 27 renamed Privacy & Security → Accessibility to
 **Device Control and Data Access**, so the "Accessibility permission check" above points
 at a pane that no longer exists. Eric granted Xcode and PondscrollUITests-Runner there
-while this was being found. It wasn't tested whether the suite needs those grants.
+while this was being found, then removed both before the full run below. **The suite needs
+neither grant.**
 
 macOS UI: 31 passed, 0 failed, 4 skipped (all platform gates), up from 11 / 20 / 4.
