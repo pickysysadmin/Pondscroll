@@ -70,13 +70,13 @@
       "internalID" : "6400000005",
       "localizations" : [
         {
-          "description" : "Helps cover a year of the Apple developer fee.",
-          "displayName" : "Cover a Year",
+          "description" : "A humongous thank-you to the developer.",
+          "displayName" : "Humongous Tip",
           "locale" : "en_US"
         }
       ],
       "productID" : "pondscroll.tip.yearly",
-      "referenceName" : "Cover a Year",
+      "referenceName" : "Humongous Tip",
       "type" : "Consumable"
     }
   ],
