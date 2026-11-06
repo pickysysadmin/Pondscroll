@@ -112,9 +112,11 @@ enum UITest {
     /// a nil selection on purpose — so it needs one tap; the iPad and the Mac
     /// already show the detail column.
     /// **A relaunch may land inside the reader now**, because Pondscroll puts
-    /// back what was on screen — see `ReadingSession`. Every second launch in
-    /// this target passes through here, so the reader is closed here rather than
-    /// in each test that happens to have opened an article before relaunching.
+    /// back what was on screen — see `ReadingSession`. This closes a reader it
+    /// finds, but it can't be relied on to find one: Pane 2 is on screen briefly
+    /// before the restore pushes the reader, and a look in that moment returns
+    /// true with the reader still on its way (#96). A test relaunching with an
+    /// article open should wait for `reader.body` instead of calling this.
     @discardableResult
     @MainActor
     static func openArticleList(in app: XCUIApplication) -> Bool {

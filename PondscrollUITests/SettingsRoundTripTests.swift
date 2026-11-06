@@ -58,8 +58,15 @@ nonisolated final class SettingsRoundTripTests: XCTestCase {
         // Second launch keeps the suite. Without this argument every launch
         // starts clean and this test could never fail.
         let relaunched = UITest.launch(UITest.seeded, extra: [UITest.keepSettings])
-        XCTAssertTrue(UITest.openArticleList(in: relaunched), "Pane 2 did not appear on relaunch")
-        XCTAssertTrue(UITest.openFirstArticle(in: relaunched), "The reader did not open on relaunch")
+
+        // The first launch left the reader open, so this one restores it. Waiting
+        // for it rather than going through `openArticleList`: Pane 2 is on screen
+        // briefly before the restore pushes the reader, and a helper that looks in
+        // that moment returns early and waits on rows the reader then covers (#96).
+        XCTAssertTrue(
+            UITest.element("reader.body", in: relaunched).waitForExistence(timeout: 30),
+            "The reader did not come back on relaunch"
+        )
         XCTAssertTrue(
             UITest.openTypography(
                 "reader.typography",
