@@ -32,27 +32,20 @@ protocol FullTextExtracting: AnyObject {
 @MainActor
 final class FullTextExtractor: FullTextExtracting {
 
-    /// Exposed so the Settings full-text section can show the active version and
-    /// drive update and rollback. Extraction reads it through the local
-    /// extractor.
-    let library: ReadabilityLibrary
-
     private let settings: AppSettings
     private let keys: any ServiceKeyStoring
     private let session: URLSession
     private let local: LocalReadabilityExtractor
 
     init(
-        library: ReadabilityLibrary,
         settings: AppSettings,
         keys: any ServiceKeyStoring = KeychainServiceKeyStore(),
         session: URLSession = .shared
     ) {
-        self.library = library
         self.settings = settings
         self.keys = keys
         self.session = session
-        self.local = LocalReadabilityExtractor(library: library, session: session)
+        self.local = LocalReadabilityExtractor(session: session)
     }
 
     var availableSources: [ExtractionSource] {

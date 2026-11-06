@@ -32,7 +32,6 @@ final class LocalReadabilityExtractor {
     /// rather than fails.
     static let timeout: Duration = .seconds(30)
 
-    private let library: ReadabilityLibrary
     private let session: URLSession
 
     /// Held for the lifetime of one extraction. A `WKWebView` that goes out of
@@ -41,8 +40,7 @@ final class LocalReadabilityExtractor {
     private var webView: WKWebView?
     private var loader: LoadObserver?
 
-    init(library: ReadabilityLibrary, session: URLSession = .shared) {
-        self.library = library
+    init(session: URLSession = .shared) {
         self.session = session
     }
 
@@ -52,7 +50,7 @@ final class LocalReadabilityExtractor {
     func extract(from url: URL) async throws -> ExtractedArticle {
         try await PrivateNetworkGuard.validate(url)
 
-        let script = try await library.script()
+        let script = try await BundledReadability.script()
         let html = try await fetchPage(url)
         return try await parse(html: html, baseURL: url, script: script)
     }

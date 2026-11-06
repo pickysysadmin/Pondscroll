@@ -3155,11 +3155,17 @@ passed. The full UI suites were not re-run after the rename.
 
 **Still owed before the first App Store submission:**
 - iCloud (#63), planned for a separate session. The toggle says "Coming soon...".
-- The blog privacy policy covers only the blog. Guideline 5.1.1(i) needs it to
-  say what the app does with data, so it needs a Pondscroll section. About
-  already links to it.
 - App Review needs a FreshRSS demo account, kept working for every submission.
   `rss.fizi.ca` is public through Cloudflare (LAN address only on Eric's own
   DNS), so check the login from outside the LAN, such as on cellular.
-- The in-app Readability.js updater downloads and runs JavaScript. Check it
-  against App Review guideline 2.5.2 before submitting.
+
+**Readability updater removed.** The app no longer downloads Readability.js from
+jsDelivr, because guideline 2.5.2 bars downloading code that changes what an app
+does. `BundledReadability` loads the copy in `Resources/`, and Settings only shows
+its version. New versions of Readability ship in app updates: replace
+`Resources/Readability.js` and bump `BundledReadability.version` together.
+
+App Store Connect URLs: support is
+`https://www.pickysysadmin.ca/pondscroll-a-rss-reader-for-the-apple-ecosystem/#support`,
+privacy is `https://www.pickysysadmin.ca/privacy-policy/#pondscroll`. The privacy
+section is now on the blog, and its jsDelivr mention needs to come out.

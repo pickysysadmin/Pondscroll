@@ -48,11 +48,6 @@ struct SettingsView: View {
     @State private var wordsPerMinuteDraft = ""
     @FocusState private var isWordsPerMinuteFocused: Bool
 
-    @State private var readabilityStatus: ReadabilityStatus?
-    /// What a check found, held until a second tap installs it.
-    @State private var pendingRelease: ReadabilityRelease?
-    @State private var readabilityMessage: String?
-    @State private var isCheckingReadability = false
 
     private var settings: AppSettings { environment.settings }
 
@@ -344,97 +339,14 @@ struct SettingsView: View {
     private var fullTextSection: some View {
         Section {
             LabeledContent("Readability") {
-                Text(readabilityVersionLabel)
+                Text(BundledReadability.version)
                     .foregroundStyle(Palette.secondaryText)
                     .accessibilityIdentifier("settings.fulltext.version")
-            }
-
-            // Two taps, not one. Checking and installing are separate because
-            // this downloads and then runs remote JavaScript against article
-            // HTML, and the plan's whole reason for making updates manual is
-            // that the swap should be deliberate and attributable.
-            Button(pendingRelease.map { "Update to \($0.version)" } ?? "Check for Update") {
-                Task { await runReadabilityUpdate() }
-            }
-            .disabled(isCheckingReadability)
-            .accessibilityIdentifier("settings.fulltext.update")
-
-            if readabilityStatus?.canRollBack == true {
-                Button(rollbackLabel) {
-                    Task { await rollBackReadability() }
-                }
-                .disabled(isCheckingReadability)
-                .accessibilityIdentifier("settings.fulltext.rollback")
-            }
-
-            if let message = readabilityMessage {
-                Text(message)
-                    .font(Typography.syncStatus)
-                    .foregroundStyle(Palette.secondaryText)
-                    .accessibilityIdentifier("settings.fulltext.status")
             }
         } header: {
             Text("Full Text")
         } footer: {
-            Text("Library used for on-device full text extraction. Can be rolled back to bundled version if needed.")
-        }
-        .task { await loadReadabilityStatus() }
-    }
-
-    private var readabilityVersionLabel: String {
-        guard let status = readabilityStatus else { return "…" }
-        return status.isBundled
-            ? "\(status.bundledVersion) (Bundled)"
-            : status.displayVersion
-    }
-
-    private var rollbackLabel: String {
-        guard let previous = readabilityStatus?.previousVersion else {
-            return "Roll Back to Bundled"
-        }
-        return "Roll Back to \(previous)"
-    }
-
-    private func loadReadabilityStatus() async {
-        readabilityStatus = await environment.extraction.library.status
-    }
-
-    /// First tap checks; a second tap installs what the check found.
-    private func runReadabilityUpdate() async {
-        isCheckingReadability = true
-        defer { isCheckingReadability = false }
-
-        do {
-            if let release = pendingRelease {
-                try await environment.extraction.library.install(release)
-                pendingRelease = nil
-                await loadReadabilityStatus()
-                readabilityMessage = "Updated to \(release.version)."
-                return
-            }
-
-            guard let release = try await environment.extraction.library.checkForUpdate() else {
-                readabilityMessage = "Readability is up to date."
-                return
-            }
-            pendingRelease = release
-            readabilityMessage = "Version \(release.version) is available."
-        } catch {
-            pendingRelease = nil
-            readabilityMessage = error.localizedDescription
-        }
-    }
-
-    private func rollBackReadability() async {
-        do {
-            let status = try await environment.extraction.library.rollBack()
-            readabilityStatus = status
-            pendingRelease = nil
-            readabilityMessage = status.isBundled
-                ? "Rolled back to the bundled extractor."
-                : "Rolled back to \(status.displayVersion)."
-        } catch {
-            readabilityMessage = error.localizedDescription
+            Text("Library used for on-device full text extraction.")
         }
     }
 

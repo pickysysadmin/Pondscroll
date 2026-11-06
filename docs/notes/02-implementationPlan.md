@@ -437,6 +437,10 @@ no read-state change. Replace it.
 
 #### Readability updater
 
+> **Removed 2026-11-05, before the first App Store submission.** Guideline 2.5.2 bars apps
+> from downloading code that changes what they do. Readability now ships only in the bundle;
+> see `BundledReadability`. The section below is kept as history.
+
 Updating is **manual and user-initiated**. Not on launch: a launch-time fetch would either block startup or swap the engine mid-session, leaving no way to tell which version produced a bad extraction. Fetching and executing remote JavaScript is also a supply-chain surface, and that JS runs against article HTML — worth keeping deliberate and auditable.
 
 - The bundled copy in `Resources/` is a permanent floor. Always present, works offline, never deleted by an update.

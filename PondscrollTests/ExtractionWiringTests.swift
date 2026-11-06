@@ -80,18 +80,6 @@ struct ExtractionSourceTests {
         keys: any ServiceKeyStoring = InMemoryServiceKeyStore()
     ) -> FullTextExtractor {
         FullTextExtractor(
-            library: ReadabilityLibrary(
-                catalogue: FakeReadabilityCatalogue(
-                    ReadabilityRelease(
-                        version: "0.0.0",
-                        sha256: "",
-                        scriptURL: URL(string: "https://example.com/Readability.js")!
-                    )
-                ),
-                session: StubURLProtocol.makeSession(),
-                directory: URL(fileURLWithPath: NSTemporaryDirectory())
-                    .appendingPathComponent("sources-\(UUID().uuidString)")
-            ),
             settings: settings,
             keys: keys,
             session: StubURLProtocol.makeSession()

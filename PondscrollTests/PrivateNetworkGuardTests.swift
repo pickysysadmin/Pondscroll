@@ -306,7 +306,6 @@ struct PrivateNetworkGuardTests {
     @MainActor
     func extractorRefusesPrivateArticleURL() async throws {
         let extractor = LocalReadabilityExtractor(
-            library: ReadabilityLibrary(session: StubURLProtocol.makeSession()),
             session: StubURLProtocol.makeSession()
         )
         await #expect(throws: ExtractionError.privateAddress("192.168.1.1")) {
@@ -318,7 +317,6 @@ struct PrivateNetworkGuardTests {
     @MainActor
     func extractorRefusesCleartext() async throws {
         let extractor = LocalReadabilityExtractor(
-            library: ReadabilityLibrary(session: StubURLProtocol.makeSession()),
             session: StubURLProtocol.makeSession()
         )
         await #expect(throws: ExtractionError.insecureArticleLink("http")) {

@@ -33,30 +33,6 @@ final class FakeFullTextExtractor: FullTextExtracting {
     }
 }
 
-/// A catalogue that answers from memory, so the updater's tests never reach
-/// jsDelivr.
-nonisolated final class FakeReadabilityCatalogue: ReadabilityCataloguing, @unchecked Sendable {
-
-    private let lock = NSLock()
-    nonisolated(unsafe) private var stored: Result<ReadabilityRelease, any Error>
-
-    init(_ release: ReadabilityRelease) {
-        stored = .success(release)
-    }
-
-    init(failing error: any Error) {
-        stored = .failure(error)
-    }
-
-    func set(_ result: Result<ReadabilityRelease, any Error>) {
-        lock.withLock { stored = result }
-    }
-
-    func latestRelease() async throws -> ReadabilityRelease {
-        try lock.withLock { stored }.get()
-    }
-}
-
 /// A `ServiceKeyStoring` that never touches the Keychain.
 ///
 /// `readCount` is what a test asserts on to show the Settings row doesn't read a

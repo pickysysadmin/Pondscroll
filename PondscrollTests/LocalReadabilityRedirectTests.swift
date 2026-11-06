@@ -37,7 +37,6 @@ struct LocalReadabilityRedirectTests {
     @MainActor
     private func makeExtractor() -> LocalReadabilityExtractor {
         LocalReadabilityExtractor(
-            library: ReadabilityLibrary(session: StubURLProtocol.makeSession()),
             session: StubURLProtocol.makeSession()
         )
     }
