@@ -26,6 +26,8 @@ enum UITest {
     static let seeded = base + ["-PondscrollUITestFixture"]
     /// Second launch of a persistence test: keeps what the first one wrote.
     static let keepSettings = "-PondscrollUITestKeepSettings"
+    /// Gives the fake tip store something to sell.
+    static let tipOffers = "-PondscrollUITestTipOffers"
 
     /// The corpus's shape, mirrored from `UITestFixture`. The two are pinned
     /// against each other by `FixtureTests.testFixtureSeedsWhatItClaims`, so a

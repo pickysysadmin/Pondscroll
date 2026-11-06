@@ -204,6 +204,9 @@ final class AppEnvironment {
     /// reachable through `settings` — Settings binds to `hasKey(for:)`, which
     /// answers without reading the secret.
     let serviceKeys: any ServiceKeyStoring
+    /// Built with the environment rather than with Settings, because the real
+    /// store's transaction listener has to be running from launch.
+    let tips: any TipStoring
 
     let isUITesting: Bool
     /// Set when the on-disk container couldn't be opened and an in-memory one
@@ -278,6 +281,10 @@ final class AppEnvironment {
     /// never written, because every launch would start clean.
     static let keepUITestingSettingsArgument = "-PondscrollUITestKeepSettings"
 
+    /// Gives the fake tip store offers. Off by default, so every other UI test
+    /// sees the Settings screen a user does before the products go live.
+    static let uiTestingTipOffersArgument = "-PondscrollUITestTipOffers"
+
     init(
         credentialStore: (any CredentialStoring)? = nil,
         defaults: UserDefaults? = nil,
@@ -285,10 +292,19 @@ final class AppEnvironment {
         session: URLSession = .shared,
         cloudSettings: (any KeyValueStoring)? = nil,
         serviceKeys: (any ServiceKeyStoring)? = nil,
-        summarizer: (any ArticleSummarizing)? = nil
+        summarizer: (any ArticleSummarizing)? = nil,
+        tips: (any TipStoring)? = nil
     ) {
         let uiTesting = ProcessInfo.processInfo.arguments.contains(Self.uiTestingArgument)
         self.isUITesting = uiTesting
+        if let tips {
+            self.tips = tips
+        } else if uiTesting || Self.isHostingTests {
+            let wantsOffers = ProcessInfo.processInfo.arguments.contains(Self.uiTestingTipOffersArgument)
+            self.tips = FakeTipStore(offers: wantsOffers ? FakeTipStore.sampleOffers : [])
+        } else {
+            self.tips = TipStore()
+        }
         // The Keychain survives an install and is shared by every launch on the
         // device, so a UI-test run would otherwise read whatever account was
         // last signed in there — and a sign-in during one would leave a real

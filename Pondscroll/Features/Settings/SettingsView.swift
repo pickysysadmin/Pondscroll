@@ -63,11 +63,13 @@ struct SettingsView: View {
             servicesSection
             aiSection($settings)
             cloudSection($settings)
+            TipSection(store: environment.tips)
             aboutSection
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .accessibilityIdentifier("settings.root")
+        .task { await environment.tips.loadOffers() }
         .sheet(isPresented: $isShowingAccount) {
             AccountView()
         }

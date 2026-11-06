@@ -223,7 +223,7 @@ When the Apple Developer Program membership exists:
 
 1. **Enrol and update the team.** If team ID `8WB2PKB5YF` becomes a paid team,
    nothing else changes. If a *new* team ID is issued, update `DEVELOPMENT_TEAM`
-   in all six build configurations in `Pondscroll.xcodeproj/project.pbxproj`
+   in all six build configurations in `Pondscroll.xcodeproj/project.xcproj`
    (app, tests, UI tests × Debug/Release).
 
 2. **Add the iCloud capability** in Xcode: target *Pondscroll* → Signing &

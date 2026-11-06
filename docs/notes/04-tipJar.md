@@ -1,14 +1,15 @@
 # Tip Jar — Design, Constraints, and the Switch-On Checklist
 
-**Status as of 2026-09-08:** specified, not written. Blocked on the same paid
-Apple Developer Program membership as `03-iCloudImplementation.md`, plus one
-thing that note does not need — a signed Paid Applications Agreement.
+**Status as of 2026-11-05:** written and merged, invisible until the products are
+live. The paid membership exists. What's left is §9, starting with the Paid
+Applications Agreement. Where building it proved this note wrong, the note has
+been corrected.
 
 Issue #64. This note is the answer to "give me your thoughts before
 implementing", written down so it does not have to be re-derived.
 
-Unlike iCloud, **this one can be written, tested and merged before the
-membership exists**, and it will switch itself on with no code change and no app
+Unlike iCloud, **this one could be written, tested and merged before the
+membership existed**, and it switches itself on with no code change and no app
 update on the day the products go live. §7 is how; §6 is why that works.
 
 ---
@@ -92,7 +93,8 @@ That position is deliberate: `aboutSection` is documented as last on purpose
 because it is the one read-only section, and the tip rows are its natural
 neighbour — the two sections a curious person scrolls to the bottom to find.
 
-Header text, close to #64's own words:
+Header "Support Pondscroll", and footer text close to #64's own words (every
+other section here keeps its explanation in the footer):
 
 > Pondscroll is free and always will be. If it's useful to you, a tip helps
 > cover the yearly fee Apple charges to keep it on the store. Nothing in the
@@ -102,9 +104,12 @@ That last sentence does three jobs: it is true, it tells a reviewer this is not
 disguised feature gating, and it removes the "am I buying something" question
 before it is asked.
 
-**Rows** are the localized display name and `displayPrice`, one tap each. A row
-in flight disables itself and shows progress; the others stay live but the
-store refuses concurrent purchases.
+**Rows** are the localized display name and `displayPrice`, one tap each. The row
+in flight shows progress, and every row is disabled until it's done.
+
+**Other outcomes get one quiet line too:** "Waiting for approval." for Ask to Buy,
+"The tip didn't go through." if the purchase throws or fails verification.
+Cancelling says nothing.
 
 **After a successful tip:** a quiet inline thank-you in the section, and that is
 all. No confetti, no alert to dismiss, no receipt.
@@ -114,7 +119,7 @@ no launch-count trigger, no reminder if a previous tip was declined. The section
 exists for someone who went looking for it. Given how the app is positioned, a
 tip jar that chases people would cost more goodwill than the fee is worth.
 
-**Tipped state stays device-local.** It does not go through
+**Tipped state is held in memory and nowhere else.** It does not go through
 `CloudSettingsStore` and must not be added to `AppSettings.Key.synced`. It is
 not a setting, and a thank-you that follows someone onto a second device reads
 as tracking rather than thanks.
@@ -137,19 +142,22 @@ raw product ID string.
 idiom `AppEnvironment` already uses for `any CredentialStoring`,
 `any ServiceKeyStoring` and `any KeyValueStoring`. It owns four things:
 
-1. **Loading.** `Product.products(for:)` at first appearance of the section,
-   not at launch — nothing should hit StoreKit on a cold start that is already
-   doing a sync.
-2. **Purchasing.** `product.purchase()`, then verify the result: a
-   `VerificationResult` that fails verification is discarded, not finished and
-   not thanked for.
+1. **Loading.** `Product.products(for:)` when Settings appears, not at launch —
+   nothing should hit StoreKit on a cold start that is already doing a sync. The
+   `.task` is on the `Form`, because a section that isn't there never appears
+   and could never load itself.
+2. **Purchasing.** The view passes SwiftUI's `PurchaseAction` in as a closure,
+   which is Apple's recommendation for SwiftUI and places the sheet by the right
+   scene. A `VerificationResult` that fails verification is discarded, not
+   finished and not thanked for.
 3. **The updates listener.** A `Task` iterating `Transaction.updates`, started
    when the store is created and **not** when the section appears. This is what
    catches a purchase that completed while the app was backgrounded, or one
    interrupted by an Ask-to-Buy approval that arrives days later.
 4. **Finishing.** Every verified transaction gets `finish()` called on it, from
    both the purchase path and the listener path. A consumable that is never
-   finished is re-delivered on every launch until it is.
+   finished is re-delivered on every launch until it is. A refund arriving
+   through the listener is finished too, with no thank-you.
 
 StoreKit 2 verifies transactions locally. There is no server, no receipt
 validation endpoint, and nothing to add to `Networking/`.
@@ -162,9 +170,11 @@ changes.
 ### 5.4 Where the store hangs
 
 `AppEnvironment`, as `let tips: any TipStoring`, constructed unconditionally.
-Under `isUITesting` it gets the fake, the way the rest of the fixture already
-works — UI tests must never reach real StoreKit, and `uiTestingArgument` is the
-existing switch for that.
+UI tests **and the unit-test host** get `FakeTipStore`, the same test the
+credential store uses. Unit tests host the app, so a real store here would start
+a live listener in every `AppEnvironment` the suite creates. The fake sells
+nothing unless a UI test passes `-PondscrollUITestTipOffers`, so every other UI
+test sees the screen a user sees before the products go live.
 
 ---
 
@@ -176,7 +186,9 @@ is different, and the difference is the whole reason this feature can ship
 early:
 
 **`Product.products(for:)` returns an empty array when the identifiers do not
-exist on the store.** Not an error, not a crash — an empty array.
+exist on the store.** Not an error, not a crash — an empty array. Being offline
+can throw instead; `TipStore` treats that as no products too, and doesn't
+remember it, so the next time Settings appears tries again.
 
 So the contract is: **the section renders nothing when the product array is
 empty.** Not a placeholder, not an error message, not a greyed-out row. The
@@ -196,9 +208,9 @@ is the right answer for all of them.
 
 ---
 
-## 7. Pre-staging without the membership
+## 7. Working without App Store Connect
 
-Everything in §5 can be written, run and tested now. The tool is Xcode's
+Everything in §5 can be run and tested locally. The tool is Xcode's
 **StoreKit configuration file**.
 
 A `.storekit` file defines products, price points, localized names and
@@ -215,11 +227,13 @@ the tip flow gets the same coverage as everything else in the repo.
 
 ### 7.1 Where the file goes — project-specific, gets this wrong once
 
-**Not inside `Pondscroll/`.** As `docs/README.md` records, the project uses
-file-system synchronized groups: anything under `Pondscroll/` is added to the
-app target automatically, and a `.storekit` file has no business in a shipping
-bundle. Put it at the repo root as `Pondscroll.storekit`. Schemes reference it
-by path, so target membership is irrelevant to it working.
+**`PondscrollTests/Pondscroll.storekit`, and not inside `Pondscroll/`.** As
+`docs/README.md` records, the project uses file-system synchronized groups:
+anything under `Pondscroll/` is added to the app target automatically, and a
+`.storekit` file has no business in a shipping bundle. Under `PondscrollTests/`
+it lands in the test bundle, where `SKTestSession(contentsOf:)` can read it. The
+repo root wouldn't work, because the sandboxed Mac test host can't read repo
+files. The scheme references the same file by path.
 
 ### 7.2 The IDs written now are the IDs typed in later
 
@@ -229,7 +243,7 @@ can never be changed — a product ID is permanent, and a typo means a dead
 product ID burned for the life of the account. Check them against §3 twice
 before the first one is created.
 
-### 7.3 What genuinely cannot be done yet
+### 7.3 What needs App Store Connect
 
 - Creating the products in App Store Connect
 - Sandbox tester accounts, and TestFlight against real StoreKit
@@ -245,29 +259,39 @@ None of it changes a line of app code.
 
 Three layers, matching how the rest of the repo is tested:
 
-**Unit, against a fake `TipStoring`.** Ladder order, the empty-array contract
-(§6) renders no section, a failed verification produces no thank-you, a
-cancelled purchase leaves no state behind.
+**Unit, `TipStore` against `SKTestSession` (`TipStoreTests`).** Ladder order, IDs
+matching the `.storekit` file, unknown IDs returning empty, retry after a thrown
+load, success, repeat tips, failure, cancel, failed verification, and approvals
+arriving through the listener.
 
-**Unit, against `SKTestSession`.** The real `TipStore` against a real local
-StoreKit: purchase succeeds and the transaction is finished; a declined purchase
-finishes nothing; an interrupted purchase delivered later through
-`Transaction.updates` is finished by the listener. `SKTestSession` can force
-each of these, which is the only practical way to test the interrupted path.
+`SKTestSession` has limits here, all measured on the iOS 27 simulator:
+
+- `Product.purchase()` puts up a real "Sign in to Apple Account" alert even with
+  `disableDialogs` set, and the test hangs. Use `session.buyProduct`.
+- `buyProduct` ignores `askToBuyEnabled` and `failTransactionsEnabled`.
+- `buyProduct` and refunds never reach `Transaction.updates`.
+- `Transaction.unfinished` gives inconsistent answers between sessions, so it
+  can't prove a transaction was finished.
+- A second purchase of a consumable is refused while the first is unfinished.
+
+So `TipStore.init` takes the update sequence and the finish call as parameters.
+Tests feed the listener real transactions from the session, and count finishes
+while still really finishing. **Not covered by automated tests, so check by hand:
+the real purchase sheet, real `Transaction.updates`, and refunds through the
+listener.** Use Xcode's Transaction Manager, then the sandbox (§9).
 
 Per the standing constraint, the unit suite runs **serially** — `SKTestSession`
-manipulates process-wide StoreKit state and will race exactly as
-`StubURLProtocol` does if it is run in parallel.
+manipulates process-wide StoreKit state.
 
-**UI, against the fake only.** The section appears, a row taps through to the
-thank-you. UI tests must never touch real StoreKit; `isUITesting` guarantees the
+**UI, against the fake only.** The section is absent by default, appears with
+the launch argument, and a row taps through to the thank-you. UI tests must never touch real StoreKit; `isUITesting` guarantees the
 fake (§5.4). Two workers maximum, pre-booted, as always.
 
 ---
 
 ## 9. The switch-on checklist
 
-When the Apple Developer Program membership exists:
+The membership exists, so this is what's left:
 
 1. **Sign the Paid Applications Agreement.** Agreements, Tax, and Banking in
    App Store Connect: accept the agreement, complete the tax forms, add banking
@@ -295,7 +319,8 @@ When the Apple Developer Program membership exists:
 
 6. **Delete nothing.** No code changes. `Pondscroll.storekit` stays in the repo
    for local development, and the scheme's StoreKit Configuration setting is
-   what selects it — leave it set for Debug, unset for Release.
+   what selects it. That setting only affects running from Xcode, so it can stay
+   set: archives never use it.
 
 7. **Verify with a sandbox account** on a real device before release. The
    Simulator and `.storekit` file never exercise Apple's real purchase

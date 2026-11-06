@@ -3169,3 +3169,27 @@ App Store Connect URLs: support is
 `https://www.pickysysadmin.ca/pondscroll-a-rss-reader-for-the-apple-ecosystem/#support`,
 privacy is `https://www.pickysysadmin.ca/privacy-policy/#pondscroll`. The privacy
 section is now on the blog, and its jsDelivr mention needs to come out.
+
+### #64 — Tip jar ✅ code, products still to create (2026-11-05)
+
+Support Pondscroll section in Settings, above About: five consumable tips, prices
+from `displayPrice`, no restore, nothing locked. It renders nothing until
+`Product.products(for:)` returns something, so it's merged and invisible. Code is in
+`Features/Support/`. `docs/notes/04-tipJar.md` was corrected where building it proved
+it wrong, and §9 there is the App Store Connect checklist.
+
+`TipStore.init` takes the update sequence and the finish call as parameters, because
+`SKTestSession` can't exercise those paths. §8 of the note lists what it can't do. The
+one that costs the most time: `Product.purchase()` in a unit test puts up a real Apple
+Account alert on the simulator and hangs until killed.
+
+iPhone simulator: unit 795 passed, twice. macOS: unit 794 passed. `TipJarTests` passed
+on iPhone and iPad. The full UI suites were not run. A Release build's app bundle has
+no `.storekit` file.
+
+**Not verified:**
+- `TipJarTests` on macOS, which needs Eric present.
+- The scheme's `StoreKitConfigurationFileReference` path, written by hand. If Settings
+  shows no tip rows when run from Xcode, re-pick the file in the scheme's Run → Options.
+- The real purchase sheet and `Transaction.updates`: Transaction Manager, then sandbox.
+- The row layout on the Mac, where a `LabeledContent` inside a `Button` may look off.
