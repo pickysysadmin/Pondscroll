@@ -3192,7 +3192,9 @@ no `.storekit` file.
 **Not verified:**
 - The real purchase sheet and `Transaction.updates`: Transaction Manager, then sandbox.
   On the iPhone 17 simulator a local purchase reached the thank-you with no sheet at
-  all, and why is unexplained. The sandbox run on a device has to show one.
+  all, and why is unexplained. Installed from Xcode on Eric's iPhone and iPad, the
+  sheet does appear and the local purchase completes (2026-11-05). The sandbox run
+  still has to show it, because a local run doesn't touch Apple's real purchase system.
 - A real local purchase on the Mac. The Mac run used the fake store. Its rows draw as
   full-width bordered buttons, which reads fine.
 
