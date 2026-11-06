@@ -35,7 +35,7 @@ typealias TipPurchaseAction = @MainActor (Product) async throws -> Product.Purch
 
 @MainActor
 protocol TipStoring: AnyObject {
-    /// Empty means no section at all. See `TipSection`.
+    /// Empty means no way in at all: Settings hides the Support Pondscroll button.
     var offers: [TipOffer] { get }
     var purchasing: TipProduct? { get }
     var status: TipStatus? { get }

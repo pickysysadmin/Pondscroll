@@ -57,7 +57,7 @@
          </BuildableReference>
       </BuildableProductRunnable>
       <StoreKitConfigurationFileReference
-         identifier = "../PondscrollTests/Pondscroll.storekit">
+         identifier = "../../PondscrollTests/Pondscroll.storekit">
       </StoreKitConfigurationFileReference>
    </LaunchAction>
    <ProfileAction

@@ -16,8 +16,8 @@ update on the day the products go live. §7 is how; §6 is why that works.
 
 ## 1. What it is
 
-A **Support Pondscroll** section in Settings holding a short ladder of one-tap
-tips. Apple takes its cut, the rest covers the yearly developer fee. Nothing in
+A **Support Pondscroll** screen, reached from Settings, holding a short ladder of
+one-tap tips. Apple takes its cut, the rest covers the yearly developer fee. Nothing in
 the app is locked behind it, ever — no feature gating, no ads removed, no
 "pro" tier. If tipping ever unlocks something, this note is wrong and the
 feature has become something else.
@@ -88,13 +88,12 @@ The order of the rows is the order in `TipProduct.allCases`, not whatever order
 
 ## 4. What it looks like
 
-A `Section` in `SettingsView`, slotted **immediately above `aboutSection`**.
-That position is deliberate: `aboutSection` is documented as last on purpose
-because it is the one read-only section, and the tip rows are its natural
-neighbour — the two sections a curious person scrolls to the bottom to find.
+A **Support Pondscroll** button in Settings' About section, directly after Send
+Feedback, opening its own screen as a sheet, the way Acknowledgements does. The
+rows were first built as a section of Settings, and Eric moved them to their own
+screen on first seeing the design.
 
-Header "Support Pondscroll", and footer text close to #64's own words (every
-other section here keeps its explanation in the footer):
+The screen opens with text close to #64's own words:
 
 > Pondscroll is free and always will be. If it's useful to you, a tip helps
 > cover the yearly fee Apple charges to keep it on the store. Nothing in the
@@ -111,11 +110,11 @@ in flight shows progress, and every row is disabled until it's done.
 "The tip didn't go through." if the purchase throws or fails verification.
 Cancelling says nothing.
 
-**After a successful tip:** a quiet inline thank-you in the section, and that is
+**After a successful tip:** a quiet inline thank-you on the screen, and that is
 all. No confetti, no alert to dismiss, no receipt.
 
 **No nagging, anywhere.** No prompt after N articles read, no badge on the gear,
-no launch-count trigger, no reminder if a previous tip was declined. The section
+no launch-count trigger, no reminder if a previous tip was declined. The button
 exists for someone who went looking for it. Given how the app is positioned, a
 tip jar that chases people would cost more goodwill than the fee is worth.
 
@@ -144,14 +143,14 @@ idiom `AppEnvironment` already uses for `any CredentialStoring`,
 
 1. **Loading.** `Product.products(for:)` when Settings appears, not at launch —
    nothing should hit StoreKit on a cold start that is already doing a sync. The
-   `.task` is on the `Form`, because a section that isn't there never appears
-   and could never load itself.
+   `.task` is on the Settings `Form`, because the screen's button only exists once
+   this has found something to sell.
 2. **Purchasing.** The view passes SwiftUI's `PurchaseAction` in as a closure,
    which is Apple's recommendation for SwiftUI and places the sheet by the right
    scene. A `VerificationResult` that fails verification is discarded, not
    finished and not thanked for.
 3. **The updates listener.** A `Task` iterating `Transaction.updates`, started
-   when the store is created and **not** when the section appears. This is what
+   when the store is created and **not** when Settings appears. This is what
    catches a purchase that completed while the app was backgrounded, or one
    interrupted by an Ask-to-Buy approval that arrives days later.
 4. **Finishing.** Every verified transaction gets `finish()` called on it, from
@@ -162,10 +161,10 @@ idiom `AppEnvironment` already uses for `any CredentialStoring`,
 StoreKit 2 verifies transactions locally. There is no server, no receipt
 validation endpoint, and nothing to add to `Networking/`.
 
-### 5.3 The Settings section
+### 5.3 The screen
 
-Reads the store, renders §4. It is the only file in `Features/Settings/` that
-changes.
+`SupportView.swift` reads the store and renders §4. `SettingsView` adds the button
+and the sheet.
 
 ### 5.4 Where the store hangs
 
@@ -190,9 +189,9 @@ exist on the store.** Not an error, not a crash — an empty array. Being offlin
 can throw instead; `TipStore` treats that as no products too, and doesn't
 remember it, so the next time Settings appears tries again.
 
-So the contract is: **the section renders nothing when the product array is
-empty.** Not a placeholder, not an error message, not a greyed-out row. The
-`Section` itself is absent from the `Form`.
+So the contract is: **there is no way in when the product array is empty.** Not a
+placeholder, not an error message, not a greyed-out row. The Support Pondscroll
+button itself is absent from the `Form`.
 
 Which means the feature can be merged and shipped now, invisible in production,
 and appears on its own the day the products are approved in App Store Connect —
@@ -203,7 +202,7 @@ A compile-time flag would actively cost that property. Do not add one.
 
 The same contract covers the failure cases that will happen in production
 anyway: offline at the moment Settings opens, a storefront where the products
-are not available, a StoreKit outage. All of them render as "no section", which
+are not available, a StoreKit outage. All of them render as "no button", which
 is the right answer for all of them.
 
 ---
@@ -233,7 +232,9 @@ anything under `Pondscroll/` is added to the app target automatically, and a
 `.storekit` file has no business in a shipping bundle. Under `PondscrollTests/`
 it lands in the test bundle, where `SKTestSession(contentsOf:)` can read it. The
 repo root wouldn't work, because the sandboxed Mac test host can't read repo
-files. The scheme references the same file by path.
+files. The scheme references the same file as
+`../../PondscrollTests/Pondscroll.storekit`. That prefix was found by testing:
+`../` and `container:` both load silently and leave StoreKit with no products.
 
 ### 7.2 The IDs written now are the IDs typed in later
 
@@ -283,8 +284,8 @@ listener.** Use Xcode's Transaction Manager, then the sandbox (§9).
 Per the standing constraint, the unit suite runs **serially** — `SKTestSession`
 manipulates process-wide StoreKit state.
 
-**UI, against the fake only.** The section is absent by default, appears with
-the launch argument, and a row taps through to the thank-you. UI tests must never touch real StoreKit; `isUITesting` guarantees the
+**UI, against the fake only.** The button is absent by default, appears with
+the launch argument, and opens a screen whose row taps through to the thank-you. UI tests must never touch real StoreKit; `isUITesting` guarantees the
 fake (§5.4). Two workers maximum, pre-booted, as always.
 
 ---
@@ -311,7 +312,7 @@ The membership exists, so this is what's left:
 
 4. **Add screenshot and review notes for each product.** Every IAP is reviewed,
    and each one needs a screenshot of where it appears in the app. That is the
-   Settings section from §4. Reviewers reject IAPs whose screenshot does not
+   screen from §4. Reviewers reject IAPs whose screenshot does not
    show the purchase point.
 
 5. **Submit them with a build.** The first submission of an IAP must accompany
@@ -330,8 +331,8 @@ The membership exists, so this is what's left:
 
 ## 10. Gotchas worth knowing before starting
 
-**The listener must outlive the view.** Starting `Transaction.updates` when the
-Settings section appears means an interrupted purchase is only ever collected if
+**The listener must outlive the view.** Starting `Transaction.updates` when
+Settings appears means an interrupted purchase is only ever collected if
 the user happens to reopen Settings. Start it with the store, at launch.
 
 **Do not offer a restore.** Consumables cannot be restored, Apple requires that
@@ -349,7 +350,7 @@ usual schedule. Worth a note to whoever does the taxes before the first payout,
 not after.
 
 **macOS is a real target here.** `SUPPORTED_PLATFORMS` includes `macosx`, and
-Settings is the `Settings` scene on ⌘, rather than a sheet. The section has to
+Settings is the `Settings` scene on ⌘, rather than a sheet. The screen has to
 be checked in both, and the purchase sheet looks quite different on the Mac.
 
 ---
@@ -372,5 +373,5 @@ slow trickle, not a lump sum.
 ## 12. If the answer is "never pay Apple"
 
 The feature stays invisible forever and costs nothing — that is the §6 contract
-doing its job. The code compiles, ships, and renders no section, exactly as it
+doing its job. The code compiles, ships, and shows no button, exactly as it
 would offline. Nothing has to be removed, and this note stays accurate.

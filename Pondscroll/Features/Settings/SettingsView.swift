@@ -25,6 +25,7 @@ struct SettingsView: View {
     @State private var serviceErrors: [FullTextService: String] = [:]
     @State private var isShowingAccount = false
     @State private var isShowingAcknowledgements = false
+    @State private var isShowingSupport = false
     /// Deleting the cache is not undoable, so it goes through an alert that
     /// names what goes.
     @State private var isConfirmingRemoval = false
@@ -63,18 +64,22 @@ struct SettingsView: View {
             servicesSection
             aiSection($settings)
             cloudSection($settings)
-            TipSection(store: environment.tips)
             aboutSection
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .accessibilityIdentifier("settings.root")
+        // Here rather than on the support screen, because its button only exists
+        // once this has found something to sell.
         .task { await environment.tips.loadOffers() }
         .sheet(isPresented: $isShowingAccount) {
             AccountView()
         }
         .sheet(isPresented: $isShowingAcknowledgements) {
             AcknowledgementsView()
+        }
+        .sheet(isPresented: $isShowingSupport) {
+            SupportView(store: environment.tips)
         }
         .alert("Remove this account?", isPresented: $isConfirmingRemoval) {
             Button("Remove Account", role: .destructive) {
@@ -625,6 +630,13 @@ struct SettingsView: View {
                 LabeledContent("Send Feedback", value: AppContact.email)
             }
             .accessibilityIdentifier("settings.about.feedback")
+            // No products means no button: that's what keeps the tip jar
+            // invisible until the products are live, offline, and in a storefront
+            // that doesn't sell them.
+            if !environment.tips.offers.isEmpty {
+                Button("Support Pondscroll") { isShowingSupport = true }
+                    .accessibilityIdentifier("settings.about.support")
+            }
             Link("Website", destination: AppContact.website)
                 .accessibilityIdentifier("settings.about.website")
             Link("Privacy Policy", destination: AppContact.privacyPolicy)

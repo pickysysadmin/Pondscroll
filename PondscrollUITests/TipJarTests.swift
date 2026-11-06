@@ -5,7 +5,7 @@
 
 import XCTest
 
-/// The tip section in Settings, always against `FakeTipStore`. UI tests never
+/// The support screen, always against `FakeTipStore`. UI tests never
 /// reach StoreKit, so the purchase sheet itself isn't covered here.
 nonisolated final class TipJarTests: XCTestCase {
 
@@ -14,26 +14,35 @@ nonisolated final class TipJarTests: XCTestCase {
     }
 
     @MainActor
-    func testSectionIsAbsentWithNoOffers() throws {
+    func testButtonIsAbsentWithNoOffers() throws {
         let app = UITest.launch()
         XCTAssertTrue(UITest.openSettings(in: app))
 
-        // About sits directly below the section, so getting there has scrolled
-        // past wherever the section would be.
-        XCTAssertTrue(UITest.scrollTo("settings.about.version", in: app))
-        XCTAssertFalse(UITest.element("settings.tip.small", in: app).exists)
+        // A row in the same section, further down than the button would be.
+        XCTAssertTrue(UITest.scrollTo("settings.about.acknowledgements", in: app))
+        XCTAssertTrue(UITest.element("settings.about.feedback", in: app).exists)
+        XCTAssertFalse(UITest.element("settings.about.support", in: app).exists)
     }
 
     @MainActor
-    func testRowTapsThroughToTheThankYou() throws {
+    func testButtonOpensTheScreenAndARowReachesTheThankYou() throws {
         let app = UITest.launch(extra: [UITest.tipOffers])
         XCTAssertTrue(UITest.openSettings(in: app))
 
-        XCTAssertTrue(UITest.scrollTo("settings.tip.yearly", in: app))
-        XCTAssertFalse(UITest.element("settings.tip.status", in: app).exists)
+        XCTAssertTrue(UITest.scrollTo("settings.about.support", in: app))
+        UITest.element("settings.about.support", in: app).tapOrClick()
 
-        UITest.element("settings.tip.yearly", in: app).tapOrClick()
+        let row = UITest.element("support.tip.small", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "The support screen did not open")
+        XCTAssertFalse(UITest.element("support.status", in: app).exists)
 
-        XCTAssertTrue(UITest.scrollTo("settings.tip.status", in: app))
+        row.tapOrClick()
+        XCTAssertTrue(UITest.element("support.status", in: app).waitForExistence(timeout: 10))
+
+        UITest.element("support.done", in: app).tapOrClick()
+        XCTAssertTrue(
+            UITest.element("settings.about.support", in: app).waitForExistence(timeout: 10),
+            "Done did not return to Settings"
+        )
     }
 }

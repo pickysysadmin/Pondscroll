@@ -1,43 +1,51 @@
 //
-//  TipSection.swift
+//  SupportView.swift
 //  Pondscroll
 //
 
 import StoreKit
 import SwiftUI
 
-/// The Support Pondscroll section of Settings.
-///
-/// **No offers, no section.** Not a placeholder or a greyed-out row. That covers
-/// products that aren't live yet, being offline, and a storefront that doesn't
-/// sell them. It's also why loading hangs off the `Form` in `SettingsView`: a
-/// section that isn't there would never appear, so it could never load itself.
+/// The tip ladder, opened from the Support Pondscroll button in Settings.
 ///
 /// There's deliberately no Restore button (Apple doesn't allow one for
 /// consumables) and nothing here is ever promoted outside Settings.
-struct TipSection: View {
+struct SupportView: View {
 
     let store: any TipStoring
 
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.purchase) private var purchase
 
     var body: some View {
-        if !store.offers.isEmpty {
-            Section {
-                ForEach(store.offers) { offer in
-                    row(for: offer)
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Pondscroll is free and always will be. If it's useful to you, a tip helps cover the yearly fee Apple charges to keep it on the store. Nothing in the app is locked behind it.")
                 }
-                if let message = statusMessage {
-                    Text(message)
-                        .foregroundStyle(Palette.secondaryText)
-                        .accessibilityIdentifier("settings.tip.status")
+                Section {
+                    ForEach(store.offers) { offer in
+                        row(for: offer)
+                    }
+                    if let message = statusMessage {
+                        Text(message)
+                            .foregroundStyle(Palette.secondaryText)
+                            .accessibilityIdentifier("support.status")
+                    }
                 }
-            } header: {
-                Text("Support Pondscroll")
-            } footer: {
-                Text("Pondscroll is free and always will be. If it's useful to you, a tip helps cover the yearly fee Apple charges to keep it on the store. Nothing in the app is locked behind it.")
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Support Pondscroll")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("support.done")
+                }
             }
         }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 420)
+        #endif
     }
 
     private func row(for offer: TipOffer) -> some View {
@@ -58,7 +66,7 @@ struct TipSection: View {
         // All of them, not just this one: a second sheet on top of the first
         // would only ever be a mistake.
         .disabled(store.purchasing != nil)
-        .accessibilityIdentifier("settings.tip.\(offer.product)")
+        .accessibilityIdentifier("support.tip.\(offer.product)")
     }
 
     private var statusMessage: String? {
