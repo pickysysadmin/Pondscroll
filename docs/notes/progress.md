@@ -3185,11 +3185,13 @@ one that costs the most time: `Product.purchase()` in a unit test puts up a real
 Account alert on the simulator and hangs until killed.
 
 iPhone simulator: unit 795 passed, twice. macOS: unit 794 passed. `TipJarTests` passed
-on iPhone and iPad. Running from Xcode on the simulator, StoreKit returned all five
+on iPhone, iPad and macOS. Running from Xcode on the simulator, StoreKit returned all five
 products from `Pondscroll.storekit`. The full UI suites were not run. A Release build's app bundle has
 no `.storekit` file.
 
 **Not verified:**
-- `TipJarTests` on macOS, which needs Eric present.
 - The real purchase sheet and `Transaction.updates`: Transaction Manager, then sandbox.
-- The row layout on the Mac, where a `LabeledContent` inside a `Button` may look off.
+  On the iPhone 17 simulator a local purchase reached the thank-you with no sheet at
+  all, and why is unexplained. The sandbox run on a device has to show one.
+- A real local purchase on the Mac. The Mac run used the fake store. Its rows draw as
+  full-width bordered buttons, which reads fine.
