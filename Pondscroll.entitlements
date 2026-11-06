@@ -1,31 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Not referenced by any build configuration, deliberately.
+  iCloud sync, issue #63. Referenced by CODE_SIGN_ENTITLEMENTS on the app target,
+  which also sets PONDSCROLL_ICLOUD. Set both or neither: see
+  docs/notes/03-iCloudImplementation.md.
 
-  Chunk 7 added it, wired CODE_SIGN_ENTITLEMENTS to it, and backed that out
-  again: automatic signing refuses it with "Personal development teams,
-  including 'Eric Schewe', do not support the iCloud capability." Team
-  8WB2PKB5YF is a free personal team, and iCloud is a paid-programme
-  capability, so it could not be provisioned then. The team has since joined
-  the paid programme, so that no longer blocks it (#63 tracks the work).
-
-  The mirror is already in the app — CloudSettingsStore.swift, the toggle, and
-  its unit tests. Without the entitlement `UbiquitousKeyValueStore.isAvailable`
-  answers false at compile time and the toggle reports itself unavailable rather
-  than pretending to sync.
-
-  The whole change is two build settings in both app build
-  configurations: point CODE_SIGN_ENTITLEMENTS at this file, and add
-  PONDSCROLL_ICLOUD to SWIFT_ACTIVE_COMPILATION_CONDITIONS. Nothing in Swift
-  changes. Full account in docs/notes/03-iCloudImplementation.md.
-
-  Settings only. Credentials go to the Keychain via CredentialStore and have no
-  path to key-value storage.
+  The key-value store carries settings. The keychain group is what iCloud
+  Keychain items live in, which is how the account and API keys sync. macOS
+  needs it named for the data protection keychain.
 -->
 <plist version="1.0">
 <dict>
 	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
 	<string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(CFBundleIdentifier)</string>
+	</array>
 </dict>
 </plist>

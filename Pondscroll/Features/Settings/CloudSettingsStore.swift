@@ -121,10 +121,14 @@ nonisolated protocol CloudSettingsSyncing: AnyObject, Sendable {
 
 /// The store every setting actually goes through.
 ///
-/// Local always, iCloud as well when the toggle is on. Reads prefer iCloud when
-/// it has the key, which is what makes another device's change visible; the
-/// local copy is still written on every read-back so a launch with iCloud
-/// unreachable has the last known value.
+/// Local always, iCloud as well when the toggle is on and the key is on the
+/// synced list. Reads prefer iCloud when it has the key, which is what makes
+/// another device's change visible; the local copy is still written on every
+/// read-back so a launch with iCloud unreachable has the last known value.
+///
+/// **`syncedKeys` is the gate.** Every setting goes through this store, but only
+/// the listed ones reach iCloud. The rest, such as font sizes, stay on the device
+/// so each screen can be set up on its own.
 ///
 /// **Only `AppSettings.Key` values pass through here.** Credentials go to the
 /// Keychain through `CredentialStore` and have no path to this type — nothing in
@@ -136,16 +140,26 @@ nonisolated final class CloudBackedSettingsStore: SettingsStoring, CloudSettings
     private let local: any SettingsStoring
     private let cloud: any SettingsStoring
     private let cloudKeys: any KeyValueStoring
+    private let syncedKeys: Set<String>
     private let lock = NSLock()
     private var enabled: Bool
 
-    init(local: any SettingsStoring, cloud store: any KeyValueStoring) {
+    init(
+        local: any SettingsStoring,
+        cloud store: any KeyValueStoring,
+        syncedKeys: Set<String> = Set(AppSettings.Key.synced)
+    ) {
         self.local = local
         self.cloud = KeyValueSettingsStore(store: store)
         self.cloudKeys = store
+        self.syncedKeys = syncedKeys
         // The toggle's own state is device-local, so it is read from — and
         // written to — the local store only.
         self.enabled = local.bool(forKey: Self.enabledKey) ?? false
+    }
+
+    private func mirrors(_ key: String) -> Bool {
+        isCloudEnabled && syncedKeys.contains(key)
     }
 
     var isCloudEnabled: Bool {
@@ -162,35 +176,35 @@ nonisolated final class CloudBackedSettingsStore: SettingsStoring, CloudSettings
     }
 
     func double(forKey key: String) -> Double? {
-        isCloudEnabled ? cloud.double(forKey: key) ?? local.double(forKey: key)
-                       : local.double(forKey: key)
+        mirrors(key) ? cloud.double(forKey: key) ?? local.double(forKey: key)
+                     : local.double(forKey: key)
     }
 
     func string(forKey key: String) -> String? {
-        isCloudEnabled ? cloud.string(forKey: key) ?? local.string(forKey: key)
-                       : local.string(forKey: key)
+        mirrors(key) ? cloud.string(forKey: key) ?? local.string(forKey: key)
+                     : local.string(forKey: key)
     }
 
     func bool(forKey key: String) -> Bool? {
-        isCloudEnabled ? cloud.bool(forKey: key) ?? local.bool(forKey: key)
-                       : local.bool(forKey: key)
+        mirrors(key) ? cloud.bool(forKey: key) ?? local.bool(forKey: key)
+                     : local.bool(forKey: key)
     }
 
     func setDouble(_ value: Double?, forKey key: String) {
         local.setDouble(value, forKey: key)
-        guard isCloudEnabled else { return }
+        guard mirrors(key) else { return }
         cloud.setDouble(value, forKey: key)
     }
 
     func setString(_ value: String?, forKey key: String) {
         local.setString(value, forKey: key)
-        guard isCloudEnabled else { return }
+        guard mirrors(key) else { return }
         cloud.setString(value, forKey: key)
     }
 
     func setBool(_ value: Bool?, forKey key: String) {
         local.setBool(value, forKey: key)
-        guard isCloudEnabled else { return }
+        guard mirrors(key) else { return }
         cloud.setBool(value, forKey: key)
     }
 }

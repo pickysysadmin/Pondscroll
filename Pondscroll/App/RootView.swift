@@ -182,7 +182,11 @@ struct RootView: View {
         // why it waits for this rather than for the preference to clear.
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
-            Task { await environment.catchUpOnDeferredWork() }
+            Task {
+                // First, so anything caught up on runs against the right account.
+                await environment.reconcileCloudAccount()
+                await environment.catchUpOnDeferredWork()
+            }
         }
         .sheet(item: $sheet) { sheet in
             Group {
@@ -211,9 +215,10 @@ struct RootView: View {
             // on has to be looked up in it.
             await restoreSession()
             environment.beginObservingCloudSettings()
-            // After the observer, not before: on a device that has just adopted
-            // another one's settings, this is what puts the icon it chose on the
-            // home screen. A no-op when the icon is already the one stored.
+            // Before the check below, so an account that arrived or left while
+            // the app was closed decides what comes up.
+            await environment.reconcileCloudAccount()
+            // A no-op when the icon is already the one stored.
             environment.applyAppIcon()
             guard !environment.isUITesting else { return }
             if environment.needsAccount {

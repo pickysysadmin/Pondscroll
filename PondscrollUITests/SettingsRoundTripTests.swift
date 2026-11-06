@@ -154,15 +154,10 @@ nonisolated final class SettingsRoundTripTests: XCTestCase {
 
     /// The iCloud toggle reports itself unavailable, honestly.
     ///
-    /// `CloudBackedSettingsStore` is written and unit-tested, but
-    /// `com.apple.developer.ubiquity-kvstore-identifier` fails signing on a
-    /// personal development team, so `Pondscroll.entitlements` sits in the repo
-    /// unreferenced and there is no iCloud container to mirror to. The
-    /// cross-device check the plan asks for stays owed; what *is* testable is
-    /// that the toggle doesn't pretend. A UI-test launch is additionally denied
-    /// the ubiquitous store outright, so this would be disabled here even on a
-    /// paid team — which is why the assertion is on the disabled state alone
-    /// and not on why.
+    /// A UI-test launch is denied the ubiquitous store outright, so a test can
+    /// never write the developer's real iCloud account. That leaves the toggle
+    /// disabled here, on any build. The cross-device checks are manual:
+    /// `docs/notes/03-iCloudImplementation.md` §6.
     @MainActor
     func testCloudToggleIsDisabledAndOff() {
         let app = UITest.launch(UITest.seeded)

@@ -80,8 +80,8 @@ nonisolated struct UserDefaultsSettingsStore: SettingsStoring, @unchecked Sendab
 /// Deliberately **not** something the reader reads. `ReaderDocument`'s CSS
 /// follows `\.colorScheme` from the SwiftUI environment, so applying this is one
 /// `preferredColorScheme` at the root and the web view follows with no
-/// reader-side change. It is stored here because it is a persisted, iCloud-mirrored
-/// user setting and there is exactly one settings object; nothing in
+/// reader-side change. It is stored here because it is a persisted user setting
+/// and there is exactly one settings object; nothing in
 /// `ReaderTypography` or `ReaderDocument` ever sees it.
 nonisolated enum AppTheme: String, CaseIterable, Identifiable, Sendable {
     case automatic
@@ -116,8 +116,7 @@ nonisolated enum AppTheme: String, CaseIterable, Identifiable, Sendable {
 /// it is both the default here and the case that maps to *no* alternate: iOS
 /// spells "use the primary icon" as a nil name, not as a name of its own.
 ///
-/// Stored as an intent rather than read back from the system on demand, because
-/// the system's answer is per-device and this setting mirrors through iCloud.
+/// Stored as an intent rather than read back from the system on demand.
 /// `AppIconChanger` is what reconciles the two, and it is the only thing that
 /// touches UIKit — this enum stays as testable as `AppTheme`.
 /// **Case order is the on-screen order**, and it is Light before Dark to match
@@ -255,7 +254,7 @@ nonisolated struct FullTextServiceSetting: Equatable, Sendable {
 ///
 /// **Credentials are not here and must never be.** They go to the Keychain via
 /// `CredentialStore`, which has no reference to `SettingsStoring` in either
-/// direction — the iCloud mirror below writes exactly the keys listed in `Key`.
+/// direction — the iCloud mirror below writes exactly the keys in `Key.synced`.
 @MainActor
 @Observable
 final class AppSettings {
@@ -304,19 +303,20 @@ final class AppSettings {
             "ca.pickysysadmin.Pondscroll.service.\(service.rawValue).enabled"
         }
 
-        /// Everything the iCloud mirror carries. The account is absent by
-        /// construction: it isn't a settings key at all.
+        /// Everything the iCloud key-value store carries: what makes a second
+        /// device easier to set up and doesn't depend on its screen. Issue #63
+        /// has the reasoning. Everything else stays on the device, including
+        /// fonts, theme, icon, progress placement and retention.
+        ///
+        /// The account and API keys are absent by construction. They aren't
+        /// settings keys at all, and sync through iCloud Keychain instead.
         static var synced: [String] {
-            [fontSize, fontFamily, listFontSize, listFontFamily,
-             theme, appIcon, retentionDays, wordsPerMinute, progressPlacement,
-             aiSystemPrompt, defaultSource]
+            [wordsPerMinute, aiSystemPrompt, defaultSource]
                 + FullTextService.allCases.flatMap { [serviceURL($0), serviceEnabled($0)] }
         }
 
-        /// Keys a removed service left behind. Spelled out rather than derived,
-        /// because the case they came from no longer exists — and they have to
-        /// be cleared rather than ignored: an untouched value in the iCloud
-        /// mirror outlives every device that wrote it.
+        /// Keys a removed service left behind on this device. Spelled out rather
+        /// than derived, because the case they came from no longer exists.
         static let legacy = [
             "ca.pickysysadmin.Pondscroll.service.readabilityJS.url",
             "ca.pickysysadmin.Pondscroll.service.readabilityJS.enabled",
@@ -428,8 +428,8 @@ final class AppSettings {
     /// backfills read articles — one window, not two. See `RetentionPolicy`.
     ///
     /// Stored as its day count under the same key it has always used, so an
-    /// install that predates the picker keeps its value and the iCloud mirror
-    /// needs no migration. `always` rides along as `-1`.
+    /// install that predates the picker keeps its value. `always` rides along as
+    /// `-1`. Per device, because an iPhone and a Mac have very different room.
     ///
     /// **Changing this deletes nothing on its own.** `AppEnvironment` hands the
     /// new value to `CachePruner`, which applies it at the next prune — the one
@@ -466,11 +466,8 @@ final class AppSettings {
 
     var isWordsPerMinuteDefault: Bool { wordsPerMinute == ReadingSpeed.default }
 
-    /// Where the reader's progress meter is drawn, or that it isn't.
-    ///
-    /// Mirrored for the reason the rate above is: this is a preference about how
-    /// someone reads, and it should follow them to the next device rather than
-    /// be set again on each one.
+    /// Where the reader's progress meter is drawn, or that it isn't. Per device,
+    /// because the right place depends on the layout it is drawn in.
     var progressPlacement: ReadingProgressPlacement = .default {
         didSet {
             storage.setString(progressPlacement.rawValue, forKey: Key.progressPlacement)
@@ -521,13 +518,17 @@ final class AppSettings {
     /// Returns a message to show inline, or nil on success. An empty string
     /// clears the service and switches it off, because a service with no URL
     /// can't be called.
+    ///
+    /// **Cleared by storing empty values, not by removing the keys.** A read
+    /// falls back to the local copy when iCloud has no value, so a removed key
+    /// would leave every other device holding the old address.
     @discardableResult
     func setServiceURL(_ input: String, for service: FullTextService) -> String? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             services[service] = FullTextServiceSetting()
-            storage.setString(nil, forKey: Key.serviceURL(service))
-            storage.setBool(nil, forKey: Key.serviceEnabled(service))
+            storage.setString("", forKey: Key.serviceURL(service))
+            storage.setBool(false, forKey: Key.serviceEnabled(service))
             return nil
         }
 
@@ -580,38 +581,21 @@ final class AppSettings {
     /// True when the app has an iCloud mirror to offer at all.
     var isCloudSyncAvailable: Bool { cloud != nil }
 
+    /// Bumped each time values are re-read from storage, so a screen holding a
+    /// draft of one, as Settings does, knows to look again.
+    private(set) var reloadGeneration = 0
+
+    /// Publishes only what someone actually chose. A new device can turn sync on
+    /// before iCloud has delivered anything, so it finds nothing up there, and
+    /// seeding its defaults would overwrite the choices another device made.
     private func publishUnsyncedValues() {
         guard let cloud else { return }
-        if !cloud.cloudHasValue(forKey: Key.fontSize) {
-            storage.setDouble(fontSize, forKey: Key.fontSize)
-        }
-        if !cloud.cloudHasValue(forKey: Key.fontFamily) {
-            storage.setString(fontFamily.rawValue, forKey: Key.fontFamily)
-        }
-        if !cloud.cloudHasValue(forKey: Key.listFontSize) {
-            storage.setDouble(listFontSize, forKey: Key.listFontSize)
-        }
-        if !cloud.cloudHasValue(forKey: Key.listFontFamily) {
-            storage.setString(listFontFamily.rawValue, forKey: Key.listFontFamily)
-        }
-        if !cloud.cloudHasValue(forKey: Key.theme) {
-            storage.setString(theme.rawValue, forKey: Key.theme)
-        }
-        if !cloud.cloudHasValue(forKey: Key.appIcon) {
-            storage.setString(appIcon.rawValue, forKey: Key.appIcon)
-        }
-        if !cloud.cloudHasValue(forKey: Key.retentionDays) {
-            storage.setDouble(Double(retentionPolicy.rawValue), forKey: Key.retentionDays)
-        }
-        if !cloud.cloudHasValue(forKey: Key.wordsPerMinute) {
+        if !cloud.cloudHasValue(forKey: Key.wordsPerMinute), !isWordsPerMinuteDefault {
             storage.setDouble(Double(wordsPerMinute), forKey: Key.wordsPerMinute)
         }
-        if !cloud.cloudHasValue(forKey: Key.aiSystemPrompt) {
+        if !cloud.cloudHasValue(forKey: Key.aiSystemPrompt), !isAISystemPromptDefault {
             storage.setString(aiSystemPrompt, forKey: Key.aiSystemPrompt)
         }
-        // Only a chosen default is worth publishing: `.local` is what every
-        // device already assumes, so seeding it would overwrite nothing useful
-        // and could beat a real choice made elsewhere to the mirror.
         if !cloud.cloudHasValue(forKey: Key.defaultSource), defaultExtractionSource != .local {
             storage.setString(defaultExtractionSource.id, forKey: Key.defaultSource)
         }
@@ -638,8 +622,8 @@ final class AppSettings {
         clearLegacyKeys()
     }
 
-    /// Drops the keys of services this build no longer has, locally and — when
-    /// the mirror is on — from iCloud too.
+    /// Drops the keys of services this build no longer has. They never reached
+    /// iCloud, so only this device needs cleaning.
     ///
     /// Runs on every launch rather than behind a version stamp: it writes only
     /// when a value is actually there, so a device that has already been
@@ -661,6 +645,7 @@ final class AppSettings {
     /// unreachable.
     func reloadFromStorage() {
         load()
+        reloadGeneration += 1
     }
 
     private func load() {

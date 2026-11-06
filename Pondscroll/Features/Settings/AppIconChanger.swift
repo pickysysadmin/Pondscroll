@@ -34,8 +34,8 @@ enum AppIconChanger {
     }
 
     /// What the system is showing right now, which is not necessarily what the
-    /// setting says: iCloud can hand down a choice made on another device, and a
-    /// Mac can make one it never applied.
+    /// setting says: a restored device starts on the primary icon, and a Mac has
+    /// no alternate to apply.
     static var current: AppIcon {
         #if os(iOS)
         AppIcon(alternateIconName: UIApplication.shared.alternateIconName)

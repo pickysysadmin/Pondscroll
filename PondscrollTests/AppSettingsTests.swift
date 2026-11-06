@@ -201,10 +201,10 @@ struct AppSettingsTests {
         #expect(relaunched.isListTypographyDefault)
     }
 
-    @Test("Pane 2's keys are mirrored to iCloud")
-    func listKeysAreSynced() {
-        #expect(AppSettings.Key.synced.contains(AppSettings.Key.listFontSize))
-        #expect(AppSettings.Key.synced.contains(AppSettings.Key.listFontFamily))
+    @Test("Pane 2's keys stay on the device, because they depend on the screen")
+    func listKeysStayLocal() {
+        #expect(!AppSettings.Key.synced.contains(AppSettings.Key.listFontSize))
+        #expect(!AppSettings.Key.synced.contains(AppSettings.Key.listFontFamily))
     }
 
     // MARK: - Appearance
@@ -289,9 +289,9 @@ struct AppSettingsTests {
         #expect(AppSettings(storage: InMemorySettingsStore()).appIcon == .dark)
     }
 
-    @Test("The app icon choice is mirrored to iCloud")
-    func appIconKeyIsSynced() {
-        #expect(AppSettings.Key.synced.contains(AppSettings.Key.appIcon))
+    @Test("The app icon choice stays on the device")
+    func appIconKeyStaysLocal() {
+        #expect(!AppSettings.Key.synced.contains(AppSettings.Key.appIcon))
     }
 
     #if os(iOS)
@@ -476,9 +476,9 @@ struct AppSettingsTests {
         #expect(AppSettings(storage: storage).progressPlacement == .top)
     }
 
-    @Test("Where the meter goes follows the person, so it is mirrored")
-    func progressPlacementIsSynced() {
-        #expect(AppSettings.Key.synced.contains(AppSettings.Key.progressPlacement))
+    @Test("Where the meter goes depends on the layout, so it stays on the device")
+    func progressPlacementStaysLocal() {
+        #expect(!AppSettings.Key.synced.contains(AppSettings.Key.progressPlacement))
     }
 
     // MARK: - Supplemental services

@@ -1,302 +1,167 @@
-# iCloud Settings Sync — State, Decisions, and the Switch-On Checklist
+# iCloud Sync: State, Decisions, and Checks
 
-**Status as of 2026-08-06:** written, unit-tested, shipped in the binary, and
-switched off at compile time. No iCloud entitlement, no iCloud container, no
-cross-device sync. Nothing is broken; it is waiting on a paid Apple Developer
-Program membership.
-
-This note exists so that day is a checklist and not an archaeology dig.
+**Status as of 2026-11-05:** switched on for the app target and unit-tested
+against fakes. Signed iOS builds provision correctly. The two-device checks in §6
+are still owed, and the Mac can't sign until it is registered on the paid team.
+Issue #63 has the decisions.
 
 ---
 
-## 1. What "iCloud sync" means here, exactly
+## 1. What syncs
 
-**Settings only.** Appearance, cache retention, full-text service configuration,
-and the AI system prompt mirror between devices through
-`NSUbiquitousKeyValueStore` — Apple's key-value store, not CloudKit, not
-SwiftData sync.
+Sync is opt-in per device, through one toggle. It exists to make a second device
+easy to set up, while each device keeps whatever depends on its screen.
 
-**Not synced, by construction:**
+**iCloud Keychain** (`KeychainScope.iCloud`), end-to-end encrypted:
 
-- **Articles and read state.** The FreshRSS instance is the source of truth
-  (see `01-startingPlace.md`); syncing the local cache through iCloud would give
-  two sources of truth and no rule for reconciling them. The article cache is
-  disposable — prune it, resync it.
-- **Credentials.** The server password lives in the Keychain via
-  `CredentialStore`. There is no code path from `Networking/` to
-  `SettingsStoring` at all, which is deliberate and asserted by a test (see
-  §5). Service API keys go through `ServiceKeyStore`, also Keychain.
-- **The "sync settings with iCloud" toggle itself.** Device-local on purpose. A
-  toggle that could switch itself on from another device would be
-  unturnoffable.
+- The FreshRSS account: server, username and API password, as one item so they
+  can't disagree.
+- The FiveFilters API key, with the host it is pinned to.
 
-The exact key list is `AppSettings.Key.synced` in
-`Pondscroll/Features/Settings/AppSettings.swift`. Every key is namespaced
-`ca.pickysysadmin.Pondscroll.*`:
+**iCloud key-value store** (`AppSettings.Key.synced` is the exact list):
 
-| Key | What |
+- FiveFilters and Mercury server addresses and on/off states
+- The default full-text source
+- The summarization prompt
+- Words per minute
+
+**Stays on each device:** reader and list fonts, app and icon theme, progress
+indicator placement, Keep Read Items, the toggle itself, and the reading position.
+
+**Not synced at all:** articles and read state. FreshRSS is the source of truth
+for those.
+
+Secrets never go in the key-value store, which isn't end-to-end encrypted.
+
+---
+
+## 2. How it behaves
+
+**Every device keeps its own copy.** Writes go to the local store and, with the
+toggle on, to iCloud as well. Reads prefer iCloud while the toggle is on. So
+turning the toggle off writes nothing, and a device that loses iCloud stays signed
+in with the last values it knew.
+
+**A new device** can't reach Settings, because the sign-in sheet can't be
+dismissed. The sheet has its own toggle, and polls every 5 seconds while waiting,
+because Keychain items arrive with no notification. `AppEnvironment.needsAccount`
+going false dismisses it.
+
+**`AppEnvironment.reconcileCloudAccount()`** follows other devices, at launch, on
+returning to the foreground, and from that polling loop:
+
+| iCloud Keychain holds | What this device does |
 |---|---|
-| `reader.fontSize`, `reader.fontFamily` | Pane 4 typography |
-| `list.fontSize`, `list.fontFamily` | Pane 2 typography |
-| `appearance.theme` | Light/dark/system |
-| `cache.retentionDays` | Prune threshold |
-| `ai.systemPrompt` | Summarizer system prompt |
-| `service.defaultSource` | Default extraction source |
-| `service.<name>.url`, `service.<name>.enabled` | Per-service full-text config |
+| The same account | Nothing |
+| The same account, new password | Adopts it and keeps the cache |
+| A different account | Pushes unsent changes, deletes the cache, switches |
+| Nothing | Pushes unsent changes, signs out, deletes the cache |
+| A read error | Nothing. A locked device must not sign anyone out |
 
-`AppSettings.Key.legacy` holds keys from a removed service. They are cleared
-rather than ignored, because **an untouched value in the iCloud mirror outlives
-every device that wrote it** — there is no other garbage collector. If a setting
-is ever removed, add its key to `legacy` in the same change.
+**Nothing in iCloud Keychain means the account was removed.** Turning sync on
+always leaves an item there, and reads come from the device's own copy of the
+keychain, so an item can't simply be late. Turning off iCloud Keychain in system
+settings and choosing to delete its items looks the same, and also signs the
+device out.
 
----
+**Remove Account with sync on removes it everywhere**, and the confirmation says
+so. Leaving it for the other devices would leave the API password in iCloud after
+the user "removed" it. Other devices try to send unsent read state first, but an
+offline device loses it, which the confirmation also says.
 
-## 2. Why it is off
+**Turning sync on with a different account in iCloud asks** which to keep
+(`AccountConflict`), and sync stays off until it is answered. A same-account
+password difference doesn't ask: iCloud wins.
 
-Team `8WB2PKB5YF` is a **free personal development team**. iCloud is a
-paid-programme capability. Automatic signing rejects the entitlement outright:
+**First-enable merge:** a value is published only if iCloud has none *and* someone
+chose it. A new device can turn sync on before iCloud has delivered anything, and
+publishing its defaults would overwrite another device's choices.
 
-```
-Personal development teams, including 'Eric Schewe', do not support
-the iCloud capability.
-```
+**Clearing a service stores empty values rather than removing the keys.** Reads
+fall back to the local copy when iCloud has nothing, so removing them would leave
+other devices holding the old address.
 
-This is a provisioning limit, not a code problem. Nothing in Swift needs to
-change to turn it on.
-
----
-
-## 3. How "off" is implemented
-
-Three pieces, all of which have to move together.
-
-### 3.1 The entitlements file exists but is unreferenced
-
-`Pondscroll.entitlements` sits at the repo root with the right contents:
-
-```xml
-<key>com.apple.developer.ubiquity-kvstore-identifier</key>
-<string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>
-```
-
-No build configuration sets `CODE_SIGN_ENTITLEMENTS` to it. Chunk 7 wired it,
-hit the signing error above, and backed it out — keeping the file so the content
-is not re-derived later. The file's own XML comment is a short version of this
-note.
-
-### 3.2 A compile-time flag, `PONDSCROLL_ICLOUD`
-
-`UbiquitousKeyValueStore.isAvailable` in
-`Pondscroll/Features/Settings/CloudSettingsStore.swift`:
-
-```swift
-static var isAvailable: Bool {
-    #if PONDSCROLL_ICLOUD
-    UbiquitousKeyValueStore().synchronize()
-    #else
-    false
-    #endif
-}
-```
-
-The flag is **not set in any build configuration today**. Its absence is the
-intended state, which is why there is no pbxproj change to find.
-
-**Why a flag and not a runtime probe:** nothing readable at runtime reliably
-reports whether the running binary was signed with a given entitlement, so the
-build has to say so. That matters because the previous implementation *did*
-probe — it called `synchronize()` unconditionally and read the `false` as "no
-iCloud here". Correct answer, but merely touching
-`NSUbiquitousKeyValueStore.default` without the entitlement makes the KVS daemon
-log on every single launch:
-
-```
-Unable to find entitlement for KVS store
-  Subsystem: com.apple.kvs | Category: Connection | Type: Error
-
-BUG IN CLIENT OF KVS: Trying to initialize NSUbiquitousKeyValueStore without a
-store identifier. Please specify your store identifier in the
-'com.apple.developer.ubiquity-kvstore-identifier' entitlement.
-  Subsystem: com.apple.kvs | Category: Connection | Type: Fault
-```
-
-That was [issue #17](https://git.pickysysadmin.ca) — a debugger full of
-complaints about a feature deliberately left off. Guarding on the flag means the
-store is never constructed on an unentitled build, so the daemon has nothing to
-complain about.
-
-The runtime probe is **not gone**, only moved behind the flag. On an entitled
-build `synchronize()` still answers the second question — *is an iCloud account
-actually signed in on this device?* — and a `false` there still disables the
-toggle honestly.
-
-### 3.3 The environment declines to build a store
-
-`AppEnvironment.init` (`Pondscroll/App/AppEnvironment.swift`):
-
-```swift
-self.cloudSettings = cloudSettings
-    ?? ((uiTesting || Self.isHostingTests || !UbiquitousKeyValueStore.isAvailable)
-        ? nil : UbiquitousKeyValueStore())
-```
-
-Three separate reasons to end up with no mirror:
-
-- **`uiTesting` / `isHostingTests`** — the real ubiquitous store is a process
-  singleton wired to the app's iCloud container, so a test run that wrote it
-  would write *the developer's actual iCloud account*. Tests never get one.
-  **This stays true on a paid team** and is not something to remove.
-- **`!isAvailable`** — no entitlement, or no account.
-
-`nil` propagates: `AppSettings` gets `cloud: nil`, `isCloudSyncAvailable`
-returns false, and the Settings toggle is disabled with the copy
-"Unavailable: this build carries no iCloud entitlement, or no iCloud account is
-signed in on this device."
+**Service key pins sync with the key**, as `kSecAttrLabel`. A synced address can't
+redirect a key, because the pin has to match. `CloudBackedServiceKeyStore` copies
+whole entries so a copy never arrives unpinned.
 
 ---
 
-## 4. What the code already does (and will just start working)
+## 3. How it is switched on
 
-All of this is written and unit-tested. None of it needs revisiting.
+Set both of these on the app target, or neither:
 
-**`CloudSettingsStore.swift`**
+```
+CODE_SIGN_ENTITLEMENTS = Pondscroll.entitlements
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = PONDSCROLL_ICLOUD $(inherited)
+```
 
-- `KeyValueStoring` — the four-method slice of `NSUbiquitousKeyValueStore` the
-  app uses, as a protocol so it can be faked in tests.
-- `UbiquitousKeyValueStore` — the real conformance. Calls `synchronize()` after
-  every write; it is not a network push, it hands the value to the daemon, and
-  without it a value written just before termination can be lost.
-- `KeyValueSettingsStore` — `SettingsStoring` over a `KeyValueStoring`.
-- `CloudBackedSettingsStore` — the actual policy. **Local always; iCloud as well
-  when the toggle is on. Reads prefer iCloud when it holds the key.** The local
-  write happens whether or not the toggle is on, so a launch with iCloud
-  unreachable still has the last known settings.
+Entitlement without the flag: the feature stays dead with no error. Flag without
+the entitlement: touching `NSUbiquitousKeyValueStore` logs a KVS fault on every
+launch (#17). `$(inherited)` is required, or `DEBUG` is lost.
 
-**First-enable merge** (`AppSettings.publishUnsyncedValues`): switching the
-toggle on publishes this device's value **only for keys iCloud does not already
-have**, then reads back. A device joining an existing set adopts what is up
-there rather than clobbering it. One deliberate exception: `defaultSource` is
-only published when it is not `.local`, because `.local` is what every device
-already assumes and seeding it could beat a real choice made elsewhere.
+`UbiquitousKeyValueStore.isAvailable` then asks `synchronize()` whether an iCloud
+account is signed in. If not, the toggle is disabled and says so.
 
-**External change observation** (`AppEnvironment.beginObservingCloudSettings`):
-subscribes to `NSUbiquitousKeyValueStore.didChangeExternallyNotification`,
-reloads settings, and re-applies retention. Called from `RootView.task`, **not
-`init`** — two reasons, both load-bearing: the observer captures `self`, and the
-store only posts external changes to a process that has called `synchronize()`
-at least once.
+---
+
+## 4. Test safety
+
+`uiTesting || isHostingTests` must keep returning nil for the real stores. A test
+that wrote them would write the developer's own iCloud account.
+
+The real iCloud Keychain stores are only built when the real key-value store was,
+so a test that passes a fake key-value store can't reach them by accident.
+`CloudAccountSyncTests.fakesNeverReachTheRealKeychain` pins that. No test may
+construct `KeychainCredentialStore(scope: .iCloud)` and call its write methods.
 
 ---
 
 ## 5. Tests
 
-**`PondscrollTests/CloudSettingsStoreTests.swift`** — covers the merge policy
-against a fake `KeyValueStoring`. Real coverage, runs today.
-
-**The two credential-leak assertions**, same file:
-
-- `onlySettingsKeysAreMirrored` — exercises every setting, then asserts the
-  keys actually written are a subset of `AppSettings.Key.synced`. This is why
-  `KeyValueStoring` exposes `keys` at all.
-- `syncedKeysCarryNoCredentials` — asserts no key in `Key.synced` is
-  credential-shaped (`password`, `token`, `secret`, …), and pins the count. A
-  new synced setting fails this test until it is deliberately added.
-
-Keep both.
-
-**`PondscrollUITests/SettingsRoundTripTests.swift` →
-`testCloudToggleIsDisabledAndOff()`** — asserts the toggle is disabled and off.
-Note the deliberate limitation recorded in its doc comment: a UI-test launch is
-denied the ubiquitous store outright, so this would be disabled **even on a paid
-team**. The assertion is on the disabled state alone, never on *why*. Do not
-"fix" it by asserting the reason.
-
-**What is still owed:** a real cross-device round-trip test. Cannot be written
-without two provisioned devices and an iCloud container. Track it as the first
-task after switching on.
+- `CloudSettingsStoreTests`: the allowlist, the merge rules, and that nothing
+  credential-shaped is in `Key.synced`.
+- `CloudAccountSyncTests`: every row of the §2 table, the conflict, sign-in and
+  sign-out with sync on and off, and the shape of the Keychain queries.
+- `CloudServiceKeyTests`: pins, publishing and local copies.
+- `SettingsRoundTripTests.testCloudToggleIsDisabledAndOff`: a UI-test launch has
+  no iCloud, so the toggle is disabled. That also means **no UI test ever shows
+  the sign-in sheet's toggle or the conflict alert**. §6 covers them by hand.
 
 ---
 
-## 6. The switch-on checklist
+## 6. Manual checks still owed
 
-When the Apple Developer Program membership exists:
+Two devices on the same Apple Account, with iCloud Keychain on:
 
-1. **Enrol and update the team.** If team ID `8WB2PKB5YF` becomes a paid team,
-   nothing else changes. If a *new* team ID is issued, update `DEVELOPMENT_TEAM`
-   in all six build configurations in `Pondscroll.xcodeproj/project.xcproj`
-   (app, tests, UI tests × Debug/Release).
-
-2. **Add the iCloud capability** in Xcode: target *Pondscroll* → Signing &
-   Capabilities → + Capability → iCloud → check **Key-value storage**. Leave
-   CloudKit and iCloud Documents unchecked — this app uses neither.
-
-   Xcode will generate its own entitlements file. Either let it and delete
-   `Pondscroll.entitlements`, or point `CODE_SIGN_ENTITLEMENTS` at the existing
-   one. Prefer the existing one; its `$(TeamIdentifierPrefix)$(CFBundleIdentifier)`
-   value is already correct and its comment carries the history.
-
-3. **Set both build settings, in both app configurations** — configurations
-   `241582B7` (Debug) and `241582B8` (Release), the ones with
-   `PRODUCT_BUNDLE_IDENTIFIER = "ca.pickysysadmin.Pondscroll"`:
-
-   ```
-   CODE_SIGN_ENTITLEMENTS = Pondscroll.entitlements
-   SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PONDSCROLL_ICLOUD $(inherited)"
-   ```
-
-   `$(inherited)` is required — the project-level Debug config sets `DEBUG`
-   there, and dropping it would silently kill every `#if DEBUG` in the app.
-
-   **Both settings or neither.** Entitlement without the flag = feature stays
-   dead with no error. Flag without the entitlement = issue #17 comes back.
-
-4. **Do not touch the test guards.** `uiTesting || isHostingTests` must keep
-   returning `nil` for `cloudSettings`. Tests writing the developer's real
-   iCloud account is a worse outcome than untested sync.
-
-5. **Verify.** Two devices, same Apple Account:
-   - Toggle on, device A. Change reader font size. Confirm device B picks it up
-     (`didChangeExternallyNotification` can take a few seconds).
-   - Toggle on, device B *second*, with different local settings. Confirm B
-     **adopts** A's values rather than overwriting them — that is
-     `publishUnsyncedValues`' whole job and the most likely thing to be subtly
-     wrong.
-   - Confirm the Keychain never appears in the mirror. `AppSettings.Key.synced`
-     is the allowed list; anything else in `dictionaryRepresentation` is a bug.
-   - Confirm the launch log is clean.
-
-6. **Write the cross-device test** owed from §5.
+1. Set up device A and turn sync on. Delete and reinstall on device B, then turn
+   on Sync with iCloud on B's sign-in sheet. B should sign in by itself, with A's
+   service addresses, API key, prompt and reading speed.
+2. Change the font size and theme on A. B must not change.
+3. Change the words per minute on A. B picks it up within a few seconds to minutes.
+4. Clear the FiveFilters address on A. It clears on B.
+5. Rotate the API password on A. B keeps working, and keeps its cache.
+6. Sign in to a different account on B with sync off, then turn sync on. It should
+   ask. Try both answers.
+7. Remove Account on A. Read the confirmation, then bring B to the foreground. It
+   should sign out and empty its cache. The API key stays.
+8. Repeat 1 and 7 with the Mac as one of the devices, to prove the sandboxed Mac
+   build and the data protection keychain. **This can't start until the Mac is
+   registered on the paid team.** Check the sandbox entitlement survived with
+   `codesign -d --entitlements :- Pondscroll.app`.
+9. Confirm the launch log has no KVS or keychain errors.
 
 ---
 
-## 7. Gotchas worth knowing before starting
+## 7. Gotchas
 
-- **`NSUbiquitousKeyValueStore` has hard limits:** 1 MB total, 1024 keys, 1 MB
-  per value. Pondscroll's settings are nowhere near this, and should stay that
-  way — if a setting ever wants to be large (a big custom prompt, cached
-  content), it does not belong in this store.
-- **There is no delete-everything.** Values persist in the user's iCloud account
-  after the app is deleted. This is what makes `Key.legacy` necessary.
-- **The store is a process singleton.** It cannot be stood up per-test, which is
-  why `KeyValueStoring` exists at all. Any new test must use the fake.
-- **Changing the bundle ID changes the container.** The entitlement value is
-  derived from `CFBundleIdentifier`, so renaming `ca.pickysysadmin.Pondscroll` orphans
-  every synced value. Not a blocker, worth knowing.
-- **macOS needs the sandbox entitlement too.** The app already sets
-  `ENABLE_APP_SANDBOX = YES`; iCloud KVS works within it, but confirm the macOS
-  build specifically — the KVS daemon and the sandbox interact, and the iOS
-  build passing proves nothing about macOS.
-
----
-
-## 8. If the answer is "never pay Apple"
-
-The current state is a legitimate permanent resting place: the toggle is
-present, honest, disabled, and explains itself. Nothing leaks, nothing lies,
-nothing logs.
-
-The alternative worth considering is deleting the feature entirely —
-`CloudSettingsStore.swift`, the toggle, the tests, `Pondscroll.entitlements`,
-and this note. Roughly 200 lines. It is not costing anything to keep, and it is
-much cheaper to keep than to rewrite, so the recommendation is to keep it unless
-the Settings screen needs the space.
+- **The key-value store has hard limits:** 1 MB total, 1024 keys. Pondscroll is
+  nowhere near them.
+- **Values outlive the app.** They stay in the iCloud account after deletion, so
+  anything added to `Key.synced` and later removed needs cleaning up deliberately.
+- **Changing the bundle ID changes the container**, and orphans every synced value.
+- **Keychain items have no change notification.** Hence reconciling on foreground.
+- **The prompt writes on every keystroke.** It is bound straight to the editor, so
+  another device can see it mid-edit. Harmless, and the last write wins.
+- **macOS keeps two keychains.** This device's items stay in the file-based one,
+  and synced items are in the data protection one, by `kSecUseDataProtectionKeychain`.

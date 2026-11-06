@@ -14,9 +14,8 @@ import Foundation
 /// switched away from. Nothing about `RootView`'s `@State` survives that, so the
 /// three values that say what was on screen are written down as they change.
 ///
-/// **Device-local, deliberately, and not part of `AppSettings`.** Every setting
-/// is mirrored through iCloud because a preference belongs to the person; this
-/// belongs to the screen in front of them. Two devices reading two articles are
+/// **Device-local, deliberately, and not part of `AppSettings`.** This belongs to
+/// the screen in front of them. Two devices reading two articles are
 /// not in disagreement, and mirroring would make them fight over one slot. It is
 /// stored through `SettingsStoring` all the same, because that seam is what lets
 /// a test hold the values in memory and what points a UI-test run at its own

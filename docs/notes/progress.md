@@ -3195,3 +3195,25 @@ no `.storekit` file.
   all, and why is unexplained. The sandbox run on a device has to show one.
 - A real local purchase on the Mac. The Mac run used the fake store. Its rows draw as
   full-width bordered buttons, which reads fine.
+
+### #63 — iCloud sync ✅ code, two-device checks still owed (2026-11-05)
+
+Switched on for the app target. The account and FiveFilters key sync through iCloud
+Keychain. Service addresses and on/off, the default source, the summary prompt and
+words per minute sync through the key-value store. Everything else is per device.
+`docs/notes/03-iCloudImplementation.md` is rewritten and has the behaviour.
+
+iPhone simulator: unit 830 passed. macOS: unit 829 passed, ad hoc signed, so that
+run proves the logic and not iCloud. A signed iOS device build provisions correctly.
+`SettingsRoundTripTests` passed on iPhone. The full UI suites were not run.
+
+**Blocks the Mac:** "Device MUSTARDSEED isn't registered", so the Mac can't sign with
+the iCloud capability until it is registered on the paid team. Until then, Mac builds
+need ad hoc overrides, which is also what stands between us and the Mac UI suite.
+
+**Not verified:** anything between two real devices. No test can do it, by design.
+The checklist is §6 of the note, including the sign-in sheet's toggle and the conflict
+alert, which no UI test can show because a UI-test launch has no iCloud.
+
+**Before release:** update the website's iCloud list and the privacy policy's iCloud,
+"Your account" and "Deleting your data" text. "Credentials are never synced" is now false.

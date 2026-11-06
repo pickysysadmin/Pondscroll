@@ -59,27 +59,73 @@ nonisolated final class EphemeralCredentialStore: CredentialStoring, @unchecked 
     }
 }
 
+/// Which keychain an item lives in.
+///
+/// The same service and account can exist once in each scope as two separate
+/// items, because a query that doesn't name `kSecAttrSynchronizable` only ever
+/// matches items that don't sync. That is what lets a device keep its own copy
+/// beside the shared one.
+nonisolated enum KeychainScope: Sendable {
+    /// On this device only, and never in a backup that can move to another one.
+    case thisDevice
+    /// In iCloud Keychain, which is end-to-end encrypted, unlike the iCloud
+    /// key-value store. Whether it actually leaves the device depends on the
+    /// user's own iCloud Keychain setting, which apps can't read.
+    case iCloud
+
+    /// Added to every query. macOS only syncs items in the data protection
+    /// keychain, and asks for it by name. iOS has no other keychain.
+    var queryAttributes: [String: Any] {
+        switch self {
+        case .thisDevice:
+            [:]
+        case .iCloud:
+            [
+                kSecAttrSynchronizable as String: kCFBooleanTrue as Any,
+                kSecUseDataProtectionKeychain as String: true,
+            ]
+        }
+    }
+
+    /// A synced item can't use a `ThisDeviceOnly` class. The system refuses it.
+    var accessibility: CFString {
+        switch self {
+        case .thisDevice: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        case .iCloud: kSecAttrAccessibleWhenUnlocked
+        }
+    }
+}
+
 /// Keychain-backed store for the one account Pondscroll supports.
 ///
 /// A single generic-password item holds the whole credential set as JSON, keyed
-/// by a fixed account name. Never `UserDefaults` and never the iCloud key-value
-/// store — Chunk 7 syncs settings there, and this must not ride along.
+/// by a fixed account name, so the server, username and password can't disagree
+/// even when they sync. Never `UserDefaults` and never the iCloud key-value
+/// store: secrets only leave the device through iCloud Keychain.
 nonisolated struct KeychainCredentialStore: CredentialStoring {
 
     private let service: String
     private let account: String
+    private let scope: KeychainScope
 
-    init(service: String = "ca.pickysysadmin.Pondscroll.freshrss", account: String = "primary") {
+    init(
+        service: String = "ca.pickysysadmin.Pondscroll.freshrss",
+        account: String = "primary",
+        scope: KeychainScope = .thisDevice
+    ) {
         self.service = service
         self.account = account
+        self.scope = scope
     }
 
-    private var baseQuery: [String: Any] {
-        [
+    var baseQuery: [String: Any] {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
+        query.merge(scope.queryAttributes) { _, new in new }
+        return query
     }
 
     func load() throws -> GReaderCredentials? {
@@ -125,9 +171,8 @@ nonisolated struct KeychainCredentialStore: CredentialStoring {
 
         var insert = baseQuery
         insert[kSecValueData as String] = data
-        // The account is only usable while the device is unlocked anyway, and
-        // this keeps the item off unlocked-once backups.
-        insert[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        // The account is only usable while the device is unlocked anyway.
+        insert[kSecAttrAccessible as String] = scope.accessibility
         let addStatus = SecItemAdd(insert as CFDictionary, nil)
         guard addStatus == errSecSuccess else {
             throw CredentialStoreError.keychain(addStatus)

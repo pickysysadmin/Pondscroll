@@ -37,61 +37,141 @@ struct CloudSettingsStoreTests {
         let rig = Rig()
         #expect(!rig.settings.isCloudSyncEnabled)
 
+        rig.settings.wordsPerMinute = 300
+        rig.settings.aiSystemPrompt = "Be terse."
+
+        #expect(rig.cloud.writtenKeys.isEmpty)
+        #expect(rig.local.double(forKey: AppSettings.Key.wordsPerMinute) == 300)
+    }
+
+    @Test("With the toggle on, a synced setting lands in both stores")
+    func enabledWritesToBoth() {
+        let rig = Rig()
+        rig.settings.isCloudSyncEnabled = true
+
+        rig.settings.wordsPerMinute = 300
+        rig.settings.aiSystemPrompt = "Be terse."
+        rig.settings.setServiceURL("rss-ft.fizi.ca", for: .fiveFilters)
+        rig.settings.setService(.fiveFilters, enabled: true)
+        rig.settings.defaultExtractionSource = .remote(.fiveFilters)
+
+        #expect(rig.cloud.object(forKey: AppSettings.Key.wordsPerMinute) as? Double == 300)
+        #expect(rig.cloud.object(forKey: AppSettings.Key.aiSystemPrompt) as? String == "Be terse.")
+        #expect(rig.cloud.object(forKey: AppSettings.Key.serviceURL(.fiveFilters)) as? String
+                == "https://rss-ft.fizi.ca")
+        #expect(rig.cloud.object(forKey: AppSettings.Key.serviceEnabled(.fiveFilters)) as? Bool == true)
+        #expect(rig.cloud.object(forKey: AppSettings.Key.defaultSource) != nil)
+        // The local copy is written too, so a launch with iCloud unreachable
+        // still has the last known settings.
+        #expect(rig.local.double(forKey: AppSettings.Key.wordsPerMinute) == 300)
+        #expect(rig.local.string(forKey: AppSettings.Key.serviceURL(.fiveFilters))
+                == "https://rss-ft.fizi.ca")
+    }
+
+    @Test("Per-device settings never reach iCloud, even with the toggle on")
+    func perDeviceSettingsStayLocal() {
+        let rig = Rig()
+        rig.settings.isCloudSyncEnabled = true
+
         rig.settings.fontSize = 22
+        rig.settings.fontFamily = .serif
+        rig.settings.listFontSize = 14
+        rig.settings.listFontFamily = .serif
         rig.settings.theme = .dark
+        rig.settings.appIcon = .light
+        rig.settings.progressPlacement = .bottom
         rig.settings.retentionPolicy = .oneWeek
 
         #expect(rig.cloud.writtenKeys.isEmpty)
         #expect(rig.local.double(forKey: AppSettings.Key.fontSize) == 22)
     }
 
-    @Test("With the toggle on, every write lands in both stores")
-    func enabledWritesToBoth() {
+    @Test("A per-device value already in iCloud is ignored")
+    func perDeviceReadsIgnoreCloud() {
+        // Nothing should put it there, but nothing should honour it either.
         let rig = Rig()
-        rig.settings.isCloudSyncEnabled = true
+        rig.local.setDouble(14, forKey: AppSettings.Key.fontSize)
+        rig.cloud.set(26.0, forKey: AppSettings.Key.fontSize)
 
-        rig.settings.fontSize = 22
-        rig.settings.theme = .dark
-        rig.settings.retentionPolicy = .oneWeek
-        rig.settings.setServiceURL("rss-ft.fizi.ca", for: .fiveFilters)
+        rig.store.setCloudEnabled(true)
 
-        #expect(rig.cloud.object(forKey: AppSettings.Key.fontSize) as? Double == 22)
-        #expect(rig.cloud.object(forKey: AppSettings.Key.theme) as? String == "dark")
-        #expect(rig.cloud.object(forKey: AppSettings.Key.retentionDays) as? Double == 7)
-        // The local copy is written too, so a launch with iCloud unreachable
-        // still has the last known settings.
-        #expect(rig.local.double(forKey: AppSettings.Key.fontSize) == 22)
-        #expect(rig.local.string(forKey: AppSettings.Key.serviceURL(.fiveFilters))
-                == "https://rss-ft.fizi.ca")
+        #expect(rig.store.double(forKey: AppSettings.Key.fontSize) == 14)
+    }
+
+    @Test("The synced list is exactly what issue 63 decided")
+    func syncedListIsTheAgreedOne() {
+        let expected: Set<String> = [
+            AppSettings.Key.wordsPerMinute,
+            AppSettings.Key.aiSystemPrompt,
+            AppSettings.Key.defaultSource,
+            AppSettings.Key.serviceURL(.fiveFilters),
+            AppSettings.Key.serviceEnabled(.fiveFilters),
+            AppSettings.Key.serviceURL(.mercury),
+            AppSettings.Key.serviceEnabled(.mercury),
+        ]
+        #expect(Set(AppSettings.Key.synced) == expected)
     }
 
     @Test("iCloud wins the read when it has the key")
     func cloudValueWinsOnRead() {
         let rig = Rig()
-        rig.local.setDouble(14, forKey: AppSettings.Key.fontSize)
-        rig.cloud.set(26.0, forKey: AppSettings.Key.fontSize)
+        rig.local.setDouble(200, forKey: AppSettings.Key.wordsPerMinute)
+        rig.cloud.set(320.0, forKey: AppSettings.Key.wordsPerMinute)
 
-        #expect(rig.store.double(forKey: AppSettings.Key.fontSize) == 14)
+        #expect(rig.store.double(forKey: AppSettings.Key.wordsPerMinute) == 200)
 
         rig.store.setCloudEnabled(true)
-        #expect(rig.store.double(forKey: AppSettings.Key.fontSize) == 26)
+        #expect(rig.store.double(forKey: AppSettings.Key.wordsPerMinute) == 320)
     }
 
     @Test("Switching the toggle on adopts iCloud's values and publishes the rest")
     func enablingMergesRatherThanClobbers() {
-        // Another device is already syncing a dark theme. This one has a font
-        // size iCloud hasn't seen. Neither should lose.
+        // Another device is already syncing a reading speed. This one has a
+        // prompt iCloud hasn't seen. Neither should lose.
         let rig = Rig()
-        rig.settings.fontSize = 23
-        rig.cloud.set(AppTheme.dark.rawValue, forKey: AppSettings.Key.theme)
+        rig.settings.aiSystemPrompt = "Be terse."
+        rig.settings.wordsPerMinute = 200
+        rig.cloud.set(320.0, forKey: AppSettings.Key.wordsPerMinute)
 
         rig.settings.isCloudSyncEnabled = true
 
-        #expect(rig.settings.theme == .dark)
-        #expect(rig.settings.fontSize == 23)
-        #expect(rig.cloud.object(forKey: AppSettings.Key.fontSize) as? Double == 23)
+        #expect(rig.settings.wordsPerMinute == 320)
+        #expect(rig.settings.aiSystemPrompt == "Be terse.")
+        #expect(rig.cloud.object(forKey: AppSettings.Key.aiSystemPrompt) as? String == "Be terse.")
         // The value iCloud already held is not overwritten on the way up.
-        #expect(rig.cloud.object(forKey: AppSettings.Key.theme) as? String == "dark")
+        #expect(rig.cloud.object(forKey: AppSettings.Key.wordsPerMinute) as? Double == 320)
+    }
+
+    @Test("A new device's untouched defaults aren't published")
+    func enablingDoesNotPublishDefaults() {
+        // iCloud may not have delivered anything yet. Publishing defaults here
+        // would overwrite what another device chose once they meet.
+        let rig = Rig()
+
+        rig.settings.isCloudSyncEnabled = true
+
+        #expect(rig.cloud.writtenKeys.isEmpty)
+    }
+
+    @Test("Clearing a service reaches other devices rather than leaving them the old address")
+    func clearingAServicePropagates() {
+        let first = Rig()
+        first.settings.isCloudSyncEnabled = true
+        first.settings.setServiceURL("rss-ft.fizi.ca", for: .fiveFilters)
+        first.settings.setService(.fiveFilters, enabled: true)
+
+        // A second device sharing the same iCloud store has already picked it up.
+        let secondLocal = InMemorySettingsStore()
+        let secondStore = CloudBackedSettingsStore(local: secondLocal, cloud: first.cloud)
+        let second = AppSettings(storage: secondStore, cloud: secondStore)
+        second.isCloudSyncEnabled = true
+        #expect(second.setting(for: .fiveFilters).isEnabled)
+
+        first.settings.setServiceURL("", for: .fiveFilters)
+        second.reloadFromStorage()
+
+        #expect(second.setting(for: .fiveFilters).urlString.isEmpty)
+        #expect(!second.setting(for: .fiveFilters).isEnabled)
     }
 
     @Test("The toggle's own state stays on the device")
@@ -112,13 +192,13 @@ struct CloudSettingsStoreTests {
     func disablingStopsWriting() {
         let rig = Rig()
         rig.settings.isCloudSyncEnabled = true
-        rig.settings.fontSize = 22
+        rig.settings.wordsPerMinute = 300
 
         rig.settings.isCloudSyncEnabled = false
-        rig.settings.fontSize = 15
+        rig.settings.wordsPerMinute = 150
 
-        #expect(rig.cloud.object(forKey: AppSettings.Key.fontSize) as? Double == 22)
-        #expect(rig.local.double(forKey: AppSettings.Key.fontSize) == 15)
+        #expect(rig.cloud.object(forKey: AppSettings.Key.wordsPerMinute) as? Double == 300)
+        #expect(rig.local.double(forKey: AppSettings.Key.wordsPerMinute) == 150)
     }
 
     // MARK: - Credentials
@@ -154,11 +234,9 @@ struct CloudSettingsStoreTests {
             let lowered = key.lowercased()
             #expect(!forbidden.contains { lowered.contains($0) }, "Suspicious mirrored key: \(key)")
         }
-        // 11 scalars — two typography pairs, one per configurable pane, plus the
-        // theme, the app icon, retention, reading speed, the progress meter's
-        // placement, the AI prompt and the default extractor — and a URL and a
+        // Reading speed, the AI prompt and the default extractor, and a URL and a
         // toggle for each service. A new key has to be added here deliberately.
-        #expect(AppSettings.Key.synced.count == 11 + FullTextService.allCases.count * 2)
+        #expect(AppSettings.Key.synced.count == 3 + FullTextService.allCases.count * 2)
     }
 
     @Test("Saving credentials writes nothing to the key-value store")

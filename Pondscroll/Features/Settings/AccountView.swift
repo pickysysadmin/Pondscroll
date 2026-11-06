@@ -93,6 +93,27 @@ struct AccountView: View {
                     .disabled(!canSubmit)
                     .accessibilityIdentifier("account.submit")
                 }
+
+                // The only way a new device can reach this toggle: this sheet
+                // can't be dismissed until there is an account, so Settings is
+                // out of reach.
+                if environment.needsAccount, environment.settings.isCloudSyncAvailable {
+                    Section {
+                        Toggle("Sync with iCloud", isOn: Binding(
+                            get: { environment.settings.isCloudSyncEnabled },
+                            set: { enabled in
+                                Task { await environment.setCloudSync(enabled: enabled) }
+                            }
+                        ))
+                        .accessibilityIdentifier("account.icloud.toggle")
+                    } footer: {
+                        if environment.settings.isCloudSyncEnabled {
+                            Text("Waiting for your account from iCloud. This can take a minute, and needs iCloud Keychain turned on. You can also sign in above.")
+                        } else {
+                            Text("Already signed in on another device? Turn this on to bring your account and settings here.")
+                        }
+                    }
+                }
             }
             .formStyle(.grouped)
             .navigationTitle("Account")
@@ -113,6 +134,20 @@ struct AccountView: View {
         .frame(minWidth: 460, minHeight: 420)
         #endif
         .onAppear(perform: prefill)
+        // Nothing announces a Keychain item arriving from iCloud, so while this
+        // sheet is waiting for one it has to keep looking.
+        .task(id: environment.settings.isCloudSyncEnabled) {
+            guard environment.settings.isCloudSyncEnabled else { return }
+            while environment.needsAccount, !Task.isCancelled {
+                await environment.reconcileCloudAccount()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+        // An account from iCloud arrives without `submit` running. During a
+        // typed sign-in, `submit` does the dismissing.
+        .onChange(of: environment.needsAccount) { _, needsAccount in
+            if !needsAccount, !isValidating { dismiss() }
+        }
     }
 
     /// Fills in the server and username of the account already signed in, so

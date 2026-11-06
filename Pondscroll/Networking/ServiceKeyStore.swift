@@ -11,8 +11,9 @@ import Security
 /// **Keychain, never `SettingsStoring`.** Chunk 7 verified four ways that nothing
 /// credential-shaped reaches the key-value store, and an API key is a secret by
 /// exactly the same argument the account password is: `AppSettings.Key.synced`
-/// is the complete list of what the iCloud mirror carries, and no key belongs on
-/// it.
+/// is the complete list of what the key-value store carries, and no key belongs
+/// on it. A key that syncs goes through iCloud Keychain, in
+/// `CloudBackedServiceKeyStore`.
 ///
 /// `hasKey(for:)` exists so the Settings row can render "a key is stored" without
 /// ever loading the key. It asks the Keychain for the item's *attributes* and
@@ -31,6 +32,76 @@ nonisolated protocol ServiceKeyStoring: Sendable {
     /// Nil or empty removes the key. `host` is the destination it is pinned to;
     /// nil leaves it unpinned, to be adopted on first use.
     func setKey(_ key: String?, for service: FullTextService, host: String?) throws
+}
+
+/// A stored key and the host it is pinned to, read so it can be copied between
+/// keychains as one unit. Without the pin, a copy would become an unpinned key
+/// that adopts whatever address it is next used with.
+nonisolated struct ServiceKeyEntry: Sendable, Equatable {
+    var key: String
+    var host: String?
+}
+
+/// A key store whose whole entry can be read, which copying needs and nothing
+/// else may use. Settings and the extractor stay on `ServiceKeyStoring`.
+nonisolated protocol ServiceKeyMirroring: ServiceKeyStoring {
+    func entry(for service: FullTextService) -> ServiceKeyEntry?
+}
+
+/// Service keys with iCloud Keychain behind the toggle.
+///
+/// Same policy as `CloudBackedSettingsStore`: a device always keeps its own copy,
+/// and reads the shared one while the toggle is on. Turning the toggle off, or
+/// losing iCloud, therefore leaves the device with the last key it knew about.
+nonisolated struct CloudBackedServiceKeyStore: ServiceKeyStoring {
+
+    let local: any ServiceKeyMirroring
+    let cloud: any ServiceKeyMirroring
+    let control: any CloudSettingsSyncing
+
+    private var active: any ServiceKeyStoring { control.isCloudEnabled ? cloud : local }
+
+    func key(for service: FullTextService, host: String) -> String? {
+        active.key(for: service, host: host)
+    }
+
+    func hasKey(for service: FullTextService) -> Bool {
+        active.hasKey(for: service)
+    }
+
+    func pinnedHost(for service: FullTextService) -> String? {
+        active.pinnedHost(for: service)
+    }
+
+    /// iCloud first: a failure there leaves both copies as they were, and the
+    /// next refresh can't overwrite the new key with the old shared one.
+    func setKey(_ key: String?, for service: FullTextService, host: String?) throws {
+        if control.isCloudEnabled {
+            try cloud.setKey(key, for: service, host: host)
+        }
+        try local.setKey(key, for: service, host: host)
+    }
+
+    /// Offers this device's keys for any service iCloud has none for. A key
+    /// iCloud already holds wins, as it does for settings.
+    func publishMissingKeys() throws {
+        for service in FullTextService.allCases where cloud.entry(for: service) == nil {
+            if let entry = local.entry(for: service) {
+                try cloud.setKey(entry.key, for: service, host: entry.host)
+            }
+        }
+    }
+
+    /// Brings this device's copies into line with iCloud, so a key removed or
+    /// replaced on another device doesn't come back when the toggle goes off.
+    func refreshLocalCopies() {
+        for service in FullTextService.allCases {
+            let shared = cloud.entry(for: service)
+            if shared != local.entry(for: service) {
+                try? local.setKey(shared?.key, for: service, host: shared?.host)
+            }
+        }
+    }
 }
 
 /// The part of a service address a key is pinned to.
@@ -57,10 +128,14 @@ nonisolated enum ServiceKeyHost {
 /// developer last saved, and a test that typed one in would leave it behind.
 /// Empty at every launch; writes stay in memory for the life of the process so
 /// a settings test can still read back the key it just entered.
-nonisolated final class EphemeralServiceKeyStore: ServiceKeyStoring, @unchecked Sendable {
+nonisolated final class EphemeralServiceKeyStore: ServiceKeyMirroring, @unchecked Sendable {
 
     private let lock = NSLock()
     private var keys: [FullTextService: Entry] = [:]
+
+    func entry(for service: FullTextService) -> ServiceKeyEntry? {
+        lock.withLock { keys[service].map { ServiceKeyEntry(key: $0.key, host: $0.host) } }
+    }
 
     func key(for service: FullTextService, host: String) -> String? {
         lock.withLock {
@@ -99,20 +174,47 @@ nonisolated final class EphemeralServiceKeyStore: ServiceKeyStoring, @unchecked 
 /// A different `kSecAttrService` from `KeychainCredentialStore`'s, so clearing
 /// the account can't take service keys with it and a service key can never be
 /// returned where an account password is expected.
-nonisolated struct KeychainServiceKeyStore: ServiceKeyStoring {
+nonisolated struct KeychainServiceKeyStore: ServiceKeyMirroring {
 
     private let service: String
+    private let scope: KeychainScope
 
-    init(service: String = "ca.pickysysadmin.Pondscroll.serviceKey") {
+    init(
+        service: String = "ca.pickysysadmin.Pondscroll.serviceKey",
+        scope: KeychainScope = .thisDevice
+    ) {
         self.service = service
+        self.scope = scope
     }
 
-    private func baseQuery(_ target: FullTextService) -> [String: Any] {
-        [
+    func baseQuery(_ target: FullTextService) -> [String: Any] {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: target.rawValue,
         ]
+        query.merge(scope.queryAttributes) { _, new in new }
+        return query
+    }
+
+    /// Unlike `key(for:host:)`, this doesn't check the pin or adopt a host. It
+    /// only moves an entry between keychains, without sending it anywhere.
+    func entry(for service: FullTextService) -> ServiceKeyEntry? {
+        var query = baseQuery(service)
+        query[kSecReturnData as String] = true
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let found = item as? [String: Any],
+              let data = found[kSecValueData as String] as? Data else { return nil }
+        let text = String(decoding: data, as: UTF8.self)
+        guard !text.isEmpty else { return nil }
+        return ServiceKeyEntry(
+            key: text,
+            host: (found[kSecAttrLabel as String] as? String)?.nonEmptyHost
+        )
     }
 
     /// The key, or nil when none is stored *or* when the destination is not the
@@ -217,7 +319,7 @@ nonisolated struct KeychainServiceKeyStore: ServiceKeyStoring {
             throw CredentialStoreError.keychain(updateStatus)
         }
 
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        attributes[kSecAttrAccessible as String] = scope.accessibility
         var insert = baseQuery(service)
         insert.merge(attributes) { _, new in new }
         let addStatus = SecItemAdd(insert as CFDictionary, nil)

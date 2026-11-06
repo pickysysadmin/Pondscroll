@@ -38,11 +38,15 @@ final class FakeFullTextExtractor: FullTextExtracting {
 /// `readCount` is what a test asserts on to show the Settings row doesn't read a
 /// key back out — the Keychain-backed store answers "is one stored?" from
 /// attributes alone, and this mirrors that split.
-nonisolated final class InMemoryServiceKeyStore: ServiceKeyStoring, @unchecked Sendable {
+nonisolated final class InMemoryServiceKeyStore: ServiceKeyMirroring, @unchecked Sendable {
 
     private let lock = NSLock()
     nonisolated(unsafe) private var keys: [FullTextService: Entry] = [:]
     nonisolated(unsafe) private(set) var readCount = 0
+
+    func entry(for service: FullTextService) -> ServiceKeyEntry? {
+        lock.withLock { keys[service].map { ServiceKeyEntry(key: $0.key, host: $0.host) } }
+    }
 
     /// Same host-pinning rule as the Keychain store, including adopting the
     /// first host an unpinned key is used with — a fake that answered every

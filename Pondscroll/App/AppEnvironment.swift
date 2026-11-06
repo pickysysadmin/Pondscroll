@@ -223,6 +223,21 @@ final class AppEnvironment {
     /// touch the developer's real iCloud account.
     private let cloudSettings: (any KeyValueStoring)?
     private var cloudObserver: (any NSObjectProtocol)?
+    /// The account in iCloud Keychain. Nil wherever `cloudSettings` is nil,
+    /// for the same reason. `credentialStore` stays this device's own copy, so
+    /// a device that loses iCloud stays signed in.
+    private let cloudCredentialStore: (any CredentialStoring)?
+    /// Nil wherever `cloudCredentialStore` is.
+    private let mirroredServiceKeys: CloudBackedServiceKeyStore?
+    /// Set while an account is being replaced or removed, which suspends more
+    /// than once. Reconciling in that window would act on a half-finished change.
+    private var isChangingAccount = false
+
+    /// Two different accounts, found on turning sync on. `SettingsView` asks
+    /// which to keep, and sync stays off until it is answered.
+    private(set) var accountConflict: AccountConflict?
+    /// Why sync couldn't be turned on. Shown under the toggle.
+    private(set) var cloudSyncError: String?
 
     private(set) var credentials: GReaderCredentials?
     private(set) var syncEngine: SyncEngine?
@@ -266,6 +281,14 @@ final class AppEnvironment {
     /// The FreshRSS host, shown at the top of Pane 1.
     var serverHost: String { credentials?.serverURL.host() ?? "No account" }
 
+    /// The two accounts behind `accountConflict`.
+    struct AccountConflict: Equatable {
+        enum Choice { case thisDevice, iCloud }
+
+        let thisDevice: GReaderCredentials
+        let iCloud: GReaderCredentials
+    }
+
     /// Where a UI-test run's settings go.
     ///
     /// Not `.standard`: the runner launches the real app bundle, so a test that
@@ -291,6 +314,8 @@ final class AppEnvironment {
         inMemory: Bool? = nil,
         session: URLSession = .shared,
         cloudSettings: (any KeyValueStoring)? = nil,
+        cloudCredentials: (any CredentialStoring)? = nil,
+        cloudServiceKeys: (any ServiceKeyMirroring)? = nil,
         serviceKeys: (any ServiceKeyStoring)? = nil,
         summarizer: (any ArticleSummarizing)? = nil,
         tips: (any TipStoring)? = nil
@@ -343,6 +368,12 @@ final class AppEnvironment {
         self.cloudSettings = cloudSettings
             ?? ((uiTesting || Self.isHostingTests || !UbiquitousKeyValueStore.isAvailable)
                 ? nil : UbiquitousKeyValueStore())
+        // Only alongside the real store. A test that hands in a fake key-value
+        // store must never get the real iCloud Keychain by default: that is the
+        // developer's own account.
+        let usesRealCloud = self.cloudSettings is UbiquitousKeyValueStore
+        self.cloudCredentialStore = cloudCredentials
+            ?? (usesRealCloud ? KeychainCredentialStore(scope: .iCloud) : nil)
 
         // The unit tests run inside this app host, so `@main` runs first and
         // builds an environment nothing asked for. Its container has to be
@@ -411,9 +442,26 @@ final class AppEnvironment {
         // above is: the key is a Keychain item shared by every launch on the
         // device, so binding the real one here reads the developer's own key
         // and lets a test leave one behind.
-        let serviceKeys = serviceKeys
+        let localServiceKeys = serviceKeys
             ?? ((uiTesting || Self.isHostingTests)
                 ? EphemeralServiceKeyStore() : KeychainServiceKeyStore())
+        let sharedServiceKeys = cloudServiceKeys
+            ?? (usesRealCloud ? KeychainServiceKeyStore(scope: .iCloud) : nil)
+        let serviceKeys: any ServiceKeyStoring
+        if let cloudControl,
+           let sharedServiceKeys,
+           let mirroring = localServiceKeys as? any ServiceKeyMirroring {
+            let mirrored = CloudBackedServiceKeyStore(
+                local: mirroring,
+                cloud: sharedServiceKeys,
+                control: cloudControl
+            )
+            self.mirroredServiceKeys = mirrored
+            serviceKeys = mirrored
+        } else {
+            self.mirroredServiceKeys = nil
+            serviceKeys = localServiceKeys
+        }
         self.serviceKeys = serviceKeys
         // Reads the service configuration at call time, so a URL typed into
         // Settings takes effect on the next extraction with nothing rebuilt.
@@ -439,6 +487,10 @@ final class AppEnvironment {
         self.lastSyncedAt = defaults.object(forKey: Self.lastSyncDefaultsKey) as? Date
         // `self.`, because the parameter of the same name is the optional
         // override and this must read the store that was actually resolved.
+        //
+        // Always this device's own copy. If iCloud holds something else, the
+        // change may have to empty the cache, which `init` can't do, so
+        // `reconcileCloudAccount()` handles it from `RootView.task`.
         if let stored = try? self.credentialStore.load() {
             adopt(stored)
         }
@@ -483,12 +535,10 @@ final class AppEnvironment {
 
     /// Hands the icon setting to the system.
     ///
-    /// Called from three places, all of them necessary: the Settings picker, so
-    /// a tap takes effect; `RootView.task`, so a choice iCloud carried over from
-    /// another device is applied on this one at launch; and the iCloud observer,
-    /// for a change that lands while the app is open. `AppIconChanger.apply` is
-    /// a no-op when the icon is already right, which is what keeps the two
-    /// launch-time callers from stacking two system alerts.
+    /// Called from two places: the Settings picker, so a tap takes effect; and
+    /// `RootView.task`, so the stored choice is what the home screen shows after
+    /// a restore. `AppIconChanger.apply` is a no-op when the icon is already
+    /// right, so a normal launch shows no system alert.
     ///
     /// **Skipped under UI test.** A successful swap puts a system alert over the
     /// app that the runner didn't ask for and can't see coming, which would fail
@@ -516,11 +566,153 @@ final class AppEnvironment {
             MainActor.assumeIsolated {
                 guard let self, self.settings.isCloudSyncEnabled else { return }
                 self.settings.reloadFromStorage()
-                self.applyRetention()
-                self.applyAppIcon()
             }
         }
     }
+
+    // MARK: - iCloud account
+
+    /// Whether the account on this device is shared with others right now, so
+    /// removing it removes it everywhere.
+    var isAccountSharedThroughCloud: Bool {
+        settings.isCloudSyncEnabled && cloudCredentialStore != nil
+    }
+
+    /// What the iCloud toggle calls.
+    ///
+    /// Turning sync off writes nothing: this device already has its own copies
+    /// of everything, and the shared ones still belong to the other devices.
+    func setCloudSync(enabled: Bool) async {
+        cloudSyncError = nil
+        guard enabled else {
+            accountConflict = nil
+            settings.isCloudSyncEnabled = false
+            return
+        }
+        // Asks for whatever iCloud has before anything is compared to it.
+        cloudSettings?.synchronize()
+        guard let cloudCredentialStore else {
+            settings.isCloudSyncEnabled = true
+            return
+        }
+
+        let shared: GReaderCredentials?
+        do {
+            shared = try cloudCredentialStore.load()
+        } catch {
+            cloudSyncError = Self.cloudKeychainFailure
+            return
+        }
+        if let shared, let credentials, Self.isDifferentAccount(shared, from: credentials) {
+            accountConflict = AccountConflict(thisDevice: credentials, iCloud: shared)
+            return
+        }
+        // iCloud wins a same-account password difference too, so every device
+        // ends up with one password. A stale one fails its next sign-in, and
+        // typing the new one sends it to all of them.
+        await finishEnablingCloudSync(keeping: shared ?? credentials)
+    }
+
+    /// The answer to `accountConflict`. Takes the conflict rather than reading
+    /// the property, because the alert may already have cleared it by the time
+    /// its button's action runs.
+    func resolveAccountConflict(_ conflict: AccountConflict, keeping choice: AccountConflict.Choice) async {
+        accountConflict = nil
+        await finishEnablingCloudSync(
+            keeping: choice == .iCloud ? conflict.iCloud : conflict.thisDevice
+        )
+    }
+
+    func cancelAccountConflict() {
+        accountConflict = nil
+    }
+
+    /// Publishes everything first and flips the toggle last, so a failure leaves
+    /// sync off with nothing half done.
+    private func finishEnablingCloudSync(keeping account: GReaderCredentials?) async {
+        guard let cloudCredentialStore else { return }
+        isChangingAccount = true
+        defer { isChangingAccount = false }
+        do {
+            if let account { try cloudCredentialStore.save(account) }
+            try mirroredServiceKeys?.publishMissingKeys()
+        } catch {
+            cloudSyncError = Self.cloudKeychainFailure
+            return
+        }
+        mirroredServiceKeys?.refreshLocalCopies()
+        settings.isCloudSyncEnabled = true
+        if let account, account != credentials {
+            await replaceAccount(with: account)
+        }
+    }
+
+    /// Brings this device in line with iCloud Keychain.
+    ///
+    /// Keychain changes arrive with no notification, so this is called at launch,
+    /// on returning to the foreground, and repeatedly while the sign-in sheet
+    /// waits for an account.
+    ///
+    /// **A missing item means the account was removed.** Turning sync on always
+    /// leaves an item in place when there is an account, and reads come from the
+    /// device's own copy of the keychain rather than the network, so the item
+    /// can't simply be late. The same is true if someone turns iCloud Keychain
+    /// off and chooses to delete its items, which can't be told apart. A read
+    /// that fails, such as on a locked device, throws and changes nothing.
+    func reconcileCloudAccount() async {
+        guard settings.isCloudSyncEnabled,
+              let cloudCredentialStore,
+              !isChangingAccount,
+              !cacheClearState.isRunning else { return }
+
+        mirroredServiceKeys?.refreshLocalCopies()
+
+        let shared: GReaderCredentials?
+        do {
+            shared = try cloudCredentialStore.load()
+        } catch {
+            return
+        }
+        guard shared != credentials else { return }
+
+        isChangingAccount = true
+        defer { isChangingAccount = false }
+        if let shared {
+            await replaceAccount(with: shared)
+        } else {
+            // The session is still valid in memory, so this is the last chance
+            // to send read state the removal would otherwise discard.
+            await pushPendingChanges()
+            await removeAccountFromThisDevice()
+        }
+    }
+
+    /// Moves this device to an account another device chose.
+    ///
+    /// No login round trip, unlike `signIn`: the device that saved it already
+    /// did one. The same account keeps its cache, as a rotated password does.
+    private func replaceAccount(with candidate: GReaderCredentials) async {
+        let isDifferent = Self.isDifferentAccount(
+            candidate,
+            from: credentials,
+            cacheOwner: defaults.string(forKey: Self.cacheOwnerDefaultsKey)
+        )
+        if isDifferent, credentials != nil {
+            await pushPendingChanges()
+        }
+        await stopSync()
+        if isDifferent {
+            // Dropped before the purge, for the reason `signIn` gives.
+            syncEngine = nil
+            await purgeCachedData()
+        }
+        try? credentialStore.save(candidate)
+        adopt(candidate)
+        await refresh(userInitiated: true)
+    }
+
+    private static let cloudKeychainFailure =
+        "iCloud Keychain couldn't be reached, so sync wasn't turned on. Try again in a moment."
 
     // MARK: - Account
 
@@ -536,6 +728,8 @@ final class AppEnvironment {
         case .success(let parsed): url = parsed
         case .failure(let error): return error.localizedDescription
         }
+        isChangingAccount = true
+        defer { isChangingAccount = false }
 
         let candidate = GReaderCredentials(
             serverURL: url,
@@ -553,6 +747,9 @@ final class AppEnvironment {
         do {
             let client = try GReaderClient(credentials: candidate, session: session)
             try await client.authenticate()
+            // iCloud first. Saved only locally, the old shared account would
+            // replace this one at the next reconcile.
+            if isAccountSharedThroughCloud { try cloudCredentialStore?.save(candidate) }
             try credentialStore.save(candidate)
         } catch {
             return error.localizedDescription
@@ -637,6 +834,10 @@ final class AppEnvironment {
     /// the user's own subscriptions to other services, and wiping settings would
     /// also push the defaults out over iCloud to every other device.
     ///
+    /// **With sync on, this removes the account from every device.** The shared
+    /// item goes too, and each other device follows at its next reconcile. The
+    /// confirmation in Settings says so.
+    ///
     /// The in-flight sync is stopped first, and waited for. It holds its own
     /// reference to the engine and the store, so clearing them here would not
     /// keep it from writing the removed account's articles back *after* the
@@ -647,6 +848,17 @@ final class AppEnvironment {
     /// is recoverable; the reverse — an account whose cache was deleted from
     /// under it — reads as a sync that lost everything.
     func signOut() async {
+        isChangingAccount = true
+        defer { isChangingAccount = false }
+        await stopSync()
+        if isAccountSharedThroughCloud { try? cloudCredentialStore?.clear() }
+        await removeAccountFromThisDevice()
+    }
+
+    /// The part of `signOut` every device does. A device following a removal
+    /// made elsewhere stops here, without touching the shared item: by now it
+    /// could already hold the next account another device signed in to.
+    private func removeAccountFromThisDevice() async {
         await stopSync()
         try? credentialStore.clear()
         credentials = nil

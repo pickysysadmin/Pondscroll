@@ -63,7 +63,7 @@ struct SettingsView: View {
             fullTextSection
             servicesSection
             aiSection($settings)
-            cloudSection($settings)
+            cloudSection
             aboutSection
         }
         .formStyle(.grouped)
@@ -81,7 +81,11 @@ struct SettingsView: View {
         .sheet(isPresented: $isShowingSupport) {
             SupportView(store: environment.tips)
         }
-        .alert("Remove this account?", isPresented: $isConfirmingRemoval) {
+        .alert(
+            environment.isAccountSharedThroughCloud
+                ? "Remove this account from all your devices?" : "Remove this account?",
+            isPresented: $isConfirmingRemoval
+        ) {
             Button("Remove Account", role: .destructive) {
                 // Not dismissed first: `RootView` puts the sign-in sheet up the
                 // moment the account goes, and dismissing this one on the way
@@ -90,7 +94,31 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Every cached article, feed and folder is deleted from this device, along with downloaded full text, saved summaries and any read or unread change still waiting to be sent to the server. Nothing on the server changes.")
+            if environment.isAccountSharedThroughCloud {
+                Text("iCloud sync is on, so this signs out every device using this account the next time it opens Pondscroll. Each one deletes its cached articles, feeds and folders, along with downloaded full text and saved summaries. Read or unread changes a device hasn't sent to the server yet can be lost. Nothing on the server changes.")
+            } else {
+                Text("Every cached article, feed and folder is deleted from this device, along with downloaded full text, saved summaries and any read or unread change still waiting to be sent to the server. Nothing on the server changes.")
+            }
+        }
+        .alert(
+            "Which account should this device use?",
+            isPresented: Binding(
+                get: { environment.accountConflict != nil },
+                set: { if !$0 { environment.cancelAccountConflict() } }
+            ),
+            presenting: environment.accountConflict
+        ) { conflict in
+            Button("Use iCloud's Account") {
+                Task { await environment.resolveAccountConflict(conflict, keeping: .iCloud) }
+            }
+            .accessibilityIdentifier("settings.icloud.conflict.useICloud")
+            Button("Keep This Device's Account") {
+                Task { await environment.resolveAccountConflict(conflict, keeping: .thisDevice) }
+            }
+            .accessibilityIdentifier("settings.icloud.conflict.keepDevice")
+            Button("Cancel", role: .cancel) {}
+        } message: { conflict in
+            Text("This device uses \(Self.describe(conflict.thisDevice)). iCloud has \(Self.describe(conflict.iCloud)).\n\nUsing iCloud's account deletes this device's cache. Keeping this device's account replaces the one in iCloud, and your other devices switch to it and delete their caches. Either way, read or unread changes a device hasn't sent yet can be lost.")
         }
         .alert("Clear the cache?", isPresented: $isConfirmingCacheClear) {
             Button("Clear Cache", role: .destructive) {
@@ -106,6 +134,16 @@ struct SettingsView: View {
         // Unlike retention, this one is meant to take effect on the tap.
         .onChange(of: settings.appIcon) { environment.applyAppIcon() }
         .onAppear(perform: loadDrafts)
+        // iCloud can change a value or a key while this screen holds a draft of
+        // it. `loadDrafts` only fills in what's missing, so clear them first.
+        .onChange(of: settings.reloadGeneration) {
+            serviceDrafts = [:]
+            loadDrafts()
+        }
+    }
+
+    private static func describe(_ account: GReaderCredentials) -> String {
+        "\(account.username) on \(account.serverURL.host() ?? account.serverURL.absoluteString)"
     }
 
     // MARK: - Account
@@ -150,7 +188,11 @@ struct SettingsView: View {
         } header: {
             Text("Account")
         } footer: {
-            Text("Removing the account deletes everything cached on this device. Your settings and any service API keys are kept.")
+            if environment.isAccountSharedThroughCloud {
+                Text("Removing the account removes it from all your devices using iCloud sync, and deletes everything cached on them. Your settings and any service API keys are kept.")
+            } else {
+                Text("Removing the account deletes everything cached on this device. Your settings and any service API keys are kept.")
+            }
         }
     }
 
@@ -183,8 +225,7 @@ struct SettingsView: View {
 
             // Only where there is something to apply it to. macOS has no
             // alternate-icon API — see `AppIconChanger` — so the row is absent
-            // there rather than present and inert. The value is still stored and
-            // still mirrored, so a Mac never drops an iPhone's choice.
+            // there rather than present and inert.
             if AppIconChanger.isSupported {
                 VStack(alignment: .leading, spacing: Spacing.small) {
                     Text("Icon Theme")
@@ -224,7 +265,7 @@ struct SettingsView: View {
             // Typed, not picked: the nine presets this replaced could not name
             // the rate someone actually reads at. Held as a draft for the reason
             // the service URLs are — committing per keystroke would clamp "25"
-            // on its way to "250", and would mirror every intermediate digit to
+            // on its way to "250", and would sync every intermediate digit to
             // iCloud.
             LabeledContent("Words Per Minute") {
                 TextField("Words Per Minute", text: $wordsPerMinuteDraft)
@@ -591,15 +632,33 @@ struct SettingsView: View {
 
     // MARK: - iCloud
 
-    private func cloudSection(_ settings: Bindable<AppSettings>) -> some View {
+    /// Goes through the environment rather than binding the setting, because
+    /// turning this on can involve the account as well as the settings.
+    private var cloudSection: some View {
         Section {
-            Toggle("Sync Settings with iCloud", isOn: settings.isCloudSyncEnabled)
-                .disabled(!settings.wrappedValue.isCloudSyncAvailable)
-                .accessibilityIdentifier("settings.icloud.toggle")
+            Toggle("Sync with iCloud", isOn: Binding(
+                get: { settings.isCloudSyncEnabled },
+                set: { enabled in
+                    Task { await environment.setCloudSync(enabled: enabled) }
+                }
+            ))
+            .disabled(!settings.isCloudSyncAvailable)
+            .accessibilityIdentifier("settings.icloud.toggle")
+
+            if let error = environment.cloudSyncError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(Typography.syncStatus)
+                    .foregroundStyle(Palette.accent)
+                    .accessibilityIdentifier("settings.icloud.error")
+            }
         } header: {
             Text("iCloud")
         } footer: {
-            Text("Coming soon...")
+            if settings.isCloudSyncAvailable {
+                Text("Shares your account, service addresses and API keys, default full text source, summary instructions and reading speed with your other devices that have this on. Your account and API keys also need iCloud Keychain turned on. Fonts, themes, the progress indicator and the cache stay separate on each device.")
+            } else {
+                Text("Sign in to iCloud on this device to use this.")
+            }
         }
     }
 

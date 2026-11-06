@@ -8,9 +8,9 @@ import Foundation
 /// How long a read article stays cached — Reeder Classic's "Keep read items".
 ///
 /// **The raw value is the day count**, which is what lets this replace the old
-/// `Int` setting without touching its storage key, its `Double` representation
-/// or its iCloud round-trip. `always` is `-1` rather than `Int.max` so it
-/// survives that `Double` round trip exactly.
+/// `Int` setting without touching its storage key or its `Double` representation.
+/// `always` is `-1` rather than `Int.max` so it survives that `Double` round trip
+/// exactly.
 ///
 /// Declaration order is picker order and deliberately isn't raw-value order:
 /// Always and Never lead because they're the two answers that aren't a duration.
@@ -66,8 +66,7 @@ nonisolated enum RetentionPolicy: Int, CaseIterable, Identifiable, Sendable {
     /// Maps any stored number onto a case.
     ///
     /// The old setting was a free 0–30 slider, so an existing install can hold a
-    /// value no case names — and iCloud means another device's build can send
-    /// anything at all. Snapping to the **nearest** case rather than falling back
+    /// value no case names. Snapping to the **nearest** case rather than falling back
     /// to the default matters: someone who had 12 lands on 2 weeks, not on a
     /// silently wider month.
     ///
