@@ -67,7 +67,7 @@ struct AccountView: View {
                 } header: {
                     Text("FreshRSS")
                 } footer: {
-                    Text("The password is the API password from FreshRSS's profile page, not your web login. SSL/TLS is required.")
+                    Text("The password is the API password from FreshRSS's profile page, not your web login. TLS is required.")
                 }
 
                 if let errorMessage {
