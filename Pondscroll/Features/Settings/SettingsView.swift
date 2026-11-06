@@ -24,6 +24,7 @@ struct SettingsView: View {
     @State private var serviceDrafts: [FullTextService: String] = [:]
     @State private var serviceErrors: [FullTextService: String] = [:]
     @State private var isShowingAccount = false
+    @State private var isShowingAcknowledgements = false
     /// Deleting the cache is not undoable, so it goes through an alert that
     /// names what goes.
     @State private var isConfirmingRemoval = false
@@ -74,6 +75,9 @@ struct SettingsView: View {
         .accessibilityIdentifier("settings.root")
         .sheet(isPresented: $isShowingAccount) {
             AccountView()
+        }
+        .sheet(isPresented: $isShowingAcknowledgements) {
+            AcknowledgementsView()
         }
         .alert("Remove this account?", isPresented: $isConfirmingRemoval) {
             Button("Remove Account", role: .destructive) {
@@ -701,6 +705,16 @@ struct SettingsView: View {
                     .foregroundStyle(Palette.secondaryText)
                     .accessibilityIdentifier("settings.about.build")
             }
+            // The address stays on screen for anyone with no mail app set up,
+            // for whom the link opens nothing useful.
+            Link(destination: AppContact.feedbackURL()) {
+                LabeledContent("Send Feedback", value: AppContact.email)
+            }
+            .accessibilityIdentifier("settings.about.feedback")
+            Link("Website", destination: AppContact.website)
+                .accessibilityIdentifier("settings.about.website")
+            Button("Acknowledgements") { isShowingAcknowledgements = true }
+                .accessibilityIdentifier("settings.about.acknowledgements")
         } header: {
             Text("About")
         }

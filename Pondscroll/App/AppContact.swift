@@ -1,0 +1,36 @@
+//
+//  AppContact.swift
+//  Pondscroll
+//
+
+import Foundation
+
+/// Where people reach the developer, and what the app is required to credit.
+nonisolated enum AppContact {
+
+    static let email = "eric@pickysysadmin.ca"
+
+    static let website = URL(
+        string: "https://www.pickysysadmin.ca/pondscroll-a-rss-reader-for-the-apple-ecosystem/"
+    )!
+
+    /// The version goes in the subject so a report says which build it's about.
+    /// There is deliberately no prefilled body: nothing about the person's
+    /// server or account should leave the app without them typing it.
+    static func feedbackURL(version: String = AppVersion.display) -> URL {
+        var components = URLComponents()
+        components.scheme = "mailto"
+        components.path = email
+        components.queryItems = [URLQueryItem(name: "subject", value: "Pondscroll \(version) feedback")]
+        return components.url ?? URL(string: "mailto:\(email)")!
+    }
+
+    /// The Apache 2.0 text that has to ship alongside Readability.js. Nil only
+    /// if the file fell out of the bundle, which a unit test guards against.
+    static func readabilityLicense(in bundle: Bundle = .main) -> String? {
+        guard let url = bundle.url(forResource: "Readability-LICENSE", withExtension: "txt") else {
+            return nil
+        }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+}

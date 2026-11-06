@@ -3132,3 +3132,32 @@ while this was being found, then removed both before the full run below. **The s
 neither grant.**
 
 macOS UI: 31 passed, 0 failed, 4 skipped (all platform gates), up from 11 / 20 / 4.
+
+---
+
+## Release identity and metadata (2026-11-05)
+
+Bundle IDs are now `ca.pickysysadmin.Pondscroll` (plus `PondscrollTests` and
+`PondscrollUITests`), and the internal Keychain and settings keys moved from
+`ca.fizi.Pondscroll.*` to match. Older entries above and the plan keep the old
+names as history. Dev installs read as a new app: sign in again, and delete the
+old `Honk-Tech` copies.
+
+Also added: version 1.0 build 1, copyright, the encryption flag, a privacy
+manifest, and About rows for feedback (#97), the website and acknowledgements.
+
+Publishing as an Individual, so the store's seller name is Eric Schewe.
+
+iPhone simulator: unit 797 passed, plus the two About UI tests. macOS: unit 796
+passed. The full UI suites were not re-run after the rename.
+
+**Still owed before the first App Store submission:**
+- iCloud (#63), planned for a separate session. The toggle says "Coming soon...".
+- The website claims FreshRSS credentials sync through iCloud. They stay in the
+  local Keychain by design, so that line needs correcting.
+- The website needs a privacy policy and contact details. Once a policy page
+  exists, add a link in About beside the website row.
+- App Review needs a FreshRSS demo account reachable from the internet;
+  `rss.fizi.ca` resolves to a LAN address.
+- The in-app Readability.js updater downloads and runs JavaScript. Check it
+  against App Review guideline 2.5.2 before submitting.

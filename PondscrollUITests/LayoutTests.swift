@@ -398,6 +398,39 @@ nonisolated final class LayoutTests: XCTestCase {
         XCTAssertFalse(shown.contains("—"), "Settings reports no marketing version")
     }
 
+    /// The feedback and website links open other apps, so this stops at their
+    /// being there. The licence is shown in-app and is read back in full.
+    @MainActor
+    func testAboutOffersContactDetailsAndTheLicence() throws {
+        let app = UITest.launch(UITest.seeded)
+
+        XCTAssertTrue(UITest.openSettings(in: app), "Settings did not open")
+        XCTAssertTrue(
+            UITest.scrollTo("settings.about.feedback", in: app),
+            "About has no way to send feedback"
+        )
+        XCTAssertTrue(
+            UITest.scrollTo("settings.about.website", in: app),
+            "About has no link to the website"
+        )
+        XCTAssertTrue(
+            UITest.scrollTo("settings.about.acknowledgements", in: app),
+            "About has no acknowledgements row"
+        )
+
+        UITest.element("settings.about.acknowledgements", in: app).tapOrClick()
+        let license = UITest.element("settings.acknowledgements.license", in: app)
+        XCTAssertTrue(license.waitForExistence(timeout: 10), "The licence sheet did not open")
+        let text = license.label + ((license.value as? String) ?? "")
+        XCTAssertTrue(text.contains("Apache License"), "The sheet doesn't show the licence text")
+
+        UITest.element("settings.acknowledgements.done", in: app).tapOrClick()
+        XCTAssertTrue(
+            UITest.element("settings.about.acknowledgements", in: app).waitForExistence(timeout: 10),
+            "Done did not return to Settings"
+        )
+    }
+
     /// Picks a theme in Settings, closes it, and measures.
     @MainActor
     private func brightness(after theme: String, in app: XCUIApplication) throws -> Double {
