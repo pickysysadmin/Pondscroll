@@ -60,7 +60,7 @@
           "locale" : "en_US"
         }
       ],
-      "productID" : "pondscroll.tip.huge",
+      "productID" : "pondscroll.tip.generous",
       "referenceName" : "Generous Tip",
       "type" : "Consumable"
     },
@@ -75,7 +75,7 @@
           "locale" : "en_US"
         }
       ],
-      "productID" : "pondscroll.tip.yearly",
+      "productID" : "pondscroll.tip.humongous",
       "referenceName" : "Humongous Tip",
       "type" : "Consumable"
     }

@@ -22,6 +22,6 @@ nonisolated enum TipProduct: String, CaseIterable, Sendable {
     case small = "pondscroll.tip.small"
     case medium = "pondscroll.tip.medium"
     case large = "pondscroll.tip.large"
-    case huge = "pondscroll.tip.huge"
-    case yearly = "pondscroll.tip.yearly"
+    case generous = "pondscroll.tip.generous"
+    case humongous = "pondscroll.tip.humongous"
 }

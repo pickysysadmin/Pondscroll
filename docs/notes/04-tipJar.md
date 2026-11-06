@@ -64,8 +64,8 @@ Five products, mapping onto #64's amounts minus the custom one:
 | `pondscroll.tip.small` | $0.99 | Small Tip |
 | `pondscroll.tip.medium` | $4.99 | Medium Tip |
 | `pondscroll.tip.large` | $9.99 | Large Tip |
-| `pondscroll.tip.huge` | $19.99 | Generous Tip |
-| `pondscroll.tip.yearly` | $99.99 | Humongous Tip |
+| `pondscroll.tip.generous` | $19.99 | Generous Tip |
+| `pondscroll.tip.humongous` | $99.99 | Humongous Tip |
 
 **Product IDs may not contain hyphens.** Apple allows alphanumerics,
 underscores and periods only. Product IDs do not have to match the bundle ID
@@ -358,10 +358,9 @@ be checked in both, and the purchase sheet looks quite different on the Mac.
 ## 11. The money, concretely
 
 Apple takes **30%**, or **15%** under the Small Business Program. At 15%, the
-`pondscroll.tip.yearly` product nets roughly **$85** of a $99.99 tip; at 30% it
+`pondscroll.tip.humongous` product nets roughly **$85** of a $99.99 tip; at 30% it
 nets about **$70**. One tip at that level does not quite cover the fee either
-way, which is why the row is called Humongous Tip and not "Cover a Year". The ID
-still says `yearly`, but people never see it.
+way, which is why the row is called Humongous Tip and not "Cover a Year".
 
 Payouts arrive monthly, and only once the balance clears Apple's minimum
 threshold. A tip jar on an app of this size should be expected to produce a

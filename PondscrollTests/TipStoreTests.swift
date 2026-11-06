@@ -108,8 +108,8 @@ struct TipStoreTests {
             "pondscroll.tip.small",
             "pondscroll.tip.medium",
             "pondscroll.tip.large",
-            "pondscroll.tip.huge",
-            "pondscroll.tip.yearly"
+            "pondscroll.tip.generous",
+            "pondscroll.tip.humongous"
         ])
     }
 
@@ -246,11 +246,11 @@ struct TipStoreTests {
     func approvalArrivesThroughTheListener() async throws {
         let harness = try await Harness()
 
-        await harness.store.purchase(.huge) { _ in .pending }
+        await harness.store.purchase(.generous) { _ in .pending }
         #expect(harness.store.status == .awaitingApproval)
         #expect(harness.finishCount == 0)
 
-        harness.updates.yield(.verified(try await harness.buy(.huge)))
+        harness.updates.yield(.verified(try await harness.buy(.generous)))
 
         #expect(await waitUntil { harness.finishCount == 1 })
         #expect(harness.store.status == .thanked)
