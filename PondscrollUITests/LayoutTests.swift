@@ -414,6 +414,10 @@ nonisolated final class LayoutTests: XCTestCase {
             "About has no link to the website"
         )
         XCTAssertTrue(
+            UITest.scrollTo("settings.about.privacy", in: app),
+            "About has no link to the privacy policy, which App Review requires"
+        )
+        XCTAssertTrue(
             UITest.scrollTo("settings.about.acknowledgements", in: app),
             "About has no acknowledgements row"
         )

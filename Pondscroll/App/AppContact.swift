@@ -14,6 +14,10 @@ nonisolated enum AppContact {
         string: "https://www.pickysysadmin.ca/pondscroll-a-rss-reader-for-the-apple-ecosystem/"
     )!
 
+    /// App Review guideline 5.1.1 wants this reachable from inside the app as
+    /// well as in the App Store Connect metadata.
+    static let privacyPolicy = URL(string: "https://www.pickysysadmin.ca/privacy-policy/")!
+
     /// The version goes in the subject so a report says which build it's about.
     /// There is deliberately no prefilled body: nothing about the person's
     /// server or account should leave the app without them typing it.

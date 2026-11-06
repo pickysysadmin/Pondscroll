@@ -3144,7 +3144,9 @@ names as history. Dev installs read as a new app: sign in again, and delete the
 old `Honk-Tech` copies.
 
 Also added: version 1.0 build 1, copyright, the encryption flag, a privacy
-manifest, and About rows for feedback (#97), the website and acknowledgements.
+manifest, and About rows for feedback (#97), the website, the privacy policy and
+acknowledgements. The category is News, which Apple's category page says covers
+RSS readers.
 
 Publishing as an Individual, so the store's seller name is Eric Schewe.
 
@@ -3153,11 +3155,11 @@ passed. The full UI suites were not re-run after the rename.
 
 **Still owed before the first App Store submission:**
 - iCloud (#63), planned for a separate session. The toggle says "Coming soon...".
-- The website claims FreshRSS credentials sync through iCloud. They stay in the
-  local Keychain by design, so that line needs correcting.
-- The website needs a privacy policy and contact details. Once a policy page
-  exists, add a link in About beside the website row.
-- App Review needs a FreshRSS demo account reachable from the internet;
-  `rss.fizi.ca` resolves to a LAN address.
+- The blog privacy policy covers only the blog. Guideline 5.1.1(i) needs it to
+  say what the app does with data, so it needs a Pondscroll section. About
+  already links to it.
+- App Review needs a FreshRSS demo account, kept working for every submission.
+  `rss.fizi.ca` is public through Cloudflare (LAN address only on Eric's own
+  DNS), so check the login from outside the LAN, such as on cellular.
 - The in-app Readability.js updater downloads and runs JavaScript. Check it
   against App Review guideline 2.5.2 before submitting.
