@@ -3217,3 +3217,7 @@ alert, which no UI test can show because a UI-test launch has no iCloud.
 
 **Before release:** update the website's iCloud list and the privacy policy's iCloud,
 "Your account" and "Deleting your data" text. "Credentials are never synced" is now false.
+
+**#63 live check, 2026-11-05:** Eric set up an iPhone from scratch, signed in and turned
+on iCloud, then installed on an iPad and turned on iCloud, and everything synced. That
+covers step 1 of §6 in the iCloud note. Steps 2 to 9 are still open, as far as reported.
