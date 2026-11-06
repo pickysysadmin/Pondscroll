@@ -67,11 +67,11 @@ Five products, mapping onto #64's amounts minus the custom one:
 | `pondscroll.tip.yearly` | $99.99 | Cover a Year |
 
 **Product IDs may not contain hyphens.** Apple allows alphanumerics,
-underscores and periods only — so the bundle identifier `Honk-Tech.Pondscroll`
-cannot prefix them. Product IDs do not have to match the bundle ID; they only
-have to be unique across the account. Hence the bare `pondscroll.` prefix
-above. Getting this wrong is discovered in App Store Connect, months from now,
-after the IDs are already compiled in.
+underscores and periods only. Product IDs do not have to match the bundle ID
+(`ca.pickysysadmin.Pondscroll`); they only have to be unique across the account.
+Hence the bare `pondscroll.` prefix above, chosen when the bundle ID still had a
+hyphen in it and just as valid now. Getting this wrong is discovered in App
+Store Connect, months from now, after the IDs are already compiled in.
 
 **The prices in that table are indicative and must never appear in the code.**
 Prices come from Apple's price points, are set per storefront, and are

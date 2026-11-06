@@ -77,7 +77,7 @@ struct BackgroundPushTests {
 
     @MainActor
     private func makeEnvironment() -> AppEnvironment {
-        let suite = "ca.fizi.Pondscroll.backgroundPushTests"
+        let suite = "ca.pickysysadmin.Pondscroll.backgroundPushTests"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         return AppEnvironment(

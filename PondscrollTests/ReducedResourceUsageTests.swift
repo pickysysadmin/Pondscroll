@@ -66,7 +66,7 @@ struct ReducedResourceUsageTests {
 
     @MainActor
     private func makeEnvironment() -> AppEnvironment {
-        let suite = "ca.fizi.Pondscroll.reducedResourceUsageTests"
+        let suite = "ca.pickysysadmin.Pondscroll.reducedResourceUsageTests"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         return AppEnvironment(

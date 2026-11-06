@@ -48,9 +48,9 @@ nonisolated struct ReadingSession: Sendable, Equatable {
 nonisolated struct ReadingSessionStore: Sendable {
 
     private enum Key {
-        static let scope = "ca.fizi.Pondscroll.session.scope"
-        static let readFilter = "ca.fizi.Pondscroll.session.readFilter"
-        static let openArticle = "ca.fizi.Pondscroll.session.openArticle"
+        static let scope = "ca.pickysysadmin.Pondscroll.session.scope"
+        static let readFilter = "ca.pickysysadmin.Pondscroll.session.readFilter"
+        static let openArticle = "ca.pickysysadmin.Pondscroll.session.openArticle"
     }
 
     private let storage: any SettingsStoring

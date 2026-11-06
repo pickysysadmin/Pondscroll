@@ -168,7 +168,7 @@ struct CloudSettingsStoreTests {
         let before = rig.cloud.writtenKeys.count
 
         let keychain = KeychainCredentialStore(
-            service: "ca.fizi.Pondscroll.tests",
+            service: "ca.pickysysadmin.Pondscroll.tests",
             account: UUID().uuidString
         )
         let credentials = GReaderCredentials(

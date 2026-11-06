@@ -72,7 +72,7 @@ struct AppSettingsTests {
     func storedOutOfRangeSizeIsClampedOnRead() {
         // A build with a wider range, or a hand-edited plist.
         let storage = InMemorySettingsStore(
-            doubles: ["ca.fizi.Pondscroll.reader.fontSize": 3]
+            doubles: ["ca.pickysysadmin.Pondscroll.reader.fontSize": 3]
         )
         #expect(AppSettings(storage: storage).fontSize == AppSettings.fontSizeRange.lowerBound)
     }
@@ -80,7 +80,7 @@ struct AppSettingsTests {
     @Test("An unrecognized font family falls back to the system font")
     func unknownFamilyFallsBack() {
         let storage = InMemorySettingsStore(
-            strings: ["ca.fizi.Pondscroll.reader.fontFamily": "papyrus"]
+            strings: ["ca.pickysysadmin.Pondscroll.reader.fontFamily": "papyrus"]
         )
         #expect(AppSettings(storage: storage).fontFamily == .system)
     }
@@ -173,7 +173,7 @@ struct AppSettingsTests {
     @Test("A stored Pane 2 size from outside the range is clamped on read")
     func storedOutOfRangeListSizeIsClampedOnRead() {
         let storage = InMemorySettingsStore(
-            doubles: ["ca.fizi.Pondscroll.list.fontSize": 900]
+            doubles: ["ca.pickysysadmin.Pondscroll.list.fontSize": 900]
         )
         #expect(AppSettings(storage: storage).listFontSize == AppSettings.fontSizeRange.upperBound)
     }
@@ -181,7 +181,7 @@ struct AppSettingsTests {
     @Test("An unrecognized Pane 2 font family falls back to the system font")
     func unknownListFamilyFallsBack() {
         let storage = InMemorySettingsStore(
-            strings: ["ca.fizi.Pondscroll.list.fontFamily": "papyrus"]
+            strings: ["ca.pickysysadmin.Pondscroll.list.fontFamily": "papyrus"]
         )
         #expect(AppSettings(storage: storage).listFontFamily == .system)
     }
@@ -251,7 +251,7 @@ struct AppSettingsTests {
     func unrecognizedAppIconFallsBack() {
         // iCloud can hand down a name from a build that offered a third icon.
         let storage = InMemorySettingsStore(
-            strings: ["ca.fizi.Pondscroll.appearance.appIcon": "midnight"]
+            strings: ["ca.pickysysadmin.Pondscroll.appearance.appIcon": "midnight"]
         )
         #expect(AppSettings(storage: storage).appIcon == .dark)
     }
@@ -552,8 +552,8 @@ struct AppSettingsTests {
     @Test("A removed service's stored keys are cleared on launch")
     func legacyServiceKeysAreCleared() {
         let storage = InMemorySettingsStore(
-            strings: ["ca.fizi.Pondscroll.service.readabilityJS.url": "https://readability.example.com"],
-            bools: ["ca.fizi.Pondscroll.service.readabilityJS.enabled": true]
+            strings: ["ca.pickysysadmin.Pondscroll.service.readabilityJS.url": "https://readability.example.com"],
+            bools: ["ca.pickysysadmin.Pondscroll.service.readabilityJS.enabled": true]
         )
 
         _ = AppSettings(storage: storage)

@@ -152,7 +152,7 @@ final class AppEnvironment {
     /// cache or the dev account.
     static let uiTestingArgument = "-PondscrollUITesting"
 
-    private static let lastSyncDefaultsKey = "ca.fizi.Pondscroll.lastSyncedAt"
+    private static let lastSyncDefaultsKey = "ca.pickysysadmin.Pondscroll.lastSyncedAt"
 
     /// Which account the cache on disk belongs to, as `serverURL|username`.
     ///
@@ -163,7 +163,7 @@ final class AppEnvironment {
     /// credential in hand is *no*, and a Keychain read that fails once — a
     /// locked device on the first unlock after a reboot — costs the whole cache
     /// on the next sign-in. With it, that question has an answer.
-    private static let cacheOwnerDefaultsKey = "ca.fizi.Pondscroll.cacheOwner"
+    private static let cacheOwnerDefaultsKey = "ca.pickysysadmin.Pondscroll.cacheOwner"
 
     /// True when this process is the unit-test host rather than the app. The
     /// UI-test *target* runs out of process and is covered by the launch
@@ -270,7 +270,7 @@ final class AppEnvironment {
     /// leave changed — the developer's own settings, and the next run would
     /// start from wherever the last one stopped. Wiped at launch, so every
     /// seeded run begins at the documented defaults.
-    static let uiTestingDefaultsSuite = "ca.fizi.Pondscroll.uitests"
+    static let uiTestingDefaultsSuite = "ca.pickysysadmin.Pondscroll.uitests"
 
     /// Suppresses the wipe above for the second half of a persistence test —
     /// change a setting, relaunch with this, confirm it survived. Without it

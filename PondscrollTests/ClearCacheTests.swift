@@ -90,7 +90,7 @@ struct ClearCacheTests {
 
     @MainActor
     private func makeEnvironment() -> (AppEnvironment, UserDefaults) {
-        let suite = "ca.fizi.Pondscroll.clearCacheTests"
+        let suite = "ca.pickysysadmin.Pondscroll.clearCacheTests"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         let environment = AppEnvironment(
@@ -140,7 +140,7 @@ struct ClearCacheTests {
         // missing marker makes the next sign-in with these same credentials
         // read as a *different* account and purge what was just rebuilt.
         #expect(
-            defaults.string(forKey: "ca.fizi.Pondscroll.cacheOwner")
+            defaults.string(forKey: "ca.pickysysadmin.Pondscroll.cacheOwner")
                 == "https://rss.example.com|eric"
         )
     }
@@ -274,7 +274,7 @@ struct ClearCacheTests {
         Self.installServer()
         defer { StubURLProtocol.reset() }
 
-        let suite = "ca.fizi.Pondscroll.clearCacheTests.noAccount"
+        let suite = "ca.pickysysadmin.Pondscroll.clearCacheTests.noAccount"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         let environment = AppEnvironment(

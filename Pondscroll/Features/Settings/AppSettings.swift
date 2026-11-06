@@ -284,24 +284,24 @@ final class AppSettings {
     /// merge walks it, and because it is the list a test asserts the ubiquitous
     /// store's contents against — no credential key can appear in it.
     nonisolated enum Key {
-        static let fontSize = "ca.fizi.Pondscroll.reader.fontSize"
-        static let fontFamily = "ca.fizi.Pondscroll.reader.fontFamily"
-        static let listFontSize = "ca.fizi.Pondscroll.list.fontSize"
-        static let listFontFamily = "ca.fizi.Pondscroll.list.fontFamily"
-        static let theme = "ca.fizi.Pondscroll.appearance.theme"
-        static let appIcon = "ca.fizi.Pondscroll.appearance.appIcon"
-        static let retentionDays = "ca.fizi.Pondscroll.cache.retentionDays"
-        static let wordsPerMinute = "ca.fizi.Pondscroll.reading.wordsPerMinute"
-        static let progressPlacement = "ca.fizi.Pondscroll.reading.progressPlacement"
-        static let aiSystemPrompt = "ca.fizi.Pondscroll.ai.systemPrompt"
-        static let defaultSource = "ca.fizi.Pondscroll.service.defaultSource"
+        static let fontSize = "ca.pickysysadmin.Pondscroll.reader.fontSize"
+        static let fontFamily = "ca.pickysysadmin.Pondscroll.reader.fontFamily"
+        static let listFontSize = "ca.pickysysadmin.Pondscroll.list.fontSize"
+        static let listFontFamily = "ca.pickysysadmin.Pondscroll.list.fontFamily"
+        static let theme = "ca.pickysysadmin.Pondscroll.appearance.theme"
+        static let appIcon = "ca.pickysysadmin.Pondscroll.appearance.appIcon"
+        static let retentionDays = "ca.pickysysadmin.Pondscroll.cache.retentionDays"
+        static let wordsPerMinute = "ca.pickysysadmin.Pondscroll.reading.wordsPerMinute"
+        static let progressPlacement = "ca.pickysysadmin.Pondscroll.reading.progressPlacement"
+        static let aiSystemPrompt = "ca.pickysysadmin.Pondscroll.ai.systemPrompt"
+        static let defaultSource = "ca.pickysysadmin.Pondscroll.service.defaultSource"
 
         static func serviceURL(_ service: FullTextService) -> String {
-            "ca.fizi.Pondscroll.service.\(service.rawValue).url"
+            "ca.pickysysadmin.Pondscroll.service.\(service.rawValue).url"
         }
 
         static func serviceEnabled(_ service: FullTextService) -> String {
-            "ca.fizi.Pondscroll.service.\(service.rawValue).enabled"
+            "ca.pickysysadmin.Pondscroll.service.\(service.rawValue).enabled"
         }
 
         /// Everything the iCloud mirror carries. The account is absent by
@@ -318,8 +318,8 @@ final class AppSettings {
         /// be cleared rather than ignored: an untouched value in the iCloud
         /// mirror outlives every device that wrote it.
         static let legacy = [
-            "ca.fizi.Pondscroll.service.readabilityJS.url",
-            "ca.fizi.Pondscroll.service.readabilityJS.enabled",
+            "ca.pickysysadmin.Pondscroll.service.readabilityJS.url",
+            "ca.pickysysadmin.Pondscroll.service.readabilityJS.enabled",
         ]
     }
 

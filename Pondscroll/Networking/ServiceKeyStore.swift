@@ -51,7 +51,7 @@ nonisolated enum ServiceKeyHost {
 
 /// The store a test launch gets instead of the Keychain.
 ///
-/// Same argument as `EphemeralCredentialStore`: `ca.fizi.Pondscroll.serviceKey`
+/// Same argument as `EphemeralCredentialStore`: `ca.pickysysadmin.Pondscroll.serviceKey`
 /// is device state that outlives an install and is shared by every launch on
 /// the device, so a test launch bound to the real store reads whichever key the
 /// developer last saved, and a test that typed one in would leave it behind.
@@ -103,7 +103,7 @@ nonisolated struct KeychainServiceKeyStore: ServiceKeyStoring {
 
     private let service: String
 
-    init(service: String = "ca.fizi.Pondscroll.serviceKey") {
+    init(service: String = "ca.pickysysadmin.Pondscroll.serviceKey") {
         self.service = service
     }
 

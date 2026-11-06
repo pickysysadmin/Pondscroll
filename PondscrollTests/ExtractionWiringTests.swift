@@ -267,7 +267,7 @@ struct ServiceKeyStoreTests {
     private static let host = "ftr.example.com"
 
     private func store() -> KeychainServiceKeyStore {
-        KeychainServiceKeyStore(service: "ca.fizi.Pondscroll.tests.\(UUID().uuidString)")
+        KeychainServiceKeyStore(service: "ca.pickysysadmin.Pondscroll.tests.\(UUID().uuidString)")
     }
 
     /// Removes every service's key, not just the one a test wrote. A test that

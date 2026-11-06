@@ -107,7 +107,7 @@ struct AccountRemovalRaceTests {
     private func makeEnvironment(
         credentials: GReaderCredentials?
     ) -> (AppEnvironment, UserDefaults) {
-        let suite = "ca.fizi.Pondscroll.accountRemovalRaceTests"
+        let suite = "ca.pickysysadmin.Pondscroll.accountRemovalRaceTests"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         let environment = AppEnvironment(
@@ -172,7 +172,7 @@ struct AccountRemovalRaceTests {
         // The tell the audit named: an app claiming to have synced an account
         // it no longer has.
         #expect(environment.lastSyncedAt == nil)
-        #expect(defaults.object(forKey: "ca.fizi.Pondscroll.lastSyncedAt") == nil)
+        #expect(defaults.object(forKey: "ca.pickysysadmin.Pondscroll.lastSyncedAt") == nil)
     }
 
     // MARK: - The merge

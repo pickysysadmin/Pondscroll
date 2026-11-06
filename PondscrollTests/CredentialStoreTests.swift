@@ -20,7 +20,7 @@ struct CredentialStoreTests {
     private func makeStore() -> KeychainCredentialStore {
         // A unique account per run so a failed test can't poison the next one.
         KeychainCredentialStore(
-            service: "ca.fizi.Pondscroll.tests",
+            service: "ca.pickysysadmin.Pondscroll.tests",
             account: UUID().uuidString
         )
     }

@@ -229,7 +229,7 @@ final class LocalReadabilityExtractor {
         // A failure here degrades to "subresources load", not to "extraction
         // breaks", so it's swallowed rather than surfaced.
         let list = try? await WKContentRuleListStore.default()?.compileContentRuleList(
-            forIdentifier: "ca.fizi.Pondscroll.extraction.blockAll",
+            forIdentifier: "ca.pickysysadmin.Pondscroll.extraction.blockAll",
             encodedContentRuleList: rules
         )
         cachedBlocker = list

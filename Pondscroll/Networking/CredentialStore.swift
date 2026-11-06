@@ -69,7 +69,7 @@ nonisolated struct KeychainCredentialStore: CredentialStoring {
     private let service: String
     private let account: String
 
-    init(service: String = "ca.fizi.Pondscroll.freshrss", account: String = "primary") {
+    init(service: String = "ca.pickysysadmin.Pondscroll.freshrss", account: String = "primary") {
         self.service = service
         self.account = account
     }

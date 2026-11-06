@@ -90,11 +90,11 @@ struct ReadingSessionTests {
         let (session, storage) = store()
 
         for value in ["", "feed:", "category:", "everything", "Feed:feed/1"] {
-            storage.setString(value, forKey: "ca.fizi.Pondscroll.session.scope")
+            storage.setString(value, forKey: "ca.pickysysadmin.Pondscroll.session.scope")
             #expect(session.load().scope == nil)
         }
 
-        storage.setString("neither", forKey: "ca.fizi.Pondscroll.session.readFilter")
+        storage.setString("neither", forKey: "ca.pickysysadmin.Pondscroll.session.readFilter")
         #expect(session.load().readFilter == nil)
     }
 

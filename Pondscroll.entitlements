@@ -7,14 +7,15 @@
   again: automatic signing refuses it with "Personal development teams,
   including 'Eric Schewe', do not support the iCloud capability." Team
   8WB2PKB5YF is a free personal team, and iCloud is a paid-programme
-  capability, so this cannot be provisioned as things stand.
+  capability, so it could not be provisioned then. The team has since joined
+  the paid programme, so that no longer blocks it (#63 tracks the work).
 
-  The app ships the mirror anyway — CloudSettingsStore.swift, the toggle, and
+  The mirror is already in the app — CloudSettingsStore.swift, the toggle, and
   its unit tests. Without the entitlement `UbiquitousKeyValueStore.isAvailable`
   answers false at compile time and the toggle reports itself unavailable rather
   than pretending to sync.
 
-  On a paid team the whole change is two build settings in both app build
+  The whole change is two build settings in both app build
   configurations: point CODE_SIGN_ENTITLEMENTS at this file, and add
   PONDSCROLL_ICLOUD to SWIFT_ACTIVE_COMPILATION_CONDITIONS. Nothing in Swift
   changes. Full account in docs/notes/03-iCloudImplementation.md.

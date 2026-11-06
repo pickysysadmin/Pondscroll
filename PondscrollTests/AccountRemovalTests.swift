@@ -224,7 +224,7 @@ struct AccountRemovalTests {
         // The tell that the sync wrote back after the purge: an app claiming to
         // have synced an account it no longer has.
         #expect(environment.lastSyncedAt == nil)
-        #expect(defaults.object(forKey: "ca.fizi.Pondscroll.lastSyncedAt") == nil)
+        #expect(defaults.object(forKey: "ca.pickysysadmin.Pondscroll.lastSyncedAt") == nil)
     }
 
     // MARK: Environment
@@ -240,7 +240,7 @@ struct AccountRemovalTests {
         credentials: GReaderCredentials?,
         session: URLSession = .shared
     ) -> (AppEnvironment, UserDefaults) {
-        let suite = "ca.fizi.Pondscroll.accountRemovalTests"
+        let suite = "ca.pickysysadmin.Pondscroll.accountRemovalTests"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         let environment = AppEnvironment(
@@ -275,7 +275,7 @@ struct AccountRemovalTests {
         #expect(environment.sidebar.categories.isEmpty)
         // A signed-out install has never synced, and says so.
         #expect(environment.lastSyncedAt == nil)
-        #expect(defaults.object(forKey: "ca.fizi.Pondscroll.lastSyncedAt") == nil)
+        #expect(defaults.object(forKey: "ca.pickysysadmin.Pondscroll.lastSyncedAt") == nil)
     }
 
     @Test("Signing out pops the reader")
@@ -307,9 +307,9 @@ struct AccountRemovalTests {
         // this asserts the fallback rather than the injection. `isHostingTests`
         // is true in this process, and the same branch covers the UI-test
         // launch argument. The service key was the one that was missing it: the
-        // real store reads `ca.fizi.Pondscroll.serviceKey`, which survives an
+        // real store reads `ca.pickysysadmin.Pondscroll.serviceKey`, which survives an
         // install and is shared by every launch on the device.
-        let suite = "ca.fizi.Pondscroll.keychainGateTests"
+        let suite = "ca.pickysysadmin.Pondscroll.keychainGateTests"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         let environment = AppEnvironment(

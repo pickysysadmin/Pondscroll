@@ -131,7 +131,7 @@ nonisolated protocol CloudSettingsSyncing: AnyObject, Sendable {
 /// `Networking/` references `SettingsStoring` at all.
 nonisolated final class CloudBackedSettingsStore: SettingsStoring, CloudSettingsSyncing, @unchecked Sendable {
 
-    static let enabledKey = "ca.fizi.Pondscroll.icloud.enabled"
+    static let enabledKey = "ca.pickysysadmin.Pondscroll.icloud.enabled"
 
     private let local: any SettingsStoring
     private let cloud: any SettingsStoring

@@ -32,7 +32,7 @@ SwiftData sync.
 
 The exact key list is `AppSettings.Key.synced` in
 `Pondscroll/Features/Settings/AppSettings.swift`. Every key is namespaced
-`ca.fizi.Pondscroll.*`:
+`ca.pickysysadmin.Pondscroll.*`:
 
 | Key | What |
 |---|---|
@@ -237,7 +237,7 @@ When the Apple Developer Program membership exists:
 
 3. **Set both build settings, in both app configurations** — configurations
    `241582B7` (Debug) and `241582B8` (Release), the ones with
-   `PRODUCT_BUNDLE_IDENTIFIER = "Honk-Tech.Pondscroll"`:
+   `PRODUCT_BUNDLE_IDENTIFIER = "ca.pickysysadmin.Pondscroll"`:
 
    ```
    CODE_SIGN_ENTITLEMENTS = Pondscroll.entitlements
@@ -280,7 +280,7 @@ When the Apple Developer Program membership exists:
 - **The store is a process singleton.** It cannot be stood up per-test, which is
   why `KeyValueStoring` exists at all. Any new test must use the fake.
 - **Changing the bundle ID changes the container.** The entitlement value is
-  derived from `CFBundleIdentifier`, so renaming `Honk-Tech.Pondscroll` orphans
+  derived from `CFBundleIdentifier`, so renaming `ca.pickysysadmin.Pondscroll` orphans
   every synced value. Not a blocker, worth knowing.
 - **macOS needs the sandbox entitlement too.** The app already sets
   `ENABLE_APP_SANDBOX = YES`; iCloud KVS works within it, but confirm the macOS
