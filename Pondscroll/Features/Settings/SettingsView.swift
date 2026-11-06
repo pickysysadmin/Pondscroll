@@ -150,7 +150,7 @@ struct SettingsView: View {
         } header: {
             Text("Account")
         } footer: {
-            Text("Removing the account deletes everything cached on this device. Your settings and any service API keys are kept. TLS is required.")
+            Text("Removing the account deletes everything cached on this device. Your settings and any service API keys are kept.")
         }
     }
 
