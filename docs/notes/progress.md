@@ -3255,10 +3255,23 @@ Learned while building it:
   the app.
 - A landscape iPad screenshot from `XCUIScreen` is portrait pixels plus an orientation
   flag. The test redraws it upright, because App Store Connect checks pixel sizes.
-- **#99: with App Theme = Dark the reader is blank** on both devices. It's
-  reproducible, and Light renders the same article fine. The `LayoutTests` theme checks
-  measure mean brightness, so they pass a blank dark page. No dark store shot until it's
-  fixed.
+- **#99: with App Theme = Dark the reader is blank** on the iOS simulator. It's
+  reproducible, and Light renders the same article fine. Eric says dark mode has
+  worked on his real iPhone and iPad since the first build, and the Mac run below
+  renders dark correctly, so it looks simulator-only. The `LayoutTests` theme checks
+  measure mean brightness, so they pass a blank dark page either way.
 
-Mac screenshots aren't done. They need Eric at the machine for UI automation, and
-the iCloud signing block (MUSTARDSEED) still applies.
+**Mac** (`scripts/store-screenshots.sh mac`, Eric at the machine): 4 shots, each the
+app window padded onto a 2880×1800 canvas. Things to know about it:
+- It builds ad hoc with `CODE_SIGN_ENTITLEMENTS=` and
+  `SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG` on the command line, which drops the
+  iCloud entitlement and flag together as the iCloud note requires. Normal signing
+  fails with "No profiles", and `-allowProvisioningUpdates` was deliberately not used.
+- It signs in to the real Mac app's Keychain item and cache. The script refuses if
+  `cacheOwner` names any other account, and it signs out afterwards (Keychain item,
+  `default.store*`, the preferences plist).
+- Eric's firewall app asks about the unsigned build on first connect. The test's
+  sign-in wait is 180 s to leave time to answer. Pick "Any connection": images and
+  favicons come from other hosts.
+- `StoreScreenshotTests` didn't compile for macOS at first (`XCUIDevice.orientation`).
+  It does now, so the Mac UI suite builds again.

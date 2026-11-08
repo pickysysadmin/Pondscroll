@@ -40,13 +40,16 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
             throw XCTSkip("Store screenshots run only from scripts/store-screenshots.sh")
         }
 
+        #if os(iOS)
         XCUIDevice.shared.appearance = .light
         if UITest.isPad {
             XCUIDevice.shared.orientation = .landscapeLeft
         }
+        #endif
 
         let app = XCUIApplication()
         app.launch()
+        self.app = app
 
         signInIfAsked(app, server: server, username: username, password: password)
 
@@ -55,9 +58,9 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         XCTAssertTrue(category.waitForExistence(timeout: 120), "The first sync never finished")
         settle(4) // favicons
 
-        // Pane 1. The iPad shows the detail column beside it, so the sidebar
-        // shot there is taken with a category already open instead.
-        if UITest.isPad {
+        // Pane 1. The iPad and the Mac show the detail column beside it, so
+        // the sidebar shot there is taken with a category already open instead.
+        if !UITest.isCompact {
             category.tapOrClick()
             XCTAssertTrue(UITest.waitForSeededRows(in: app, timeout: 30))
             settle(3)
@@ -86,15 +89,21 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         shot("04-typography")
         XCTAssertTrue(UITest.dismissPopover("reader.type.family", in: app))
 
-        // Settings last. No dark-theme shot yet: with App Theme set to Dark
-        // the reader draws nothing at all (found 2026-11-07, while building this).
-        // `XCUIDevice.shared.appearance` is no way around it either — it doesn't
-        // reach the app on the cloned simulator xcodebuild runs this on.
+        // Settings last. No dark-theme shot yet: on the simulator, with App
+        // Theme set to Dark, the reader draws nothing at all (#99). Real
+        // devices render it fine. `XCUIDevice.shared.appearance` is no way
+        // around it either: it doesn't reach the app on the cloned simulator
+        // xcodebuild runs this on.
         UITest.closeReader(in: app)
         XCTAssertTrue(UITest.element("articles.root", in: app).waitForExistence(timeout: 10))
         XCTAssertTrue(UITest.openSettings(in: app))
         settle(2)
+        #if os(macOS)
+        shot("05-settings", window: app.windows["Settings"])
+        UITest.closeSettings(in: app)
+        #else
         shot("05-settings")
+        #endif
     }
 
     // MARK: - Steps
@@ -121,7 +130,10 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         XCTAssertTrue(submit.waitForExistence(timeout: 5))
         submit.tapOrClick()
         XCTAssertTrue(
-            UITest.element("account.root", in: app).waitForNonExistence(timeout: 60),
+            // Long, for the Mac: its test build is signed ad hoc, so a
+            // firewall like Little Snitch asks about it afresh and someone has
+            // to answer before the sign-in can go through.
+            UITest.element("account.root", in: app).waitForNonExistence(timeout: 180),
             "Sign-in did not complete: \(UITest.element("account.error", in: app).label)"
         )
     }
@@ -144,8 +156,11 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
     /// back as portrait pixels plus an orientation flag, and App Store Connect
     /// checks pixel dimensions, so 2064x2752 with a rotate flag isn't a valid
     /// landscape 13-inch shot. Redrawing applies the rotation to the pixels.
+    /// The app under test, for the Mac's window screenshots.
+    @MainActor private var app: XCUIApplication?
+
     @MainActor
-    private func shot(_ name: String) {
+    private func shot(_ name: String, window: XCUIElement? = nil) {
         #if canImport(UIKit)
         let image = XCUIScreen.main.screenshot().image
         let format = UIGraphicsImageRendererFormat()
@@ -155,7 +170,10 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         }
         let attachment = XCTAttachment(data: upright, uniformTypeIdentifier: "public.png")
         #else
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        // The window, not the screen: a macOS screen shot is the whole desktop.
+        // The script pads it out to a 16:10 App Store size.
+        let target = window ?? app?.windows.firstMatch
+        let attachment = XCTAttachment(screenshot: target?.screenshot() ?? XCUIScreen.main.screenshot())
         #endif
         attachment.name = name
         attachment.lifetime = .keepAlways

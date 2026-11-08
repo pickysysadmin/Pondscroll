@@ -12,6 +12,7 @@
 #   scripts/store-screenshots.sh              # reset, then iPhone and iPad shots
 #   scripts/store-screenshots.sh iphone       # reset, then one device
 #   scripts/store-screenshots.sh ipad
+#   scripts/store-screenshots.sh mac          # needs someone at the machine
 #
 # Run `reset` before each submission too. Every article the reviewer, or a
 # screenshot run, opens is marked read on the server, and an account with
@@ -21,9 +22,7 @@
 # Connect asks for: 6.9" iPhone (1320x2868) and 13" iPad (2064x2752, landscape
 # here). The simulators' status bars are set to 9:41 with a full battery.
 #
-# macOS isn't here. The Mac UI suite needs Eric at the machine to grant
-# automation permission, and the Mac can't sign with the iCloud capability until
-# MUSTARDSEED is registered on the paid team.
+# macOS isn't in `all`: it needs someone at the machine. See capture_mac.
 #
 set -u
 cd "$(dirname "$0")/.."
@@ -113,12 +112,24 @@ capture() {
     -only-testing:PondscrollUITests/StoreScreenshotTests \
     -resultBundlePath "$bundle" || { print -u2 "test failed: $bundle"; return 1; }
 
-  local raw="TestResults/screenshots-$device-$stamp"
+  export_shots "$bundle" "$device"
+  # xcodebuild may have shut the original down to clone it.
+  xcrun simctl status_bar "$sim" clear 2>/dev/null
+  return 0
+}
+
+# Copies a run's attachments to docs/appstore/screenshots/$2, named as the test
+# named them. With $3 = pad, each one is scaled into a 2880x1800 canvas, the
+# largest 16:10 Mac size App Store Connect takes. A Mac shot is a window, and a
+# window is never exactly 16:10.
+export_shots() {
+  local bundle=$1 device=$2 pad=${3:-}
+  local raw="${bundle%.xcresult}"
   xcrun xcresulttool export attachments --path "$bundle" --output-path "$raw" >/dev/null
   local out="docs/appstore/screenshots/$device"
   rm -rf "$out"; mkdir -p "$out"
   # The manifest maps exported file names back to the names the test gave.
-  python3 - "$raw" "$out" <<'PY'
+  python3 -I - "$raw" "$out" <<'PY2'
 import json, os, shutil, sys
 raw, out = sys.argv[1:]
 for test in json.load(open(os.path.join(raw, "manifest.json"))):
@@ -128,10 +139,72 @@ for test in json.load(open(os.path.join(raw, "manifest.json"))):
         stem = name.split("_")[0]
         shutil.copy(os.path.join(raw, a["exportedFileName"]), os.path.join(out, stem + ".png"))
         print("  " + stem + ".png")
-PY
-  # xcodebuild may have shut the original down to clone it.
-  xcrun simctl status_bar "$sim" clear 2>/dev/null
-  return 0
+PY2
+  [[ "$pad" == pad ]] || return 0
+  local f w h
+  for f in "$out"/*.png; do
+    w=$(sips -g pixelWidth "$f" | awk '/pixelWidth/ {print $2}')
+    h=$(sips -g pixelHeight "$f" | awk '/pixelHeight/ {print $2}')
+    # Fit inside 90% of the canvas, then pad out to it.
+    read -r nw nh <<< "$(python3 -I -c "w,h=$w,$h; f=min(2592/w,1620/h); print(round(w*f), round(h*f))")"
+    sips --resampleHeightWidth "$nh" "$nw" "$f" >/dev/null
+    sips -p 1800 2880 --padColor E9EEF3 "$f" >/dev/null
+  done
+}
+
+# MARK: - Mac
+
+# The Mac app's own data, which a Mac run signs in to as the reviewer.
+MAC_CONTAINER="$HOME/Library/Containers/$BUNDLE_ID/Data"
+KEYCHAIN_SERVICE="$BUNDLE_ID.freshrss"
+OWNER_KEY="ca.pickysysadmin.Pondscroll.cacheOwner"
+
+mac_owner() {
+  defaults read "$MAC_CONTAINER/Library/Preferences/$BUNDLE_ID.plist" "$OWNER_KEY" 2>/dev/null
+}
+
+mac_sign_out() {
+  security delete-generic-password -s "$KEYCHAIN_SERVICE" >/dev/null 2>&1
+  rm -f "$MAC_CONTAINER/Library/Application Support/"default.store*(N)
+  defaults delete "$MAC_CONTAINER/Library/Preferences/$BUNDLE_ID.plist" >/dev/null 2>&1
+}
+
+# There's no simulator to erase on a Mac. The run signs in to the real Mac app's
+# Keychain item and cache, so it refuses if those belong to anyone else, and
+# signs out again afterwards.
+#
+# Signed ad hoc without the iCloud entitlement and flag: the Mac can't sign
+# with the iCloud capability until it is registered on the paid team. Both go
+# together, per docs/notes/03-iCloudImplementation.md §3. Someone has to be at
+# the machine for UI automation.
+capture_mac() {
+  local owner; owner=$(mac_owner)
+  if [[ -n "$owner" && "$owner" != *"|$PONDSCROLL_TEST_USER2" ]]; then
+    print -u2 "the Mac app is signed in as '$owner'. Not touching it."
+    return 2
+  fi
+  print "== Mac"
+  mac_sign_out
+
+  local stamp; stamp=$(date +%Y%m%d-%H%M%S)
+  local bundle="TestResults/screenshots-mac-$stamp.xcresult"
+  mkdir -p TestResults
+  TEST_RUNNER_PONDSCROLL_SCREENSHOTS=1 \
+  TEST_RUNNER_PONDSCROLL_SCREENSHOT_URL="$PONDSCROLL_TEST_URL" \
+  TEST_RUNNER_PONDSCROLL_SCREENSHOT_USER="$PONDSCROLL_TEST_USER2" \
+  TEST_RUNNER_PONDSCROLL_SCREENSHOT_PASSWORD="$PONDSCROLL_TEST_PASSWORD2" \
+  xcodebuild test -quiet \
+    -project Pondscroll.xcodeproj -scheme Pondscroll \
+    -destination platform=macOS -derivedDataPath TestResults/dd-mac \
+    CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+    PROVISIONING_PROFILE_SPECIFIER= CODE_SIGN_ENTITLEMENTS= \
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG \
+    -only-testing:PondscrollUITests/StoreScreenshotTests \
+    -resultBundlePath "$bundle"
+  local rc=$?
+  mac_sign_out
+  (( rc == 0 )) || { print -u2 "test failed: $bundle"; return 1; }
+  export_shots "$bundle" mac pad
 }
 
 # MARK: -
@@ -140,5 +213,6 @@ case "${1:-all}" in
   reset)  reset_account ;;
   all)    reset_account && capture iphone && capture ipad && reset_account ;;
   iphone|ipad) reset_account && capture "$1" && reset_account ;;
-  *) print -u2 "usage: $0 [reset|all|iphone|ipad]"; exit 2 ;;
+  mac)    reset_account && capture_mac && reset_account ;;
+  *) print -u2 "usage: $0 [reset|all|iphone|ipad|mac]"; exit 2 ;;
 esac

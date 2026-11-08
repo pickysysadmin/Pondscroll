@@ -81,20 +81,26 @@ Pondscroll is free. If you enjoy it, you can leave an optional tip in Settings. 
 ## Screenshots
 
 Upload in file-name order. All are real app screens, taken against the review
-account by `scripts/store-screenshots.sh`. The iPhone set is 6.9" (1320×2868) and
-the iPad set is 13" landscape (2752×2064). App Store Connect scales those down for
-the smaller device sizes, so no other sizes are needed.
+account by `scripts/store-screenshots.sh`. The iPhone set is 6.9" (1320×2868), the
+iPad set is 13" landscape (2752×2064), and the Mac set is 2880×1800. App Store
+Connect scales the iPhone and iPad sets down for smaller devices, so no other
+sizes are needed.
 
-| iPhone | iPad |
-|---|---|
-| `01-feeds` — folders, feeds and unread counts | `01-feeds-and-articles` — sidebar beside the list |
-| `02-articles` — a folder's articles grouped by day | |
-| `03-reader` — a NASA Image of the Day post | `03-reader` |
-| `04-typography` — the text size and font popover | `04-typography` |
-| `05-settings` | `05-settings` |
+| iPhone | iPad | Mac |
+|---|---|---|
+| `01-feeds` — folders, feeds and unread counts | `01-feeds-and-articles` — sidebar beside the list | `01-feeds-and-articles` |
+| `02-articles` — a folder's articles grouped by day | | |
+| `03-reader` — a NASA Image of the Day post | `03-reader` | `03-reader` |
+| `04-typography` — the text size and font popover | `04-typography` | `04-typography` |
+| `05-settings` | `05-settings` | `05-settings` |
 
-**No dark-mode shot yet.** With App Theme set to Dark, the reader draws nothing
-(#99). Fix that before release, then add the shot back to `StoreScreenshotTests`.
+The Mac shots are the app's window on a plain background, in whatever appearance
+the Mac is in when the run happens. The ones committed are dark.
+
+**No dark-mode iPhone/iPad shot yet.** On the iOS simulator, with App Theme set to
+Dark, the reader draws nothing (#99). Real devices and the Mac render it fine, so
+it's a simulator problem rather than a release blocker. Add the shot back to
+`StoreScreenshotTests` once it's understood.
 
 The feeds are chosen so the screenshots don't show anyone else's copyrighted
 writing or photos: NASA (public domain), Wikipedia and Wikimedia Commons
