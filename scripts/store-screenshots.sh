@@ -106,15 +106,24 @@ capture() {
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_URL="$PONDSCROLL_TEST_URL" \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_USER="$PONDSCROLL_TEST_USER2" \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_PASSWORD="$PONDSCROLL_TEST_PASSWORD2" \
+  # Parallel testing off: it's one test, and with it on xcodebuild boots a
+  # clone beside the original, two simulators where one will do. This runs on
+  # a fanless MacBook Air; see the throttling note in the project memory.
   xcodebuild test -quiet \
     -project Pondscroll.xcodeproj -scheme Pondscroll \
     -destination "platform=iOS Simulator,id=$sim" \
+    -parallel-testing-enabled NO \
     -only-testing:PondscrollUITests/StoreScreenshotTests \
-    -resultBundlePath "$bundle" || { print -u2 "test failed: $bundle"; return 1; }
+    -resultBundlePath "$bundle"
+  local rc=$?
+
+  # Shut down whatever the outcome, so `all` never has the iPhone and the iPad
+  # simulators up at the same time.
+  xcrun simctl status_bar "$sim" clear 2>/dev/null
+  xcrun simctl shutdown "$sim" 2>/dev/null
+  (( rc == 0 )) || { print -u2 "test failed: $bundle"; return 1; }
 
   export_shots "$bundle" "$device"
-  # xcodebuild may have shut the original down to clone it.
-  xcrun simctl status_bar "$sim" clear 2>/dev/null
   return 0
 }
 
@@ -211,8 +220,13 @@ capture_mac() {
 
 case "${1:-all}" in
   reset)  reset_account ;;
-  all)    reset_account && capture iphone && capture ipad && reset_account ;;
-  iphone|ipad) reset_account && capture "$1" && reset_account ;;
-  mac)    reset_account && capture_mac && reset_account ;;
+  # The closing reset runs even when a capture fails: a failed run has still
+  # opened articles, and the account has to go back to all-unread either way.
+  all)    reset_account || exit 1
+          capture iphone && capture ipad; rc=$?; reset_account; exit $rc ;;
+  iphone|ipad) reset_account || exit 1
+          capture "$1"; rc=$?; reset_account; exit $rc ;;
+  mac)    reset_account || exit 1
+          capture_mac; rc=$?; reset_account; exit $rc ;;
   *) print -u2 "usage: $0 [reset|all|iphone|ipad|mac]"; exit 2 ;;
 esac
