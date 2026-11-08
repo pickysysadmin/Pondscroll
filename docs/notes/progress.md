@@ -3223,3 +3223,42 @@ alert, which no UI test can show because a UI-test launch has no iCloud.
 **#63 live check, 2026-11-05:** Eric set up an iPhone from scratch, signed in and turned
 on iCloud, then installed on an iPad and turned on iCloud, and everything synced. That
 covers step 1 of §6 in the iCloud note. Steps 2 to 9 are still open, as far as reported.
+
+### App Store listing, screenshots and the review account (2026-11-07)
+
+`docs/appstore/listing.md` has every App Store Connect text field (all within Apple's
+limits), the App Review notes, and suggested answers for the privacy label and age
+rating. Screenshots are in `docs/appstore/screenshots/`. There are 5 iPhone shots at
+6.9" (1320×2868) and 4 iPad shots at 13" landscape (2752×2064).
+
+**Review account.** `appleReviewer` (the second account in `.env.local`) now has
+7 feeds in 4 folders: NASA Image of the Day, Wikipedia Featured Articles, Wikimedia
+Picture of the Day, WebKit, Swift.org, FreshRSS releases, The Picky SysAdmin. They're
+chosen so the screenshots don't show anyone else's copyrighted writing. NASA News was
+added and then dropped: it duplicates Image of the Day and carries APOD photos, which
+are often the photographers' own copyright. NASA Science's feed was rejected by
+FreshRSS. The sign-in works from outside the LAN, checked by pinning Cloudflare's
+address.
+
+**`scripts/store-screenshots.sh`** marks everything unread, erases the app and its
+Keychain on the iPhone 18 Pro Max and iPad Pro 13" (M5) simulators, sets the status bar
+to 9:41, and runs `StoreScreenshotTests` with the reviewer account passed as
+`TEST_RUNNER_` variables. Then it exports the attachments and marks everything unread
+again. `scripts/store-screenshots.sh reset` only does the unread reset. **Run it
+before each submission**: opening an article marks it read, and Pane 1 hides anything
+with nothing unread. That test is the only one in the UI target that touches the
+network, and it skips unless the script launched it.
+
+Learned while building it:
+- xcodebuild runs the UI target on a *clone* of the simulator. `simctl status_bar` on
+  the original still reaches the clone, but `XCUIDevice.shared.appearance` didn't reach
+  the app.
+- A landscape iPad screenshot from `XCUIScreen` is portrait pixels plus an orientation
+  flag. The test redraws it upright, because App Store Connect checks pixel sizes.
+- **#99: with App Theme = Dark the reader is blank** on both devices. It's
+  reproducible, and Light renders the same article fine. The `LayoutTests` theme checks
+  measure mean brightness, so they pass a blank dark page. No dark store shot until it's
+  fixed.
+
+Mac screenshots aren't done. They need Eric at the machine for UI automation, and
+the iCloud signing block (MUSTARDSEED) still applies.

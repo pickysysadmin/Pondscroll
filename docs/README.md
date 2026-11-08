@@ -13,6 +13,7 @@ to the app target — so design artifacts live here at the repo root instead.
 | `docs/notes/` | Requirements, idea dumps, feature specs, decisions, the implementation plan |
 | `docs/references/` | Reference material for behaviour the code has to get right |
 | `docs/screenshots/` | Reference screenshots, mockups, inspiration |
+| `docs/appstore/` | App Store listing copy, review notes, and the store screenshots |
 
 ### `docs/references/`
 
