@@ -93,14 +93,16 @@ sizes are needed.
 | `03-reader` — a NASA Image of the Day post | `03-reader` | `03-reader` |
 | `04-typography` — the text size and font popover | `04-typography` | `04-typography` |
 | `05-settings` | `05-settings` | `05-settings` |
+| `06-reader-dark` — another NASA post, App Theme set to Dark | `06-reader-dark` | |
 
 The Mac shots are the app's window on a plain background, in whatever appearance
 the Mac is in when the run happens. The ones committed are dark.
 
-**No dark-mode iPhone/iPad shot yet.** On the iOS simulator, with App Theme set to
-Dark, the reader draws nothing (#99). Real devices and the Mac render it fine, so
-it's a simulator problem rather than a release blocker. Add the shot back to
-`StoreScreenshotTests` once it's understood.
+The iPhone and iPad `06-reader-dark` shots set App Theme to Dark in the app; the
+Mac has none of its own because its whole set is dark already. Each reader shot
+waits until the article and its photo are drawn: on a busy simulator the reader
+can stay blank for several seconds after it opens, which is most likely what #99
+was.
 
 The feeds are chosen so the screenshots don't show anyone else's copyrighted
 writing or photos: NASA (public domain), Wikipedia and Wikimedia Commons

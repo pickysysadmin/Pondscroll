@@ -81,7 +81,11 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         XCTAssertTrue(photoPost.waitForExistence(timeout: 10), "No NASA Image of the Day row")
         photoPost.tapOrClick()
         XCTAssertTrue(UITest.element("reader.body", in: app).waitForExistence(timeout: 20))
-        settle(6) // the photo, and the progress meter
+        // The text and the photo, which a fixed pause doesn't reliably cover
+        // on a busy simulator (#99), then a moment for the progress meter.
+        let ink = UITest.waitForReaderToDraw(in: app, above: Self.photoInk)
+        XCTAssertGreaterThan(ink, Self.photoInk, "The reader never drew its article and photo")
+        settle(2)
         shot("03-reader")
 
         XCTAssertTrue(UITest.openTypography("reader.typography", in: app, expecting: "reader.type.family"))
@@ -89,11 +93,6 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         shot("04-typography")
         XCTAssertTrue(UITest.dismissPopover("reader.type.family", in: app))
 
-        // Settings last. No dark-theme shot yet: on the simulator, with App
-        // Theme set to Dark, the reader draws nothing at all (#99). Real
-        // devices render it fine. `XCUIDevice.shared.appearance` is no way
-        // around it either: it doesn't reach the app on the cloned simulator
-        // xcodebuild runs this on.
         UITest.closeReader(in: app)
         XCTAssertTrue(UITest.element("articles.root", in: app).waitForExistence(timeout: 10))
         XCTAssertTrue(UITest.openSettings(in: app))
@@ -103,8 +102,52 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         UITest.closeSettings(in: app)
         #else
         shot("05-settings")
+        UITest.closeSettings(in: app)
+        darkReaderShot(app, category: category)
         #endif
     }
+
+    /// The reader again, with App Theme set to Dark.
+    ///
+    /// iPhone and iPad only: the Mac's shots follow the Mac's own appearance,
+    /// and the committed ones are dark already. App Theme rather than
+    /// `XCUIDevice.shared.appearance`, which doesn't reach the app on the
+    /// cloned simulator xcodebuild runs this on.
+    ///
+    /// This shot was left out for a while because one simulator run drew the
+    /// dark reader blank (#99). The later finding was that the reader can stay
+    /// blank for several seconds after it opens on a busy simulator, in either
+    /// theme, and the shot used to be taken on a fixed pause. It now waits for
+    /// the article and photo to be drawn, and fails rather than capture a
+    /// blank page.
+    @MainActor
+    private func darkReaderShot(_ app: XCUIApplication, category: XCUIElement) {
+        XCTAssertTrue(UITest.chooseTheme("Dark", in: app), "Could not choose the Dark theme")
+        // A phone comes back from Settings on Pane 1; an iPad still has the
+        // folder open beside it, and tapping it again is harmless.
+        XCTAssertTrue(category.waitForExistence(timeout: 10))
+        category.tapOrClick()
+        XCTAssertTrue(UITest.waitForSeededRows(in: app, timeout: 30))
+
+        // The second NASA post, so the dark shot isn't the light one recoloured.
+        let photoPosts = UITest.articleRows(in: app)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "NASA Image of the Day"))
+        let post = photoPosts.element(boundBy: 1)
+        XCTAssertTrue(post.waitForExistence(timeout: 10), "No second NASA Image of the Day row")
+        post.tapOrClick()
+        let body = UITest.element("reader.body", in: app)
+        XCTAssertTrue(body.waitForExistence(timeout: 20))
+        let ink = UITest.waitForReaderToDraw(in: app, above: Self.photoInk)
+        XCTAssertGreaterThan(ink, Self.photoInk, "The dark reader never drew its article and photo")
+        settle(2)
+        shot("06-reader-dark")
+    }
+
+    /// How much of the reader's middle has to be drawn on before a NASA post
+    /// counts as loaded. Its text alone is a line or two, well under this;
+    /// the photo fills most of the band, well over it. So passing this means
+    /// the photo is in, not just the words.
+    private static let photoInk = 0.03
 
     // MARK: - Steps
 

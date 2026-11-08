@@ -321,6 +321,58 @@ nonisolated final class LayoutTests: XCTestCase {
         )
     }
 
+    /// The reader draws its article in both themes, not just the right colour.
+    ///
+    /// The brightness tests above can't see this: a reader that paints nothing
+    /// in dark mode is one flat dark colour, which measures as "dark" and
+    /// passes (#99). Two things a blank page can't fake instead:
+    ///
+    /// - **Ink.** Enough of the reader's pixels stand out from its background
+    ///   to be text. A blank page has none at all; the fixture article fills
+    ///   the screen with paragraphs, so this has a wide margin either way.
+    /// - **The document.** On iOS the first fixture paragraph is in the web
+    ///   view's accessibility tree, so the ink is the article and not, say, an
+    ///   error message. macOS doesn't expose a rendered document's text to
+    ///   XCUITest, so the Mac checks ink alone.
+    ///
+    /// Dark first, because that's the case #99 was about, and both in one
+    /// launch so nothing but the theme differs between them.
+    @MainActor
+    func testReaderDrawsTheArticleInBothThemes() throws {
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+
+        for theme in ["Dark", "Light"] {
+            XCTAssertTrue(UITest.chooseTheme(theme, in: app), "Could not choose the \(theme) theme")
+            XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not come back after Settings")
+            XCTAssertTrue(UITest.openFirstArticle(in: app), "The reader did not open in \(theme)")
+
+            #if os(iOS)
+            let paragraph = app.webViews.staticTexts
+                .matching(NSPredicate(format: "label BEGINSWITH %@", "Fixture paragraph 1"))
+                .firstMatch
+            XCTAssertTrue(
+                paragraph.waitForExistence(timeout: 10),
+                "The article's text never reached the web view in \(theme)"
+            )
+            #endif
+
+            // The document paints a while after it loads, and on a loaded
+            // parallel clone that can be seconds. Waited for, not paused for,
+            // so a slow paint isn't mistaken for a blank page.
+            let ink = UITest.waitForReaderToDraw(in: app, above: 0.01, timeout: 30)
+            print("[UITest] reader ink with \(theme): \(String(format: "%.3f", ink))")
+            XCTAssertGreaterThan(
+                ink,
+                0.01,
+                "The reader is blank in \(theme): \(String(format: "%.4f", ink)) of it is drawn on"
+            )
+
+            XCTAssertTrue(UITest.closeReader(in: app), "The reader did not close")
+        }
+    }
+
     /// A theme chosen in Settings survives a relaunch.
     ///
     /// The second launch carries `-PondscrollUITestKeepSettings`, which is what
@@ -438,16 +490,7 @@ nonisolated final class LayoutTests: XCTestCase {
     /// Picks a theme in Settings, closes it, and measures.
     @MainActor
     private func brightness(after theme: String, in app: XCUIApplication) throws -> Double {
-        XCTAssertTrue(UITest.openSettings(in: app), "Settings did not open")
-        XCTAssertTrue(
-            UITest.scrollTo("settings.appearance.theme", in: app),
-            "The theme picker never appeared"
-        )
-        let segment = UITest.element("settings.appearance.theme", in: app)
-            .descendants(matching: .any)[theme].firstMatch
-        XCTAssertTrue(segment.waitForExistence(timeout: 5), "No \(theme) segment in the theme picker")
-        segment.tapOrClick()
-        XCTAssertTrue(UITest.closeSettings(in: app), "Settings did not close")
+        XCTAssertTrue(UITest.chooseTheme(theme, in: app), "Could not choose the \(theme) theme")
 
         // The window redraws asynchronously; a measurement taken in the same
         // run loop turn reads the old theme.

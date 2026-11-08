@@ -375,6 +375,26 @@ enum UITest {
         return closeSettings(in: app) && openArticleList(in: app)
     }
 
+    /// Picks an App Theme by the name on its segment ("Automatic", "Light",
+    /// "Dark") and closes Settings.
+    ///
+    /// **It leaves the caller wherever closing Settings lands** — on a phone
+    /// that is Pane 1, since `openSettings` walks back there for the gear. A
+    /// caller that wants the article list next calls `openArticleList`; the
+    /// store screenshots want a particular folder instead, which is why this
+    /// doesn't pick one for them.
+    @discardableResult
+    @MainActor
+    static func chooseTheme(_ name: String, in app: XCUIApplication) -> Bool {
+        guard openSettings(in: app),
+              scrollTo("settings.appearance.theme", in: app) else { return false }
+        let segment = element("settings.appearance.theme", in: app)
+            .descendants(matching: .any)[name].firstMatch
+        guard segment.waitForExistence(timeout: 5) else { return false }
+        segment.tapOrClick()
+        return closeSettings(in: app)
+    }
+
     /// Grows the reader's text until it can grow no further.
     ///
     /// The article has to be taller than the window before anything about the
@@ -470,6 +490,106 @@ enum UITest {
         // comparison between two runs of the same screen.
         let luma = 0.299 * Double(pixel[0]) + 0.587 * Double(pixel[1]) + 0.114 * Double(pixel[2])
         return luma / 255
+    }
+
+    /// The fraction of an element's pixels, 0–1, that stand out from its
+    /// commonest shade: how much of it is actually drawn on.
+    ///
+    /// **What `meanBrightness` can't say.** A reader that paints nothing in
+    /// dark mode is one flat `#171717`, which is as dark as a rendered one, so
+    /// a brightness check passes it (#99). Text on a flat background is a few
+    /// percent of pixels far from the background's shade; a blank page is
+    /// none. The commonest shade stands in for the background, so this works
+    /// the same in either theme without being told which.
+    ///
+    /// **The middle half only**, top to bottom. The reader runs under the
+    /// glass toolbar and the floating bottom bar, whose buttons are drawn on
+    /// whether the page is or not; a blank page with its bars intact would
+    /// otherwise show a little ink and could pass.
+    ///
+    /// The screenshot is drawn into a grey buffer at a quarter of its size in
+    /// each direction. Text survives that as clearly off-background pixels,
+    /// and the buffer stays small enough to count in a moment.
+    @MainActor
+    static func inkFraction(of element: XCUIElement) -> Double? {
+        #if canImport(UIKit)
+        // Redrawn upright first: a landscape iPad screenshot is portrait pixels
+        // plus an orientation flag, and the band below has to be the middle of
+        // what is on screen, not a sideways strip of it.
+        let shot = element.screenshot().image
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = shot.scale
+        let upright = UIGraphicsImageRenderer(size: shot.size, format: format).image { _ in
+            shot.draw(in: CGRect(origin: .zero, size: shot.size))
+        }
+        guard let full = upright.cgImage else { return nil }
+        #else
+        guard let full = element.screenshot().image
+            .cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        #endif
+        let band = CGRect(x: 0, y: full.height / 4, width: full.width, height: full.height / 2)
+        guard let cgImage = full.cropping(to: band) else { return nil }
+
+        let width = max(1, cgImage.width / 4)
+        let height = max(1, cgImage.height / 4)
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ) else { return false }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+
+        var histogram = [Int](repeating: 0, count: 256)
+        for value in pixels { histogram[Int(value)] += 1 }
+        let background = histogram.indices.max { histogram[$0] < histogram[$1] } ?? 0
+        // 40 of 255 is well clear of anti-aliasing noise and gradients in the
+        // chrome, and well inside the gap between either theme's text and its
+        // background (#EDEDED on #171717, #0D0D0D on #FFFFFF).
+        let ink = pixels.reduce(0) { $0 + (abs(Int($1) - background) > 40 ? 1 : 0) }
+        return Double(ink) / Double(pixels.count)
+    }
+
+    /// Waits for the reader to draw its document, and returns the last
+    /// `inkFraction` reading.
+    ///
+    /// **Why waiting on `reader.body` isn't enough.** That identifier is on
+    /// the SwiftUI container, which exists the moment the reader opens. The
+    /// web view inside it paints later, and on a loaded simulator much later:
+    /// in the iPad store run that found this, the reader showed only its bars
+    /// for about six seconds, then its text, and its photo after that. A shot
+    /// taken on a fixed pause caught the blank stage, in either theme. That is
+    /// the most likely explanation for #99.
+    ///
+    /// Done when the reading is past `threshold` and has stopped moving
+    /// between two looks a second apart, so a photo still decoding gets its
+    /// turn. Gives up after `timeout` and returns what it has, for the caller
+    /// to assert on.
+    @MainActor
+    @discardableResult
+    static func waitForReaderToDraw(
+        in app: XCUIApplication,
+        above threshold: Double,
+        timeout: TimeInterval = 45
+    ) -> Double {
+        let body = element("reader.body", in: app)
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = -1.0
+        while Date() < deadline {
+            let ink = inkFraction(of: body) ?? 0
+            if ink > threshold, abs(ink - last) < 0.005 { return ink }
+            last = ink
+            Thread.sleep(forTimeInterval: 1)
+        }
+        return max(last, 0)
     }
 }
 
