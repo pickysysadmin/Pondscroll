@@ -57,6 +57,7 @@
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.news",
         "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2026 Eric Schewe",
         "INFOPLIST_KEY_NSLocalNetworkUsageDescription": "Pondscroll needs this only to reach a feed server you host on your own network. It is never used to look for other devices.",
+        "INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription": "Pondscroll needs this only to save an image you choose from an article to your photo library. It never reads your photos.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]": "YES",
         "INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]": "YES",
