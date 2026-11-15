@@ -19,23 +19,19 @@ Pondscroll
 
 ## Subtitle (30)
 
+```none
+A minimal RSS reader for FreshRSS on iPhone, iPad and Mac.
 ```
-A calm reader for FreshRSS
-```
-
-Alternatives: `Minimal reader for FreshRSS` · `Your FreshRSS, beautifully`
 
 ## Promotional text (170)
 
-Editable at any time without a new review, so this is where launch news goes later.
-
-```
-A quiet, fast RSS reader for your own FreshRSS server. Three panes, no clutter, full text on device, and summaries from Apple Intelligence that never leave your device.
+```none
+A simple, fast RSS reader for your own FreshRSS server. Three panes, no clutter, full text on device, and summaries from Apple Intelligence that never leave your device.
 ```
 
 ## Keywords (100 bytes, comma-separated, no spaces)
 
-```
+```none
 rss,feeds,reader,greader,google reader,news,self-hosted,atom,full text,articles,blogs,offline
 ```
 
@@ -44,8 +40,8 @@ repeated here. No competitor app names (guideline 2.3.7).
 
 ## Description (4000)
 
-```
-Pondscroll is a calm, minimal RSS reader for people who run their own FreshRSS server. It syncs with your account and gets out of the way, so what's left is your feeds and the articles in them.
+```none
+Pondscroll is a minimal RSS reader for people who run their own FreshRSS server. It syncs with your account and gets out of the way, so what's left is your feeds and the articles in them.
 
 YOUR FEEDS, YOUR SERVER
 Sign in to FreshRSS with your API password and Pondscroll mirrors your folders, feeds and unread counts. Read and unread state syncs both ways, so you can pick up where you left off on any device or on the web. Feeds and folders with nothing unread step aside until there's something new.
