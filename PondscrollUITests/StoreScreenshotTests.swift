@@ -48,8 +48,22 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         #endif
 
         let app = XCUIApplication()
+        #if os(macOS)
+        // The real Mac app's saved window state comes along with its container.
+        // If it was last quit with its window closed, it relaunches with none
+        // and the run waits two minutes on a sync it can't see. Seen 2026-11-19.
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        #endif
         app.launch()
         self.app = app
+
+        #if os(macOS)
+        // And if a window still doesn't come up, ask for one.
+        if !app.windows.firstMatch.waitForExistence(timeout: 10) {
+            app.typeKey("n", modifierFlags: .command)
+            XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10), "Pondscroll opened no window")
+        }
+        #endif
 
         signInIfAsked(app, server: server, username: username, password: password)
 

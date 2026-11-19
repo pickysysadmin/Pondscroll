@@ -170,7 +170,7 @@ for test in json.load(open(os.path.join(raw, "manifest.json"))):
         print("  " + stem + ".png")
 PY2
   redact "$out"/*.png || return 1
-  [[ "$pad" == pad ]] || return 0
+  [[ "$pad" == pad ]] || { shrink "$out"; return 0; }
   local f w h
   for f in "$out"/*.png; do
     w=$(sips -g pixelWidth "$f" | awk '/pixelWidth/ {print $2}')
@@ -180,6 +180,24 @@ PY2
     sips --resampleHeightWidth "$nh" "$nw" "$f" >/dev/null
     sips -p 1800 2880 --padColor E9EEF3 "$f" >/dev/null
   done
+  shrink "$out"
+}
+
+# Recompresses each shot losslessly, about 35% smaller: the photo-heavy iPad
+# shots came out of the simulator at 9 MB, and a full set (40 MB) was too big
+# for one push to the Forgejo server. The colour-profile chunks are kept on
+# purpose: zopflipng drops them by default, and the Mac shots are Display P3.
+# Skipped, not failed, without zopflipng (`brew install zopfli`).
+shrink() {
+  command -v zopflipng >/dev/null || { print "  zopflipng not installed; shots left uncompressed"; return 0; }
+  print "  compressing"
+  local f i=0
+  for f in "$1"/*.png; do
+    zopflipng -y --keepchunks=iCCP,sRGB,gAMA,cHRM,pHYs "$f" "$f" >/dev/null 2>&1 &
+    # Four at a time; this is a fanless MacBook Air.
+    (( ++i % 4 == 0 )) && wait
+  done
+  wait
 }
 
 # MARK: - Mac
