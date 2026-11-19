@@ -11,12 +11,12 @@ nonisolated enum AppContact {
     static let email = "eric@pickysysadmin.ca"
 
     static let website = URL(
-        string: "https://www.pickysysadmin.ca/pondscroll-a-rss-reader-for-the-apple-ecosystem/"
+        string: "https://pondscroll.pickysysadmin.ca/"
     )!
 
     /// App Review guideline 5.1.1 wants this reachable from inside the app as
     /// well as in the App Store Connect metadata.
-    static let privacyPolicy = URL(string: "https://www.pickysysadmin.ca/privacy-policy/#pondscroll")!
+    static let privacyPolicy = URL(string: "https://pondscroll.pickysysadmin.ca/privacy/")!
 
     /// The version goes in the subject so a report says which build it's about.
     /// There is deliberately no prefilled body: nothing about the person's

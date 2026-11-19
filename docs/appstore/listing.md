@@ -6,8 +6,8 @@ every field below is inside its limit. Screenshots are in `screenshots/`, made b
 
 Fixed fields already decided elsewhere (see `docs/notes/progress.md`, "Release
 identity and metadata"): category **News**, seller **Eric Schewe**, support URL
-`https://www.pickysysadmin.ca/pondscroll-a-rss-reader-for-the-apple-ecosystem/#support`,
-privacy URL `https://www.pickysysadmin.ca/privacy-policy/#pondscroll`.
+`https://pondscroll.pickysysadmin.ca/support/`,
+privacy URL `https://pondscroll.pickysysadmin.ca/privacy/`.
 
 ---
 
