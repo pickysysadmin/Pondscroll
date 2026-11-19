@@ -421,11 +421,42 @@ nonisolated enum ReaderDocument {
     ///   Without it the fraction goes stale exactly when it's being looked at.
     /// - **The clamp.** Rubber-banding puts `scrollY` below zero and past the
     ///   span at either end.
+    ///
+    /// It also **holds the reader's place across a change of width** (#104), a
+    /// rotation on iOS or a window resize on the Mac. WebKit's own handling
+    /// of that is not good enough to rely on: on an iPhone the turn to
+    /// landscape landed at the bottom of the article, and on a Pro Max
+    /// simulator it lost a seventh of the article. So the script keeps
+    /// its own anchor: the element at the top of the viewport, and how far
+    /// down that element the top line falls. It is re-measured on every tick
+    /// while the width is unchanged. When the width moves, the document is
+    /// scrolled so that the same point is back at the top.
+    ///
+    /// - **An element, not the fraction.** Text and images reflow by different
+    ///   amounts. An image capped by `max-width` grows taller in a wider
+    ///   column while a paragraph gets shorter, so the same fraction lands
+    ///   somewhere else in an article with pictures. The fraction is only the
+    ///   fallback for when no element is under the probe.
+    /// - **Captured only at the width it was measured at.** By the time a tick
+    ///   sees the new width, WebKit may already have scrolled, so a capture
+    ///   then would record the wrong place.
+    /// - **The top of the viewport, not the middle.** The top is where the
+    ///   reader is reading, and it is the same distance from the edge in
+    ///   either orientation. A landscape iPhone is about half as tall as a
+    ///   portrait one, so holding the middle line put the reader a fifth of
+    ///   the article further on in the simulator. The top isn't under a bar:
+    ///   only the bottom edge runs under the glass (#84).
+    /// - **Held for `placeHoldWindow`, not applied once.** A rotation animates,
+    ///   and WebKit may move the offset after the first frame of it. A gesture
+    ///   ends the hold early, the same way it ends a restore.
     static let progressScript = """
     (function () {
       var pending = false;
       var target = null;
       var timer = null;
+      var place = null;
+      var holding = false;
+      var holdTimer = null;
 
       function scrollSpan() {
         return document.documentElement.scrollHeight - window.innerHeight;
@@ -438,8 +469,63 @@ nonisolated enum ReaderDocument {
         window.webkit.messageHandlers.\(progressHandler).postMessage(Math.max(-1, Math.min(1, value)));
       }
       function tick() {
-        if (target !== null) { restore(); }
+        if (target !== null) { restore(); } else { keepPlace(); }
         report();
+      }
+      function anchorAt(y) {
+        var node = document.elementFromPoint(window.innerWidth / 2, y);
+        while (node && node !== document.body && node !== document.documentElement &&
+               getComputedStyle(node).display.indexOf('inline') === 0) {
+          node = node.parentElement;
+        }
+        if (!node || node === document.body || node === document.documentElement) { return null; }
+        var box = node.getBoundingClientRect();
+        if (!(box.height > 0)) { return null; }
+        return { node: node, y: y, ratio: (y - box.top) / box.height };
+      }
+      function capture() {
+        var span = scrollSpan();
+        var anchor = null;
+        if (window.scrollY > 0) {
+          // Stepping down past a gap between paragraphs, which hits `body`.
+          var lines = [8, 20, 32, 56, 80, 128];
+          for (var i = 0; i < lines.length && anchor === null; i++) {
+            anchor = anchorAt(lines[i]);
+          }
+        }
+        place = {
+          width: window.innerWidth,
+          anchor: anchor,
+          fraction: span > 0 ? Math.max(0, window.scrollY) / span : 0
+        };
+      }
+      function realign() {
+        var anchor = place.anchor;
+        if (anchor && anchor.node.isConnected) {
+          var box = anchor.node.getBoundingClientRect();
+          var delta = box.top + anchor.ratio * box.height - anchor.y;
+          if (Math.abs(delta) >= 1) { window.scrollBy(0, delta); }
+          return;
+        }
+        var span = scrollSpan();
+        window.scrollTo(0, span > 0 ? place.fraction * span : 0);
+      }
+      function hold() {
+        holding = true;
+        clearTimeout(holdTimer);
+        holdTimer = setTimeout(function () { holding = false; schedule(); }, \(Int(placeHoldWindow * 1000)));
+      }
+      function keepPlace() {
+        var width = window.innerWidth;
+        if (place !== null && (holding || width !== place.width)) {
+          if (width !== place.width) {
+            place.width = width;
+            hold();
+          }
+          realign();
+          return;
+        }
+        capture();
       }
       function schedule() {
         if (pending) { return; }
@@ -457,6 +543,12 @@ nonisolated enum ReaderDocument {
         clearTimeout(timer);
         schedule();
       }
+      function release() {
+        finish();
+        if (!holding) { return; }
+        holding = false;
+        clearTimeout(holdTimer);
+      }
 
       window.\(restoreFunction) = function (fraction) {
         if (!(fraction > 0)) { return; }
@@ -468,11 +560,12 @@ nonisolated enum ReaderDocument {
       window.addEventListener('scroll', schedule, { passive: true });
       window.addEventListener('resize', schedule);
       new ResizeObserver(schedule).observe(document.body);
-      // A gesture ends the restore even if the window hasn't elapsed. Reading
-      // where the fraction landed and correcting it by hand is exactly the case
-      // where a scroll the app performs afterwards is worst.
+      // A gesture ends the restore, and a place being held across a resize,
+      // even if the window hasn't elapsed. Reading where the fraction landed
+      // and correcting it by hand is exactly the case where a scroll the app
+      // performs afterwards is worst.
       ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (name) {
-        window.addEventListener(name, finish, { passive: true, capture: true });
+        window.addEventListener(name, release, { passive: true, capture: true });
       });
       report();
     })();
@@ -498,6 +591,15 @@ nonisolated enum ReaderDocument {
     /// restore is pending, so a restore that never finished would leave the
     /// meter frozen and give `flushScrollProgress()` nothing to save.
     static let restoreWindow: TimeInterval = 3
+
+    /// How long a change of width keeps putting the reader back at their
+    /// anchor, in seconds (#104).
+    ///
+    /// It has to outlast a rotation's animation and whatever offset WebKit
+    /// applies once that settles. It must also end soon, because nothing
+    /// is re-measured while it runs. A scroll the reader makes in that time
+    /// ends it early, so in practice the cost of setting it long is small.
+    static let placeHoldWindow: TimeInterval = 1
 
     /// The JavaScript call that starts a restore.
     static func restoreScript(progress: Double) -> String {

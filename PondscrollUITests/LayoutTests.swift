@@ -89,6 +89,107 @@ nonisolated final class LayoutTests: XCTestCase {
         #endif
     }
 
+    /// Rotating keeps the reader where they were in the article (#104).
+    ///
+    /// The bug: partway down an article, a turn to landscape landed at the
+    /// bottom, and the turn back landed at the bottom again.
+    ///
+    /// **Asserted on the text at the top of the reader, not on the progress
+    /// meter.** WebKit exposes the document's text to XCUITest on iOS, and the
+    /// fixture numbers its paragraphs, so the test can ask what the reader
+    /// would actually notice: is the same paragraph at the top, at about the
+    /// same point in it? The meter is a fraction of the scrollable span, and
+    /// the viewport is a much smaller share of that span in landscape than in
+    /// portrait. On a Pro Max the meter moved eleven points while the top
+    /// line stayed where it was.
+    @MainActor
+    func testRotatingKeepsTheReadingPosition() throws {
+        #if os(iOS)
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.openFirstArticle(in: app), "The reader did not open")
+        // Several screens per paragraph, so "where in the paragraph" carries
+        // the position rather than only "which paragraph".
+        XCTAssertTrue(UITest.enlargeReaderTextToMaximum(in: app), "Could not grow the reader's text")
+
+        let body = UITest.element("reader.body", in: app)
+        XCTAssertTrue(
+            UITest.element("reader.progress", in: app).waitForExistence(timeout: 10),
+            "The article doesn't scroll"
+        )
+        // Two slow swipes are about two thirds of the way in. Three reach
+        // the end of the fixture, where there is nothing to lose.
+        for _ in 0..<2 { body.swipeUp(velocity: .slow) }
+        let before = try XCTUnwrap(settledTopLine(of: body, in: app), "No paragraph at the top of the reader")
+        XCTAssertGreaterThan(before.paragraph, 1, "Expected to be mid-article, was at the top")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(waitForFrame(of: app, isLandscape: true), "Never turned to landscape")
+        let landscape = try XCTUnwrap(settledTopLine(of: body, in: app), "No paragraph after rotating")
+        assertSamePlace(landscape, before, stage: "turning to landscape")
+
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(waitForFrame(of: app, isLandscape: false), "Never turned back to portrait")
+        let after = try XCTUnwrap(settledTopLine(of: body, in: app), "No paragraph after rotating back")
+        assertSamePlace(after, before, stage: "turning back to portrait")
+        #else
+        throw XCTSkip("iOS only")
+        #endif
+    }
+
+    /// The fixture paragraph under the reader's top edge, and how far down it
+    /// that edge falls, 0…1.
+    private struct TopLine: Equatable {
+        let paragraph: Int
+        let depth: Double
+    }
+
+    @MainActor
+    private func topLine(of body: XCUIElement, in app: XCUIApplication) -> TopLine? {
+        let top = body.frame.minY
+        let texts = app.webViews.staticTexts
+            .matching(NSPredicate(format: "label BEGINSWITH 'Fixture paragraph '"))
+            .allElementsBoundByIndex
+        for text in texts {
+            let frame = text.frame
+            guard frame.maxY > top + 1, frame.height > 0 else { continue }
+            let words = text.label.split(separator: " ")
+            guard words.count > 2, let number = Int(words[2]) else { return nil }
+            return TopLine(paragraph: number, depth: max(0, Double((top - frame.minY) / frame.height)))
+        }
+        return nil
+    }
+
+    /// Read until two readings half a second apart agree. A rotation animates,
+    /// and the reader holds its place for a second after that, so a reading
+    /// taken mid-turn is neither the old place nor the new one.
+    @MainActor
+    private func settledTopLine(of body: XCUIElement, in app: XCUIApplication) -> TopLine? {
+        func rounded(_ line: TopLine?) -> TopLine? {
+            line.map { TopLine(paragraph: $0.paragraph, depth: ($0.depth * 50).rounded() / 50) }
+        }
+        Thread.sleep(forTimeInterval: 1)
+        var last = rounded(topLine(of: body, in: app))
+        for _ in 0..<12 {
+            Thread.sleep(forTimeInterval: 0.5)
+            let now = rounded(topLine(of: body, in: app))
+            if now == last, now != nil { return now }
+            last = now
+        }
+        return last
+    }
+
+    /// The same paragraph, and within a fifth of it. A paragraph reflows
+    /// to a different height in landscape, so the line breaks don't map
+    /// exactly, but the bug moved the reader by whole paragraphs.
+    @MainActor
+    private func assertSamePlace(_ now: TopLine, _ before: TopLine, stage: String) {
+        let message = "\(stage) moved the top of the reader from paragraph \(before.paragraph) "
+            + "at \(Int(before.depth * 100))% to paragraph \(now.paragraph) at \(Int(now.depth * 100))%"
+        XCTAssertEqual(now.paragraph, before.paragraph, message)
+        XCTAssertEqual(now.depth, before.depth, accuracy: 0.2, message)
+    }
+
     /// The bug's signature is the body laid out at roughly iPhone width inside
     /// an iPad window, so the assertion is a fraction rather than a number:
     /// a healthy detail column is about 70% of the window, and the squished one

@@ -351,4 +351,25 @@ struct ReaderDocumentTests {
         // performs next would be worst.
         #expect(script.contains("'wheel', 'touchstart', 'pointerdown', 'keydown'"))
     }
+
+    // MARK: - Holding a place across a resize (#104)
+
+    @Test("A change of width puts the reader back where they were, for a while, and yields to a gesture")
+    func progressScriptHoldsThePlaceAcrossAResize() {
+        let script = ReaderDocument.progressScript
+        // Anchored on whatever is at the top of the viewport, which is what
+        // the reader is reading, not on a fraction of the document.
+        #expect(script.contains("document.elementFromPoint(window.innerWidth / 2, y)"))
+        // Captured only at the width it was measured at. Once a tick sees the
+        // new width WebKit may already have moved the offset, so recapturing
+        // then would record the wrong place.
+        #expect(script.contains("if (place !== null && (holding || width !== place.width))"))
+        // Held, then let go, so the reader can scroll on from there.
+        #expect(script.contains("holding = false; schedule(); }, \(Int(ReaderDocument.placeHoldWindow * 1000)));"))
+        // A finger on the glass ends the hold as well as a restore.
+        #expect(script.contains("window.addEventListener(name, release,"))
+        // A restore owns the offset while it runs. Holding a place at the same
+        // time would have two scrolls fighting.
+        #expect(script.contains("if (target !== null) { restore(); } else { keepPlace(); }"))
+    }
 }
