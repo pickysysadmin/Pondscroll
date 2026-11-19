@@ -41,6 +41,8 @@ repeated here. No competitor app names (guideline 2.3.7).
 ## Description (4000)
 
 ```none
+AI Disclosure: Pondscroll was build using Claude Code.
+
 Pondscroll is a minimal RSS reader for people who run their own FreshRSS server. It syncs with your account and gets out of the way, so what's left is your feeds and the articles in them.
 
 YOUR FEEDS, YOUR SERVER
@@ -70,8 +72,6 @@ No accounts with us, no analytics, no ads, no tracking. Pondscroll talks to your
 
 WHAT YOU NEED
 A FreshRSS server reachable over HTTPS, with API access turned on and an API password set in your FreshRSS profile. Pondscroll does not host feeds, and it doesn't work with other RSS services.
-
-Pondscroll is free. If you enjoy it, you can leave an optional tip in Settings. Tips unlock nothing.
 ```
 
 ## Screenshots
