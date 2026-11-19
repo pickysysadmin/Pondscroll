@@ -683,6 +683,8 @@ struct SettingsView: View {
                     .foregroundStyle(Palette.secondaryText)
                     .accessibilityIdentifier("settings.about.build")
             }
+            Link("Help", destination: AppContact.help)
+                .accessibilityIdentifier("settings.about.help")
             // The address stays on screen for anyone with no mail app set up,
             // for whom the link opens nothing useful.
             Link(destination: AppContact.feedbackURL()) {

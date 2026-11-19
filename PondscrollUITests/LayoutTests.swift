@@ -563,6 +563,10 @@ nonisolated final class LayoutTests: XCTestCase {
             "About has no way to send feedback"
         )
         XCTAssertTrue(
+            UITest.scrollTo("settings.about.help", in: app),
+            "About has no link to the help page"
+        )
+        XCTAssertTrue(
             UITest.scrollTo("settings.about.website", in: app),
             "About has no link to the website"
         )

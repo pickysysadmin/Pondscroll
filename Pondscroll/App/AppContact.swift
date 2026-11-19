@@ -14,6 +14,9 @@ nonisolated enum AppContact {
         string: "https://pondscroll.pickysysadmin.ca/"
     )!
 
+    /// The same page the App Store listing gives as its support URL.
+    static let help = URL(string: "https://pondscroll.pickysysadmin.ca/support/")!
+
     /// App Review guideline 5.1.1 wants this reachable from inside the app as
     /// well as in the App Store Connect metadata.
     static let privacyPolicy = URL(string: "https://pondscroll.pickysysadmin.ca/privacy/")!
