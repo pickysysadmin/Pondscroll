@@ -18,7 +18,8 @@
 # screenshot run, opens is marked read on the server, and an account with
 # nothing unread opens on an empty list.
 #
-# Shots land in docs/appstore/screenshots/<device>/, at the sizes App Store
+# Shots land in docs/appstore/screenshots/<device>/ (or $SHOTS_DIR/<device>/),
+# with the server and username pixelated (see redact), at the sizes App Store
 # Connect asks for: 6.9" iPhone (1320x2868) and 13" iPad (2064x2752, landscape
 # here). The simulators' status bars are set to 9:41 with a full battery.
 #
@@ -34,6 +35,9 @@ set -a; source .env.local; set +a
 API="$PONDSCROLL_TEST_URL/api/greader.php"
 BUNDLE_ID="ca.pickysysadmin.Pondscroll"
 SIM_OS="${SIM_OS:-27.0}"
+# Where the shots go. Point it elsewhere for a trial run that leaves the
+# committed set alone: SHOTS_DIR=~/Downloads/shots scripts/store-screenshots.sh
+SHOTS_DIR="${SHOTS_DIR:-docs/appstore/screenshots}"
 
 # MARK: - Account
 
@@ -102,13 +106,15 @@ capture() {
   local bundle="TestResults/screenshots-$device-$stamp.xcresult"
   mkdir -p TestResults
 
+  # Parallel testing off: it's one test, and with it on xcodebuild boots a
+  # clone beside the original, two simulators where one will do. This runs on
+  # a fanless MacBook Air; see the throttling note in the project memory.
+  # (The comment has to sit above the variables: one between them and
+  # xcodebuild ends the command there, and the test skips for want of them.)
   TEST_RUNNER_PONDSCROLL_SCREENSHOTS=1 \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_URL="$PONDSCROLL_TEST_URL" \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_USER="$PONDSCROLL_TEST_USER2" \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_PASSWORD="$PONDSCROLL_TEST_PASSWORD2" \
-  # Parallel testing off: it's one test, and with it on xcodebuild boots a
-  # clone beside the original, two simulators where one will do. This runs on
-  # a fanless MacBook Air; see the throttling note in the project memory.
   xcodebuild test -quiet \
     -project Pondscroll.xcodeproj -scheme Pondscroll \
     -destination "platform=iOS Simulator,id=$sim" \
@@ -127,7 +133,21 @@ capture() {
   return 0
 }
 
-# Copies a run's attachments to docs/appstore/screenshots/$2, named as the test
+# Pixelates the server's host name (and so its URL) and the reviewer's
+# username wherever they appear. Both come from .env.local, so neither is
+# written down here. Apple doesn't need to see either in the listing.
+redact() {
+  local host
+  host=$(python3 -I -c 'import sys, urllib.parse; print(urllib.parse.urlsplit(sys.argv[1]).hostname or "")' "$PONDSCROLL_TEST_URL")
+  [[ -n "$host" ]] || { print -u2 "can't get a host name from PONDSCROLL_TEST_URL"; return 1; }
+  print "  redacting"
+  swift scripts/redact-screenshots.swift \
+    --redact "$host" --redact "$PONDSCROLL_TEST_USER2" "$@" |
+    sed -e "s/$host/<server>/g" -e "s/$PONDSCROLL_TEST_USER2/<username>/g"
+  return ${pipestatus[1]}
+}
+
+# Copies a run's attachments to $SHOTS_DIR/$2, named as the test
 # named them. With $3 = pad, each one is scaled into a 2880x1800 canvas, the
 # largest 16:10 Mac size App Store Connect takes. A Mac shot is a window, and a
 # window is never exactly 16:10.
@@ -135,7 +155,7 @@ export_shots() {
   local bundle=$1 device=$2 pad=${3:-}
   local raw="${bundle%.xcresult}"
   xcrun xcresulttool export attachments --path "$bundle" --output-path "$raw" >/dev/null
-  local out="docs/appstore/screenshots/$device"
+  local out="$SHOTS_DIR/$device"
   rm -rf "$out"; mkdir -p "$out"
   # The manifest maps exported file names back to the names the test gave.
   python3 -I - "$raw" "$out" <<'PY2'
@@ -149,6 +169,7 @@ for test in json.load(open(os.path.join(raw, "manifest.json"))):
         shutil.copy(os.path.join(raw, a["exportedFileName"]), os.path.join(out, stem + ".png"))
         print("  " + stem + ".png")
 PY2
+  redact "$out"/*.png || return 1
   [[ "$pad" == pad ]] || return 0
   local f w h
   for f in "$out"/*.png; do
