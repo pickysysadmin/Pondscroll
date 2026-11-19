@@ -13,14 +13,14 @@ privacy URL `https://www.pickysysadmin.ca/privacy-policy/#pondscroll`.
 
 ## Name (30)
 
-```
+```none
 Pondscroll
 ```
 
 ## Subtitle (30)
 
 ```none
-A minimal RSS reader for FreshRSS on iPhone, iPad and Mac.
+A minimal FreshRSS reader
 ```
 
 ## Promotional text (170)
@@ -32,17 +32,18 @@ A simple, fast RSS reader for your own FreshRSS server. Three panes, no clutter,
 ## Keywords (100 bytes, comma-separated, no spaces)
 
 ```none
-rss,feeds,reader,greader,google reader,news,self-hosted,atom,full text,articles,blogs,offline
+rss,feeds,greader,self-hosted,homelab,atom,full text,articles,blogs,offline,aggregator,summary
 ```
 
-Apple already indexes the name, subtitle and category, so none of those words are
-repeated here. No competitor app names (guideline 2.3.7).
+94 bytes. Apple already indexes the name, subtitle and category, so "reader",
+"minimal", "FreshRSS" and "news" are left out. "rss" stays because Apple doesn't
+split it out of "FreshRSS". No competitor app names or other
+companies' trademarks (guideline 2.3.7), which is why "google reader" is gone;
+"greader" is the name of the sync API FreshRSS speaks.
 
 ## Description (4000)
 
 ```none
-AI Disclosure: Pondscroll was build using Claude Code.
-
 Pondscroll is a minimal RSS reader for people who run their own FreshRSS server. It syncs with your account and gets out of the way, so what's left is your feeds and the articles in them.
 
 YOUR FEEDS, YOUR SERVER
@@ -72,6 +73,11 @@ No accounts with us, no analytics, no ads, no tracking. Pondscroll talks to your
 
 WHAT YOU NEED
 A FreshRSS server reachable over HTTPS, with API access turned on and an API password set in your FreshRSS profile. Pondscroll does not host feeds, and it doesn't work with other RSS services.
+
+Pondscroll is free. If you enjoy it, you can leave an optional tip in Settings. Tips unlock nothing.
+
+AI DISCLOSURE
+Pondscroll's code was written with Claude Code, an AI coding tool. The app was designed, reviewed and tested by its developer on a real iPhone, iPad and Mac.
 ```
 
 ## Screenshots
@@ -83,7 +89,7 @@ Connect scales the iPhone and iPad sets down for smaller devices, so no other
 sizes are needed.
 
 | iPhone | iPad | Mac |
-|---|---|---|
+| --- | --- | --- |
 | `01-feeds` — folders, feeds and unread counts | `01-feeds-and-articles` — sidebar beside the list | `01-feeds-and-articles` |
 | `02-articles` — a folder's articles grouped by day | | |
 | `03-reader` — a NASA Image of the Day post | `03-reader` | `03-reader` |
@@ -122,7 +128,7 @@ Not shown for a 1.0. For 1.0.1 on, write it here first.
 
 **Notes** (paste as-is, filling in nothing):
 
-```
+```none
 Pondscroll is a client for FreshRSS, a self-hosted RSS server. It has no service of its own, so a FreshRSS account is needed to use it. We have set one up for review with a set of sample feeds.
 
 When the app opens it asks for an account. Enter:
