@@ -20,14 +20,14 @@ nonisolated enum AppVersion {
     /// `Info.plist`'s `CFBundleVersion` — Xcode's `CURRENT_PROJECT_VERSION`.
     static let build = describeBuild(info: Bundle.main.infoDictionary)
 
-    /// What both surfaces draw: `1.0 (2)`.
+    /// The combined form the feedback email quotes: `1.0 (2)`.
     static let display = describe(info: Bundle.main.infoDictionary)
 
     /// The version alone, or `—` when the key is missing.
     ///
     /// A missing key means a broken build rather than a state worth reporting
     /// in detail, so this degrades to a placeholder instead of crashing the
-    /// sidebar it's drawn in.
+    /// Settings screen it's drawn in.
     static func describeShort(info: [String: Any]?) -> String {
         string(info, "CFBundleShortVersionString") ?? "—"
     }

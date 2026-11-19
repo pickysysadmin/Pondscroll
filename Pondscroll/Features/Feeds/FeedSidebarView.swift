@@ -58,11 +58,6 @@ struct FeedSidebarView: View {
         .refreshable {
             await environment.refresh(userInitiated: true)
         }
-        // Pinned rather than a last row in the list: the build stamp should be
-        // findable without scrolling to the end of a long feed tree.
-        .safeAreaInset(edge: .bottom, alignment: .leading) {
-            versionStamp
-        }
         .toolbar {
             // iOS only, deliberately. On macOS `placement: .navigation` puts the
             // gear in the unified window toolbar beside Pane 2's title rather
@@ -201,34 +196,6 @@ struct FeedSidebarView: View {
             .padding(.vertical, Spacing.tight)
             .glassEffect(.regular, in: .rect(cornerRadius: Metrics.cornerRadius * 2))
             .accessibilityIdentifier("sidebar.banner")
-    }
-
-    // MARK: - Version
-
-    /// The bottom-left build stamp — "1.0 (2)".
-    ///
-    /// Glass, like the sync banner, because feed rows scroll underneath it and
-    /// plain text over them is unreadable at exactly the moment someone is
-    /// trying to read a build number off a screenshot.
-    private var versionStamp: some View {
-        Text(AppVersion.display)
-            .font(Typography.versionStamp)
-            .monospacedDigit()
-            .foregroundStyle(Palette.secondaryText)
-            // On the `Text` itself, before the padding and the glass. AppKit
-            // reports an empty label for a decorated container even when the
-            // label is set on the outside — the same trap the server host hit
-            // above, found again here by the macOS run.
-            //
-            // Spelled out rather than left as "1.0 (2)", which VoiceOver reads
-            // as a number as readily as a version.
-            .accessibilityLabel("Version \(AppVersion.short), build \(AppVersion.build)")
-            .accessibilityIdentifier("sidebar.version")
-            .padding(.horizontal, Spacing.small)
-            .padding(.vertical, Spacing.tight)
-            .glassEffect(.regular, in: .rect(cornerRadius: Metrics.cornerRadius * 2))
-            .padding(.leading, Spacing.large)
-            .padding(.bottom, Spacing.small)
     }
 
     // MARK: - Unread
