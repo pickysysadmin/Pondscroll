@@ -6,6 +6,8 @@
 import XCTest
 #if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
 /// Captures the App Store screenshots against the live App Review account.
@@ -76,13 +78,13 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         // the sidebar shot there is taken with a category already open instead.
         if !UITest.isCompact {
             category.tapOrClick()
-            XCTAssertTrue(UITest.waitForSeededRows(in: app, timeout: 30))
+            XCTAssertTrue(UITest.waitForSeededRows(in: app, timeout: 60))
             settle(3)
             shot("01-feeds-and-articles")
         } else {
             shot("01-feeds")
             category.tapOrClick()
-            XCTAssertTrue(UITest.waitForSeededRows(in: app, timeout: 30))
+            XCTAssertTrue(UITest.waitForSeededRows(in: app, timeout: 60))
             settle(3)
             shot("02-articles")
         }
@@ -97,14 +99,20 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         XCTAssertTrue(UITest.element("reader.body", in: app).waitForExistence(timeout: 20))
         // The text and the photo, which a fixed pause doesn't reliably cover
         // on a busy simulator (#99), then a moment for the progress meter.
-        let ink = UITest.waitForReaderToDraw(in: app, above: Self.photoInk)
+        let ink = UITest.waitForReaderToDraw(in: app, above: Self.photoInk, timeout: 90)
         XCTAssertGreaterThan(ink, Self.photoInk, "The reader never drew its article and photo")
         settle(2)
         shot("03-reader")
 
         XCTAssertTrue(UITest.openTypography("reader.typography", in: app, expecting: "reader.type.family"))
         settle(1)
+        #if os(macOS)
+        // The popover is its own window and hangs past the main window's
+        // right edge, so a shot of the main window alone cuts it off.
+        shot("04-typography", popover: app.popovers.firstMatch)
+        #else
         shot("04-typography")
+        #endif
         XCTAssertTrue(UITest.dismissPopover("reader.type.family", in: app))
 
         UITest.closeReader(in: app)
@@ -141,7 +149,7 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         // folder open beside it, and tapping it again is harmless.
         XCTAssertTrue(category.waitForExistence(timeout: 10))
         category.tapOrClick()
-        XCTAssertTrue(UITest.waitForSeededRows(in: app, timeout: 30))
+        XCTAssertTrue(UITest.waitForSeededRows(in: app, timeout: 60))
 
         // The second NASA post, so the dark shot isn't the light one recoloured.
         let photoPosts = UITest.articleRows(in: app)
@@ -151,7 +159,7 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         post.tapOrClick()
         let body = UITest.element("reader.body", in: app)
         XCTAssertTrue(body.waitForExistence(timeout: 20))
-        let ink = UITest.waitForReaderToDraw(in: app, above: Self.photoInk)
+        let ink = UITest.waitForReaderToDraw(in: app, above: Self.photoInk, timeout: 90)
         XCTAssertGreaterThan(ink, Self.photoInk, "The dark reader never drew its article and photo")
         settle(2)
         shot("06-reader-dark")
@@ -217,7 +225,7 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
     @MainActor private var app: XCUIApplication?
 
     @MainActor
-    private func shot(_ name: String, window: XCUIElement? = nil) {
+    private func shot(_ name: String, window: XCUIElement? = nil, popover: XCUIElement? = nil) {
         #if canImport(UIKit)
         let image = XCUIScreen.main.screenshot().image
         let format = UIGraphicsImageRendererFormat()
@@ -229,18 +237,107 @@ nonisolated final class StoreScreenshotTests: XCTestCase {
         #else
         // The window, not the screen: a macOS screen shot is the whole desktop.
         // The script pads it out to a 16:10 App Store size.
-        let target = window ?? app?.windows.firstMatch
-        let attachment = XCTAttachment(screenshot: target?.screenshot() ?? XCUIScreen.main.screenshot())
+        guard let target = window ?? app?.windows.firstMatch,
+              let png = Self.windowShot(target, popover: popover)
+        else {
+            XCTFail("Couldn't take the \(name) shot")
+            return
+        }
+        let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
         #endif
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
     }
 
+    #if os(macOS)
+    /// macOS 27's corner radii, in points: a window with a toolbar, and a
+    /// popover. Measured from the shots, not documented anywhere. Slightly
+    /// generous is the safe side: it trims a hair of the window's own edge
+    /// rather than leaving whatever is behind the corner showing.
+    private static let windowCornerRadius: CGFloat = 24
+    private static let popoverCornerRadius: CGFloat = 16
+    /// A popover's frame is its window, which leaves room round the bubble
+    /// for the drop shadow (and the arrow, which sits over the main window).
+    /// Measured, like the radii.
+    private static let popoverShadowInset: CGFloat = 14
+
+    /// The colour `scripts/store-screenshots.sh` pads the Mac shots with
+    /// (E9EEF3), so what's painted here and what's padded there are one field.
+    private static let padColor = CGColor(srgbRed: 0xE9 / 255, green: 0xEE / 255, blue: 0xF3 / 255, alpha: 1)
+
+    /// A window, plus an open popover if given, cut out of a full-screen shot.
+    ///
+    /// Not `XCUIElement.screenshot()`: that copies a rectangle, so the
+    /// window's rounded corners came with whatever was behind them (another
+    /// window's text, the desktop), and a popover hanging past the window's
+    /// edge was cut off at it. This crops the screen to the window and popover
+    /// together and paints everything outside their rounded outlines with the
+    /// padding colour.
+    @MainActor
+    private static func windowShot(_ window: XCUIElement, popover: XCUIElement?) -> Data? {
+        let screen = XCUIScreen.main.screenshot().image
+        guard let source = screen.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        // Pixels per point. Not from `screen.size`: XCTest's image reports its
+        // size in pixels, so that ratio is always 1. `XCUIScreen.main` is the
+        // menu-bar display, which is `NSScreen.screens[0]`.
+        guard let display = NSScreen.screens.first else { return nil }
+        let scale = CGFloat(source.width) / display.frame.width
+
+        var parts = [(frame: window.frame, radius: windowCornerRadius)]
+        if let popover, popover.exists {
+            parts.append((popover.frame.insetBy(dx: popoverShadowInset, dy: popoverShadowInset), popoverCornerRadius))
+        }
+        let bounds = parts.map(\.frame).reduce(parts[0].frame) { $0.union($1) }.integral
+        let width = Int(bounds.width * scale), height = Int(bounds.height * scale)
+
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: source.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return nil }
+
+        context.setFillColor(padColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+        // Element frames are in points from the screen's top left; the context
+        // is in pixels from its bottom left.
+        func pixels(_ rect: CGRect) -> CGRect {
+            CGRect(
+                x: (rect.minX - bounds.minX) * scale,
+                y: CGFloat(height) - (rect.maxY - bounds.minY) * scale,
+                width: rect.width * scale,
+                height: rect.height * scale
+            )
+        }
+        let outline = CGMutablePath()
+        for part in parts {
+            let radius = part.radius * scale
+            outline.addRoundedRect(in: pixels(part.frame), cornerWidth: radius, cornerHeight: radius)
+        }
+        context.addPath(outline)
+        context.clip()
+        context.draw(source, in: CGRect(
+            x: -bounds.minX * scale,
+            y: CGFloat(height) + bounds.minY * scale - CGFloat(source.height),
+            width: CGFloat(source.width),
+            height: CGFloat(source.height)
+        ))
+
+        guard let image = context.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+    #endif
+
     /// Images and favicons load on their own time, and nothing in the
     /// accessibility tree says when they're done. A screenshot is not an
     /// assertion, so a plain pause is the honest tool here.
+    ///
+    /// On a slow connection `EXTRA_WAIT=<seconds>` (passed through by the
+    /// script) is added to every pause.
     private func settle(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
+        let extra = ProcessInfo.processInfo.environment["PONDSCROLL_SCREENSHOT_EXTRA_WAIT"]
+            .flatMap(TimeInterval.init) ?? 0
+        Thread.sleep(forTimeInterval: seconds + extra)
     }
 }

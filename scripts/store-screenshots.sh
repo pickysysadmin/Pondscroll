@@ -14,6 +14,9 @@
 #   scripts/store-screenshots.sh ipad
 #   scripts/store-screenshots.sh mac          # needs someone at the machine
 #
+# On a slow connection, EXTRA_WAIT=5 scripts/store-screenshots.sh mac adds five
+# seconds to every pause before a shot, for favicons and photos to arrive.
+#
 # Run `reset` before each submission too. Every article the reviewer, or a
 # screenshot run, opens is marked read on the server, and an account with
 # nothing unread opens on an empty list.
@@ -115,6 +118,7 @@ capture() {
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_URL="$PONDSCROLL_TEST_URL" \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_USER="$PONDSCROLL_TEST_USER2" \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_PASSWORD="$PONDSCROLL_TEST_PASSWORD2" \
+  TEST_RUNNER_PONDSCROLL_SCREENSHOT_EXTRA_WAIT="${EXTRA_WAIT:-0}" \
   xcodebuild test -quiet \
     -project Pondscroll.xcodeproj -scheme Pondscroll \
     -destination "platform=iOS Simulator,id=$sim" \
@@ -241,6 +245,7 @@ capture_mac() {
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_URL="$PONDSCROLL_TEST_URL" \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_USER="$PONDSCROLL_TEST_USER2" \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_PASSWORD="$PONDSCROLL_TEST_PASSWORD2" \
+  TEST_RUNNER_PONDSCROLL_SCREENSHOT_EXTRA_WAIT="${EXTRA_WAIT:-0}" \
   xcodebuild test -quiet \
     -project Pondscroll.xcodeproj -scheme Pondscroll \
     -destination platform=macOS -derivedDataPath TestResults/dd-mac \

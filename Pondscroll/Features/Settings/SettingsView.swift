@@ -68,6 +68,13 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+        #if os(macOS)
+        // AppKit hands a new window's focus to its first text field, so the
+        // Settings window opened with the reading rate selected, one keystroke
+        // from being typed over. A Mac settings window opens with nothing
+        // focused. Async, so it runs after AppKit has made its choice.
+        .onAppear { DispatchQueue.main.async { isWordsPerMinuteFocused = false } }
+        #endif
         .accessibilityIdentifier("settings.root")
         // Here rather than on the support screen, because its button only exists
         // once this has found something to sell.
