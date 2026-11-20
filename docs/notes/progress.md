@@ -3219,6 +3219,7 @@ alert, which no UI test can show because a UI-test launch has no iCloud.
 
 **Before release:** update the website's iCloud list and the privacy policy's iCloud,
 "Your account" and "Deleting your data" text. "Credentials are never synced" is now false.
+**Done, checked 2026-11-19**: see the submission entry below.
 
 **#63 live check, 2026-11-05:** Eric set up an iPhone from scratch, signed in and turned
 on iCloud, then installed on an iPad and turned on iCloud, and everything synced. That
@@ -3275,3 +3276,79 @@ app window padded onto a 2880×1800 canvas. Things to know about it:
   favicons come from other hosts.
 - `StoreScreenshotTests` didn't compile for macOS at first (`XCUIDevice.orientation`).
   It does now, so the Mac UI suite builds again.
+
+## First App Store submission (2026-11-19)
+
+**Submitted:** Pondscroll 1.0 build 1, iOS and macOS, built from `91944f6`, together
+with the five `pondscroll.tip.*` consumables (Small, Medium, Large, Generous,
+Humongous, at the price points in `04-tipJar.md` §3). Build 1 is now used up on both
+platforms, so **any resubmission must bump `CURRENT_PROJECT_VERSION` to 2**.
+
+**How the builds went up.** From the terminal, not Xcode's Organizer:
+`xcodebuild archive -scheme Pondscroll -configuration Release -destination
+'generic/platform=iOS'` (then `macOS`) with `-allowProvisioningUpdates`, then
+`xcodebuild -exportArchive` with an ExportOptions plist of `method`
+`app-store-connect`, `destination` `upload`, team `8WB2PKB5YF`, automatic signing
+and `uploadSymbols`. The archives are in `~/Library/Developer/Xcode/Archives/2026-11-19/`.
+`ITSAppUsesNonExemptEncryption = NO` is already set, so there is no export compliance
+question. **The Mac is now registered on the paid team**, so a Release Mac build signs
+with the iCloud entitlement. The Mac screenshot run still builds ad hoc, as described
+in the listing entry above.
+
+**App Store Connect choices:**
+- **China mainland is excluded.** It asked for a CAC security assessment and an
+  AI-content filing, and an RSS reader would also need a news licence and an ICP
+  filing. Neither is available to an individual developer.
+- No App Store Server Notifications URL. The tips are consumables handled on the
+  device and there's no server to notify.
+- The accessibility labels are left for later. Dark Interface and Larger Text are safe
+  to claim. Claim VoiceOver and Voice Control only after a pass on a device.
+- Third-party content: "Yes, with the necessary rights". Pondscroll ships no content
+  and shows only the user's own subscriptions.
+
+**Product page Header and Search Results assets** are in `docs/appstore/headersearch/`,
+made by `make-assets.sh` there from the goose logos. The header is 3840×1646 and the
+search results asset 3840×2560, each in light and dark. The art is widened with a
+gradient sampled from its left edge, and the goose sits inside Apple's safe areas. The
+logos are AI art that can't be reproduced. If the gradient sides ever need real
+scenery, expand the existing image (Photoshop Generative Expand or similar) rather
+than regenerating it.
+
+**Mac screenshots retaken in light mode, and cleaned up** (`91944f6`):
+- `StoreScreenshotTests` no longer uses `XCUIElement.screenshot()` on the Mac. That
+  copies a rectangle, so the pixels behind the window's rounded corners came with it,
+  and the Text Size popover, which is its own window hanging past the main window's
+  edge, was cut off. `windowShot` crops a full-screen capture to the window (plus the
+  popover for `04-typography`) and paints everything outside their rounded outlines
+  in the padding colour, E9EEF3.
+- Its constants are measured, not documented: window corner 24 pt, popover corner
+  16 pt, and a 14 pt shadow margin round the popover's bubble. Recheck them if a
+  macOS update changes the window chrome.
+- Pixels per point come from `NSScreen.screens[0]`. XCTest's screen image reports its
+  size in pixels, so `image.size` gives a ratio of 1, and the first attempt cropped
+  the wrong half of the desktop.
+- **App change:** Settings on the Mac opened with Words Per Minute focused and its
+  text selected, because AppKit focuses a new window's first text field. `SettingsView`
+  now clears that focus on appear (macOS only). This isn't in build 1.
+- `EXTRA_WAIT=<seconds> scripts/store-screenshots.sh …` adds to every pause before a
+  shot, for slow connections. The article list and reader waits are doubled.
+
+Tested: the Mac screenshot test, four runs, the last one clean, with all four shots
+checked by eye. An iOS `build-for-testing` succeeded. The unit and UI suites were not run.
+
+**Website** (`pondscroll.pickysysadmin.ca`, checked 2026-11-19): the home page and
+support page list what iCloud syncs. The privacy policy (effective 2026-11-08) says the
+account and API keys sync through iCloud Keychain and that Apple handles tips. Two
+small things are left:
+- The privacy policy's Remove Account line doesn't say that, with iCloud sync on, it
+  signs out every device. The support page and the app's own alert do say so.
+- The home page says "Coming soon to the App Store". Change it on approval.
+
+**Still open:**
+- #64: a sandbox purchase on a real device. It's the first real test of the purchase
+  sheet and of `Transaction.updates`. Close #64 after that.
+- #108: the iPhone screenshot size error was probably the 6.3" slot. 1320×2868 is the
+  6.9" size. Not acted on yet.
+- #63: the two-device iCloud checks, steps 2 to 9 of §6 in the iCloud note.
+- Keep the reviewer account and server up until review finishes. Run
+  `scripts/store-screenshots.sh reset` before every submission.
