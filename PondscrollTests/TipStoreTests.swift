@@ -252,8 +252,12 @@ struct TipStoreTests {
 
         harness.updates.yield(.verified(try await harness.buy(.generous)))
 
-        #expect(await waitUntil { harness.finishCount == 1 })
-        #expect(harness.store.status == .thanked)
+        // Waits on the status, not the count. `settle` sets `.thanked` only
+        // after `finish` returns, so waiting for the count could catch the gap
+        // between the two, and on 2026-11-21 it did. Once the status is set,
+        // the finish has already happened.
+        #expect(await waitUntil { harness.store.status == .thanked })
+        #expect(harness.finishCount == 1)
     }
 
     @Test("The listener discards a transaction that fails verification, silently")
