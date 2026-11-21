@@ -94,7 +94,7 @@ struct FeedStoreTests {
                 categoryID: "user/-/label/News",
                 feedURL: "https://feeds.arstechnica.com/arstechnica/index",
                 siteURL: "https://arstechnica.com/",
-                iconURL: "https://rss.fizi.ca/f.php?h=91256abf"
+                iconURL: "https://rss.pickysysadmin.ca/f.php?h=91256abf"
             )
         ])
 
@@ -103,7 +103,7 @@ struct FeedStoreTests {
         #expect(feed.title == "Ars Technica")
         #expect(feed.feedURL?.host() == "feeds.arstechnica.com")
         #expect(feed.siteURL?.absoluteString == "https://arstechnica.com/")
-        #expect(feed.iconURL?.host() == "rss.fizi.ca")
+        #expect(feed.iconURL?.host() == "rss.pickysysadmin.ca")
         #expect(feed.categoryID == "user/-/label/News")
         // The API only ever hands over a URL, never bytes.
         #expect(feed.iconData == nil)

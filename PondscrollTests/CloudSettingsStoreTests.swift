@@ -51,21 +51,21 @@ struct CloudSettingsStoreTests {
 
         rig.settings.wordsPerMinute = 300
         rig.settings.aiSystemPrompt = "Be terse."
-        rig.settings.setServiceURL("rss-ft.fizi.ca", for: .fiveFilters)
+        rig.settings.setServiceURL("rss-ft.pickysysadmin.ca", for: .fiveFilters)
         rig.settings.setService(.fiveFilters, enabled: true)
         rig.settings.defaultExtractionSource = .remote(.fiveFilters)
 
         #expect(rig.cloud.object(forKey: AppSettings.Key.wordsPerMinute) as? Double == 300)
         #expect(rig.cloud.object(forKey: AppSettings.Key.aiSystemPrompt) as? String == "Be terse.")
         #expect(rig.cloud.object(forKey: AppSettings.Key.serviceURL(.fiveFilters)) as? String
-                == "https://rss-ft.fizi.ca")
+                == "https://rss-ft.pickysysadmin.ca")
         #expect(rig.cloud.object(forKey: AppSettings.Key.serviceEnabled(.fiveFilters)) as? Bool == true)
         #expect(rig.cloud.object(forKey: AppSettings.Key.defaultSource) != nil)
         // The local copy is written too, so a launch with iCloud unreachable
         // still has the last known settings.
         #expect(rig.local.double(forKey: AppSettings.Key.wordsPerMinute) == 300)
         #expect(rig.local.string(forKey: AppSettings.Key.serviceURL(.fiveFilters))
-                == "https://rss-ft.fizi.ca")
+                == "https://rss-ft.pickysysadmin.ca")
     }
 
     @Test("Per-device settings never reach iCloud, even with the toggle on")
@@ -157,7 +157,7 @@ struct CloudSettingsStoreTests {
     func clearingAServicePropagates() {
         let first = Rig()
         first.settings.isCloudSyncEnabled = true
-        first.settings.setServiceURL("rss-ft.fizi.ca", for: .fiveFilters)
+        first.settings.setServiceURL("rss-ft.pickysysadmin.ca", for: .fiveFilters)
         first.settings.setService(.fiveFilters, enabled: true)
 
         // A second device sharing the same iCloud store has already picked it up.
@@ -214,7 +214,7 @@ struct CloudSettingsStoreTests {
         rig.settings.retentionPolicy = .twoWeeks
         rig.settings.aiSystemPrompt = "Be terse."
         for service in FullTextService.allCases {
-            rig.settings.setServiceURL("\(service.rawValue).fizi.ca", for: service)
+            rig.settings.setServiceURL("\(service.rawValue).pickysysadmin.ca", for: service)
             rig.settings.setService(service, enabled: true)
         }
 
@@ -250,7 +250,7 @@ struct CloudSettingsStoreTests {
             account: UUID().uuidString
         )
         let credentials = GReaderCredentials(
-            serverURL: URL(string: "https://rss.fizi.ca")!,
+            serverURL: URL(string: "https://rss.pickysysadmin.ca")!,
             username: "claude",
             password: "api-password"
         )

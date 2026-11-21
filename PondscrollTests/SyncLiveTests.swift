@@ -16,7 +16,7 @@ import SwiftData
 /// with the credential handling already solved.
 ///
 /// **These runs mutate read state.** Point them at the dev account only; see
-/// `docs/DEV_INSTANCE.md`. The mutating test marks one article read and puts it
+/// `docs/DEV_INSTANCE.md`. It is also the App Review account. The mutating test marks one article read and puts it
 /// straight back, so the account's shape survives.
 @Suite("Sync live integration", .enabled(if: LiveCredentials.current != nil), .serialized)
 struct SyncLiveTests {

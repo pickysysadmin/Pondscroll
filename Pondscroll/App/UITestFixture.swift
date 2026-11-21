@@ -19,7 +19,7 @@ import Foundation
 /// `PondscrollTests` already does. That was rejected: a permanent suite that
 /// signs into a shared FreshRSS user marks articles read on every run, has to
 /// un-mark them afterwards to stay repeatable, needs the target made serial
-/// (the Chunk 3 race), and fails offline. Live runs against `rss.fizi.ca` stay
+/// (the Chunk 3 race), and fails offline. Live runs against `rss.pickysysadmin.ca` stay
 /// what they have been since Chunk 4 — temporary walkthroughs, deleted after.
 ///
 /// So the corpus is generated here, decoded through the *same* DTO path a real

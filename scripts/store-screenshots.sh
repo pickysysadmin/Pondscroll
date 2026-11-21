@@ -2,10 +2,10 @@
 #
 # App Store screenshots, and the App Review account they're taken against.
 #
-# Both use the second account in .env.local (PONDSCROLL_TEST_USER2 /
-# PONDSCROLL_TEST_PASSWORD2), the one kept for App Review. Never the `claude`
-# dev account: the screenshots would show test feeds, and the dev account's
-# read state belongs to the live suite.
+# Both use the account in .env.local (PONDSCROLL_TEST_USER /
+# PONDSCROLL_TEST_PASSWORD), which is also App Review's and the one
+# GReaderLiveTests reads. Anything done in the app while signed in to it
+# changes what the reviewer sees, so run `reset` before every submission.
 #
 # Usage:
 #   scripts/store-screenshots.sh reset        # mark everything unread again
@@ -33,7 +33,7 @@ cd "$(dirname "$0")/.."
 
 [[ -f .env.local ]] || { print -u2 "no .env.local"; exit 2; }
 set -a; source .env.local; set +a
-: "${PONDSCROLL_TEST_URL:?}" "${PONDSCROLL_TEST_USER2:?}" "${PONDSCROLL_TEST_PASSWORD2:?}"
+: "${PONDSCROLL_TEST_URL:?}" "${PONDSCROLL_TEST_USER:?}" "${PONDSCROLL_TEST_PASSWORD:?}"
 
 API="$PONDSCROLL_TEST_URL/api/greader.php"
 BUNDLE_ID="ca.pickysysadmin.Pondscroll"
@@ -47,8 +47,8 @@ SHOTS_DIR="${SHOTS_DIR:-docs/appstore/screenshots}"
 reset_account() {
   local auth token ids count
   auth=$(curl -s "$API/accounts/ClientLogin" \
-    --data-urlencode "Email=$PONDSCROLL_TEST_USER2" \
-    --data-urlencode "Passwd=$PONDSCROLL_TEST_PASSWORD2" | sed -n 's/^Auth=//p')
+    --data-urlencode "Email=$PONDSCROLL_TEST_USER" \
+    --data-urlencode "Passwd=$PONDSCROLL_TEST_PASSWORD" | sed -n 's/^Auth=//p')
   [[ -n "$auth" ]] || { print -u2 "reviewer sign-in failed"; return 1; }
   local header="Authorization: GoogleLogin auth=$auth"
   token=$(curl -s -H "$header" "$API/reader/api/0/token")
@@ -116,8 +116,8 @@ capture() {
   # xcodebuild ends the command there, and the test skips for want of them.)
   TEST_RUNNER_PONDSCROLL_SCREENSHOTS=1 \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_URL="$PONDSCROLL_TEST_URL" \
-  TEST_RUNNER_PONDSCROLL_SCREENSHOT_USER="$PONDSCROLL_TEST_USER2" \
-  TEST_RUNNER_PONDSCROLL_SCREENSHOT_PASSWORD="$PONDSCROLL_TEST_PASSWORD2" \
+  TEST_RUNNER_PONDSCROLL_SCREENSHOT_USER="$PONDSCROLL_TEST_USER" \
+  TEST_RUNNER_PONDSCROLL_SCREENSHOT_PASSWORD="$PONDSCROLL_TEST_PASSWORD" \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_EXTRA_WAIT="${EXTRA_WAIT:-0}" \
   xcodebuild test -quiet \
     -project Pondscroll.xcodeproj -scheme Pondscroll \
@@ -146,8 +146,8 @@ redact() {
   [[ -n "$host" ]] || { print -u2 "can't get a host name from PONDSCROLL_TEST_URL"; return 1; }
   print "  redacting"
   swift scripts/redact-screenshots.swift \
-    --redact "$host" --redact "$PONDSCROLL_TEST_USER2" "$@" |
-    sed -e "s/$host/<server>/g" -e "s/$PONDSCROLL_TEST_USER2/<username>/g"
+    --redact "$host" --redact "$PONDSCROLL_TEST_USER" "$@" |
+    sed -e "s/$host/<server>/g" -e "s/$PONDSCROLL_TEST_USER/<username>/g"
   return ${pipestatus[1]}
 }
 
@@ -231,7 +231,7 @@ mac_sign_out() {
 # the machine for UI automation.
 capture_mac() {
   local owner; owner=$(mac_owner)
-  if [[ -n "$owner" && "$owner" != *"|$PONDSCROLL_TEST_USER2" ]]; then
+  if [[ -n "$owner" && "$owner" != *"|$PONDSCROLL_TEST_USER" ]]; then
     print -u2 "the Mac app is signed in as '$owner'. Not touching it."
     return 2
   fi
@@ -243,8 +243,8 @@ capture_mac() {
   mkdir -p TestResults
   TEST_RUNNER_PONDSCROLL_SCREENSHOTS=1 \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_URL="$PONDSCROLL_TEST_URL" \
-  TEST_RUNNER_PONDSCROLL_SCREENSHOT_USER="$PONDSCROLL_TEST_USER2" \
-  TEST_RUNNER_PONDSCROLL_SCREENSHOT_PASSWORD="$PONDSCROLL_TEST_PASSWORD2" \
+  TEST_RUNNER_PONDSCROLL_SCREENSHOT_USER="$PONDSCROLL_TEST_USER" \
+  TEST_RUNNER_PONDSCROLL_SCREENSHOT_PASSWORD="$PONDSCROLL_TEST_PASSWORD" \
   TEST_RUNNER_PONDSCROLL_SCREENSHOT_EXTRA_WAIT="${EXTRA_WAIT:-0}" \
   xcodebuild test -quiet \
     -project Pondscroll.xcodeproj -scheme Pondscroll \

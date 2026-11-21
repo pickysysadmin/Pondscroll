@@ -30,7 +30,7 @@ import Foundation
 @Suite("GReader paging — the request ceiling", .serialized)
 nonisolated struct GReaderPagingCeilingTests {
 
-    private static let serverURL = URL(string: "https://rss.fizi.ca")!
+    private static let serverURL = URL(string: "https://rss.pickysysadmin.ca")!
 
     private func makeClient() throws -> GReaderClient {
         try GReaderClient(

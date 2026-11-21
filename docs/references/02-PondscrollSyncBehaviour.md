@@ -10,7 +10,7 @@ measured against a real FreshRSS instance rather than taken on trust.
 
 Read this first when touching anything under `Pondscroll/Sync/` or `Pondscroll/Networking/`.
 
-Verified against FreshRSS at `rss.fizi.ca` (the dev account — see `docs/DEV_INSTANCE.md`).
+Verified against FreshRSS at `rss.fizi.ca`, the dev instance at the time (now `rss.pickysysadmin.ca` — see `docs/DEV_INSTANCE.md`).
 Where a fact was measured, the measurement is given.
 
 ---

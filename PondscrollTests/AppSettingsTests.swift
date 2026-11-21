@@ -487,10 +487,10 @@ struct AppSettingsTests {
     func serviceURLFollowsTheTransportRule() {
         let settings = AppSettings(storage: InMemorySettingsStore())
 
-        #expect(settings.setServiceURL("rss-ft.fizi.ca", for: .fiveFilters) == nil)
-        #expect(settings.setting(for: .fiveFilters).urlString == "https://rss-ft.fizi.ca")
+        #expect(settings.setServiceURL("rss-ft.pickysysadmin.ca", for: .fiveFilters) == nil)
+        #expect(settings.setting(for: .fiveFilters).urlString == "https://rss-ft.pickysysadmin.ca")
 
-        let rejection = settings.setServiceURL("http://rss-ft.fizi.ca", for: .mercury)
+        let rejection = settings.setServiceURL("http://rss-ft.pickysysadmin.ca", for: .mercury)
         #expect(rejection != nil)
         #expect(settings.setting(for: .mercury).url == nil)
     }
@@ -499,12 +499,12 @@ struct AppSettingsTests {
     func serviceURLPersistsAndClears() {
         let storage = InMemorySettingsStore()
         let settings = AppSettings(storage: storage)
-        settings.setServiceURL("https://rss-ft.fizi.ca", for: .fiveFilters)
+        settings.setServiceURL("https://rss-ft.pickysysadmin.ca", for: .fiveFilters)
         settings.setService(.fiveFilters, enabled: true)
 
         let relaunched = AppSettings(storage: storage)
         #expect(relaunched.setting(for: .fiveFilters).isEnabled)
-        #expect(relaunched.setting(for: .fiveFilters).url?.absoluteString == "https://rss-ft.fizi.ca")
+        #expect(relaunched.setting(for: .fiveFilters).url?.absoluteString == "https://rss-ft.pickysysadmin.ca")
 
         relaunched.setServiceURL("", for: .fiveFilters)
         #expect(!relaunched.setting(for: .fiveFilters).isEnabled)

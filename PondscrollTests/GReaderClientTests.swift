@@ -14,7 +14,7 @@ import Foundation
 @Suite("GReader client", .serialized)
 struct GReaderClientTests {
 
-    private static let serverURL = URL(string: "https://rss.fizi.ca")!
+    private static let serverURL = URL(string: "https://rss.pickysysadmin.ca")!
 
     private func makeClient() throws -> GReaderClient {
         try GReaderClient(
@@ -51,7 +51,7 @@ struct GReaderClientTests {
         #expect(throws: GReaderError.insecureScheme("http")) {
             try GReaderClient(
                 credentials: GReaderCredentials(
-                    serverURL: URL(string: "http://rss.fizi.ca")!,
+                    serverURL: URL(string: "http://rss.pickysysadmin.ca")!,
                     username: "claude",
                     password: "api-password"
                 ),

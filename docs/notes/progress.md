@@ -84,10 +84,14 @@ before starting a chunk. Append a new entry at the bottom when a chunk lands —
 `GReaderLiveTests` runs automatically — no per-run setup, no scheme editing. It reads `.env.local` from the repo root:
 
 ```
-PONDSCROLL_TEST_URL=https://rss.fizi.ca
-PONDSCROLL_TEST_USER=claude
-PONDSCROLL_TEST_PASSWORD=<API password from docs/DEV_INSTANCE.md>
+PONDSCROLL_TEST_URL=https://rss.pickysysadmin.ca
+PONDSCROLL_TEST_USER=appleReviewer
+PONDSCROLL_TEST_PASSWORD=<the account's API password>
 ```
+
+Until 2026-11-21 this was the `claude` account on `rss.fizi.ca`. There's one account now,
+shared with App Review and the store screenshots (see "Dev server moves to
+rss.pickysysadmin.ca" at the end).
 
 That file is untracked (`.env.*` in `.gitignore`) and already exists on Eric's machine. A clone without it skips the suite instead of failing, so nobody else's checkout goes red. Real environment variables still win over the file if both are set.
 
@@ -3162,7 +3166,8 @@ passed. The full UI suites were not re-run after the rename.
 - iCloud (#63), planned for a separate session. The toggle says "Coming soon...".
 - App Review needs a FreshRSS demo account, kept working for every submission.
   `rss.fizi.ca` is public through Cloudflare (LAN address only on Eric's own
-  DNS), so check the login from outside the LAN, such as on cellular.
+  DNS), so check the login from outside the LAN, such as on cellular. (Since
+  2026-11-21 the server is `rss.pickysysadmin.ca`; the same check applies.)
 
 **Readability updater removed.** The app no longer downloads Readability.js from
 jsDelivr, because guideline 2.5.2 bars downloading code that changes what an app
@@ -3416,3 +3421,37 @@ then `-exportArchive` with the same ExportOptions (app-store-connect, upload). a
 only, like 1.0. The reviewer account was reset first (180 items, all unread). Build 2
 is now used up, so `CURRENT_PROJECT_VERSION` is 3. Eric created the 1.0.1 version
 in App Store Connect and submitted it to App Review on 2026-11-21.
+
+## Dev server moves to rss.pickysysadmin.ca (2026-11-21)
+
+Pondscroll is being prepared for open source under GPL-3.0-or-later (`LICENSE`,
+`SECURITY.md`, `CONTRIBUTING.md`, `README.md`, `.gitleaksignore`). As part of that, the
+FreshRSS server used for development and App Review moves off Eric's personal domain:
+
+| Was | Now |
+|---|---|
+| `rss.fizi.ca` (public through Cloudflare) | `rss.pickysysadmin.ca` (public) |
+| `rss-ft.fizi.ca` (FiveFilters, LAN only) | `rss-ft.pickysysadmin.ca` (LAN only) |
+| `mercury.fizi.ca` (Mercury, LAN only) | `mercury.pickysysadmin.ca` (LAN only) |
+
+- **One account.** The `claude` dev account is retired. `appleReviewer` is now the only
+  account, used by `GReaderLiveTests`, `scripts/store-screenshots.sh` and App Review.
+  `.env.local` holds it as `PONDSCROLL_TEST_USER` / `PONDSCROLL_TEST_PASSWORD`, and the
+  `…USER2` / `…PASSWORD2` pair is gone. The username and API password carry over.
+- **Both live suites run against this account.** `GReaderLiveTests` only reads; its
+  punctuated-folder test is covered by `Space & Science` and `Web & Open Source`, as the
+  `claude` account's `Category&3` used to. `SyncLiveTests` marks one article read and
+  puts it straight back, so the account ends where it started unless a run is
+  interrupted mid-test. Manual testing in the app while signed in to this account does
+  change what the reviewer sees, so run `scripts/store-screenshots.sh reset` before
+  every App Store submission, as before.
+- **Lost with `claude`:** the comma in `Category,2`, and the partial-text feeds (Ars
+  Technica, Bleeping Computer) used to compare extraction. Unit-test fixtures still
+  cover the comma. Add a partial-text feed to `appleReviewer` if extraction needs
+  checking live again.
+- **Code and tests:** every `fizi.ca` host in `Pondscroll/`, `PondscrollTests/` and
+  `PondscrollUITests/` now says `pickysysadmin.ca`. The only network access is through
+  `.env.local`; the rest are example hosts in unit tests and comments.
+- **Dated entries above keep `rss.fizi.ca`**, since that's the server those runs used.
+- **App Review notes** in `docs/appstore/listing.md` give `rss.pickysysadmin.ca`. App
+  Store Connect's App Review Information has to be changed to match by hand.

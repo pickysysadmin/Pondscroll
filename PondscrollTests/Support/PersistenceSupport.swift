@@ -94,7 +94,7 @@ nonisolated enum Sample {
         // silently disarmed six tests during audit run 4. Defaulting to a host
         // the rule *accepts* means such a test exercises the path and fails
         // honestly if the path breaks.
-        iconURL: String? = "https://rss.fizi.ca/favicon.ico"
+        iconURL: String? = "https://rss.pickysysadmin.ca/favicon.ico"
     ) -> SubscriptionDTO {
         var object: [String: Any] = ["id": id, "title": title]
         if let feedURL { object["url"] = feedURL }

@@ -35,7 +35,7 @@ nonisolated enum GReaderFormEncoding {
 /// shapes and encoding can be tested without a network round trip.
 nonisolated struct GReaderEndpoint: Sendable, Equatable {
 
-    /// The user-supplied server root, e.g. `https://rss.fizi.ca/`.
+    /// The user-supplied server root, e.g. `https://rss.pickysysadmin.ca/`.
     let serverURL: URL
 
     /// `<server>/api/greader.php` — the script every path hangs off.

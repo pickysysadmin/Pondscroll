@@ -40,7 +40,7 @@ struct DuplicateImagePrunerTests {
         + "fl_progressive:steep/https%3A%2F%2Fsubstack-post-media.s3.amazonaws.com%2Fpublic"
         + "%2Fimages%2F07e741e4-c2f8-43bf-bb36-96041587ae2b_1920x1080.jpeg"
 
-    /// Exactly what `rss.fizi.ca` appends to an Ars item, tag for tag.
+    /// Exactly what `rss.pickysysadmin.ca` appends to an Ars item, tag for tag.
     private static let arsEnclosure = """
         <figure class="enclosure">\
         <p><img class="enclosure-thumbnail" src="\(Self.arsCrop)" alt="" title="" /></p>\

@@ -124,7 +124,7 @@ Not shown for a 1.0. For 1.0.1 on, write it here first.
 | Field | Value |
 |---|---|
 | User name | `appleReviewer` |
-| Password | `PONDSCROLL_TEST_PASSWORD2` in `.env.local` (never committed) |
+| Password | `PONDSCROLL_TEST_PASSWORD` in `.env.local` (never committed) |
 
 **Notes** (paste as-is, filling in nothing):
 
@@ -132,7 +132,7 @@ Not shown for a 1.0. For 1.0.1 on, write it here first.
 Pondscroll is a client for FreshRSS, a self-hosted RSS server. It has no service of its own, so a FreshRSS account is needed to use it. We have set one up for review with a set of sample feeds.
 
 When the app opens it asks for an account. Enter:
-  Server address: rss.fizi.ca
+  Server address: rss.pickysysadmin.ca
   Username: appleReviewer
   API password: the password in the Password field above
 

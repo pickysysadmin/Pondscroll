@@ -22,15 +22,15 @@ struct AppShellTests {
 
     @Test("Surrounding whitespace is trimmed")
     func whitespaceIsTrimmed() throws {
-        let url = try ServerAddress.parse("  https://rss.fizi.ca/  ").get()
-        #expect(url.absoluteString == "https://rss.fizi.ca/")
+        let url = try ServerAddress.parse("  https://rss.pickysysadmin.ca/  ").get()
+        #expect(url.absoluteString == "https://rss.pickysysadmin.ca/")
     }
 
     @Test("http:// is rejected, not silently upgraded")
     func insecureSchemeIsRejected() {
         // Quietly changing what the user asked for is how a transport rule
         // becomes a surprise.
-        guard case .failure(let error) = ServerAddress.parse("http://rss.fizi.ca") else {
+        guard case .failure(let error) = ServerAddress.parse("http://rss.pickysysadmin.ca") else {
             Issue.record("http:// should not be accepted")
             return
         }
@@ -39,7 +39,7 @@ struct AppShellTests {
 
     @Test("Some other scheme is rejected too")
     func otherSchemeIsRejected() {
-        guard case .failure(let error) = ServerAddress.parse("ftp://rss.fizi.ca") else {
+        guard case .failure(let error) = ServerAddress.parse("ftp://rss.pickysysadmin.ca") else {
             Issue.record("ftp:// should not be accepted")
             return
         }

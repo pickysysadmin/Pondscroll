@@ -15,7 +15,7 @@ nonisolated struct FaviconLoaderTests {
 
     /// The configured sync server. `FaviconLoader` fetches from this host and
     /// no other, so every test has to say which host it is pretending to be.
-    private static let host = "rss.fizi.ca"
+    private static let host = "rss.pickysysadmin.ca"
 
     private func makeLoader(
         _ store: SwiftDataStore
@@ -28,7 +28,7 @@ nonisolated struct FaviconLoaderTests {
         defer { StubURLProtocol.reset() }
         let store = try makeTestStore()
         try await store.replaceFeeds(from: [
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca/f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca/f.php?h=abc")
         ])
         StubURLProtocol.install { _ in .ok(Self.png) }
 
@@ -65,7 +65,7 @@ nonisolated struct FaviconLoaderTests {
         defer { StubURLProtocol.reset() }
         let store = try makeTestStore()
         try await store.replaceFeeds(from: [
-            Sample.subscription(id: "feed/2", iconURL: "http://rss.fizi.ca/f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "http://rss.pickysysadmin.ca/f.php?h=abc")
         ])
         StubURLProtocol.install { _ in .ok(Self.png) }
 
@@ -83,7 +83,7 @@ nonisolated struct FaviconLoaderTests {
             // Explicitly on the configured host, so this test fails for the
             // reason it is about rather than being short-circuited by the
             // host rule — the shared fixture defaults to example.com.
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca/f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca/f.php?h=abc")
         ])
         StubURLProtocol.install { _ in .ok("<!DOCTYPE html><html>not found</html>") }
 
@@ -105,7 +105,7 @@ nonisolated struct FaviconLoaderTests {
             // Explicitly on the configured host, so this test fails for the
             // reason it is about rather than being short-circuited by the
             // host rule — the shared fixture defaults to example.com.
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca/f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca/f.php?h=abc")
         ])
         let huge = Self.png + Data(repeating: 0, count: FaviconLoader.maxBytes)
         StubURLProtocol.install { _ in .ok(huge) }
@@ -126,7 +126,7 @@ nonisolated struct FaviconLoaderTests {
             // Explicitly on the configured host, so this test fails for the
             // reason it is about rather than being short-circuited by the
             // host rule — the shared fixture defaults to example.com.
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca/f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca/f.php?h=abc")
         ])
         StubURLProtocol.install { _ in
             StubExchange(
@@ -154,7 +154,7 @@ nonisolated struct FaviconLoaderTests {
             // Explicitly on the configured host, so this test fails for the
             // reason it is about rather than being short-circuited by the
             // host rule — the shared fixture defaults to example.com.
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca/f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca/f.php?h=abc")
         ])
         StubURLProtocol.install { _ in .status(404) }
 
@@ -173,7 +173,7 @@ nonisolated struct FaviconLoaderTests {
             // Explicitly on the configured host, so this test fails for the
             // reason it is about rather than being short-circuited by the
             // host rule — the shared fixture defaults to example.com.
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca/f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca/f.php?h=abc")
         ])
         StubURLProtocol.install { _ in .status(500) }
 
@@ -193,7 +193,7 @@ nonisolated struct FaviconLoaderTests {
             // Explicitly on the configured host, so this test fails for the
             // reason it is about rather than being short-circuited by the
             // host rule — the shared fixture defaults to example.com.
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca/f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca/f.php?h=abc")
         ])
         StubURLProtocol.install { _ in .ok(Self.png) }
 
@@ -211,7 +211,7 @@ nonisolated struct FaviconLoaderTests {
         defer { StubURLProtocol.reset() }
         let store = try makeTestStore()
         try await store.replaceFeeds(from: [
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca/old.png")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca/old.png")
         ])
         StubURLProtocol.install { _ in .ok(Self.png) }
 
@@ -219,7 +219,7 @@ nonisolated struct FaviconLoaderTests {
         await loader.fetchMissing(for: try await store.feeds(), from: Self.host)
 
         try await store.replaceFeeds(from: [
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca/new.png")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca/new.png")
         ])
         let cleared = try await store.feeds().first?.iconData
         #expect(cleared == nil)
@@ -258,14 +258,14 @@ nonisolated struct FaviconLoaderTests {
     }
 
     /// A subdomain is a different host. Matching by suffix would make
-    /// `evil.rss.fizi.ca` pass, and the point of the rule is that only the host
+    /// `evil.rss.pickysysadmin.ca` pass, and the point of the rule is that only the host
     /// the user configured is trusted.
     @Test("A subdomain of the server is still a different host")
     func subdomainIsRefused() async throws {
         defer { StubURLProtocol.reset() }
         let store = try makeTestStore()
         try await store.replaceFeeds(from: [
-            Sample.subscription(id: "feed/2", iconURL: "https://evil.rss.fizi.ca/i.png")
+            Sample.subscription(id: "feed/2", iconURL: "https://evil.rss.pickysysadmin.ca/i.png")
         ])
         StubURLProtocol.install { _ in .ok(Self.png) }
 
@@ -279,14 +279,14 @@ nonisolated struct FaviconLoaderTests {
     }
 
     /// The port is part of the origin. Comparing names alone let a redirect to
-    /// `https://rss.fizi.ca:8443/` through on a server configured for 443, which
+    /// `https://rss.pickysysadmin.ca:8443/` through on a server configured for 443, which
     /// is a way to reach any TCP port on that machine.
     @Test("A different port on the server's own host is refused")
     func otherPortOnServerHostIsRefused() async throws {
         defer { StubURLProtocol.reset() }
         let store = try makeTestStore()
         try await store.replaceFeeds(from: [
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca:8443/i.png")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca:8443/i.png")
         ])
         StubURLProtocol.install { _ in .ok(Self.png) }
 
@@ -307,13 +307,13 @@ nonisolated struct FaviconLoaderTests {
         defer { StubURLProtocol.reset() }
         let store = try makeTestStore()
         try await store.replaceFeeds(from: [
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca:8443/f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca:8443/f.php?h=abc")
         ])
         StubURLProtocol.install { _ in .ok(Self.png) }
 
         let wrote = await makeLoader(store).fetchMissing(
             for: try await store.feeds(),
-            from: "rss.fizi.ca:8443"
+            from: "rss.pickysysadmin.ca:8443"
         )
 
         #expect(wrote)
@@ -322,21 +322,21 @@ nonisolated struct FaviconLoaderTests {
     @Test("An explicit :443 is the same origin as no port at all")
     func explicitDefaultPortMatches() {
         #expect(FaviconLoader.matches(
-            authority: "rss.fizi.ca",
-            url: URL(string: "https://rss.fizi.ca:443/f.php")!
+            authority: "rss.pickysysadmin.ca",
+            url: URL(string: "https://rss.pickysysadmin.ca:443/f.php")!
         ))
         #expect(FaviconLoader.matches(
-            authority: "rss.fizi.ca:443",
-            url: URL(string: "https://rss.fizi.ca/f.php")!
+            authority: "rss.pickysysadmin.ca:443",
+            url: URL(string: "https://rss.pickysysadmin.ca/f.php")!
         ))
     }
 
     @Test("The authority for a server URL carries its port, bracketing IPv6")
     func authorityBuildsFromServerURL() {
-        #expect(FaviconLoader.authority(of: URL(string: "https://rss.fizi.ca/api/")!)
-                == "rss.fizi.ca")
-        #expect(FaviconLoader.authority(of: URL(string: "https://rss.fizi.ca:8443/api/")!)
-                == "rss.fizi.ca:8443")
+        #expect(FaviconLoader.authority(of: URL(string: "https://rss.pickysysadmin.ca/api/")!)
+                == "rss.pickysysadmin.ca")
+        #expect(FaviconLoader.authority(of: URL(string: "https://rss.pickysysadmin.ca:8443/api/")!)
+                == "rss.pickysysadmin.ca:8443")
         // Bracketed, because `::1` with a port and `::1` without one are
         // otherwise the same string of colons.
         #expect(FaviconLoader.authority(of: URL(string: "https://[fd00::1]/api/")!)
@@ -371,7 +371,7 @@ nonisolated struct FaviconLoaderTests {
         defer { StubURLProtocol.reset() }
         let store = try makeTestStore()
         try await store.replaceFeeds(from: [
-            Sample.subscription(id: "feed/2", iconURL: "https://RSS.Fizi.CA./f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "https://RSS.PickySysAdmin.CA./f.php?h=abc")
         ])
         StubURLProtocol.install { _ in .ok(Self.png) }
 
@@ -391,7 +391,7 @@ nonisolated struct FaviconLoaderTests {
         defer { StubURLProtocol.reset() }
         let store = try makeTestStore()
         try await store.replaceFeeds(from: [
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca/f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca/f.php?h=abc")
         ])
         StubURLProtocol.install { request in
             request.url.absoluteString.contains("f.php")
@@ -417,7 +417,7 @@ nonisolated struct FaviconLoaderTests {
         defer { StubURLProtocol.reset() }
         let store = try makeTestStore()
         try await store.replaceFeeds(from: [
-            Sample.subscription(id: "feed/2", iconURL: "https://rss.fizi.ca/f.php?h=abc")
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.pickysysadmin.ca/f.php?h=abc")
         ])
         StubURLProtocol.install { _ in .ok(Self.png) }
 

@@ -17,11 +17,11 @@ struct GReaderEndpointTests {
         // Not a warn-and-proceed: the plan settled on https everywhere, so this
         // is the single place that decision is enforced.
         #expect(throws: GReaderError.insecureScheme("http")) {
-            try GReaderEndpoint(serverURLString: "http://rss.fizi.ca/")
+            try GReaderEndpoint(serverURLString: "http://rss.pickysysadmin.ca/")
         }
     }
 
-    @Test("Other schemes are rejected too", arguments: ["ftp://rss.fizi.ca", "file:///tmp/x"])
+    @Test("Other schemes are rejected too", arguments: ["ftp://rss.pickysysadmin.ca", "file:///tmp/x"])
     func exoticSchemesAreRejected(urlString: String) throws {
         #expect(throws: GReaderError.self) {
             try GReaderEndpoint(serverURLString: urlString)
@@ -30,28 +30,28 @@ struct GReaderEndpointTests {
 
     @Test("A URL with no scheme is malformed, not insecure")
     func schemelessURLIsMalformed() throws {
-        #expect(throws: GReaderError.malformedServerURL("rss.fizi.ca")) {
-            try GReaderEndpoint(serverURLString: "rss.fizi.ca")
+        #expect(throws: GReaderError.malformedServerURL("rss.pickysysadmin.ca")) {
+            try GReaderEndpoint(serverURLString: "rss.pickysysadmin.ca")
         }
     }
 
     @Test("https:// is accepted")
     func httpsIsAccepted() throws {
-        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.fizi.ca/")
-        #expect(endpoint.apiRoot.absoluteString == "https://rss.fizi.ca/api/greader.php")
+        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.pickysysadmin.ca/")
+        #expect(endpoint.apiRoot.absoluteString == "https://rss.pickysysadmin.ca/api/greader.php")
     }
 
     @Test("Surrounding whitespace is trimmed before validation")
     func whitespaceIsTrimmed() throws {
-        let endpoint = try GReaderEndpoint(serverURLString: "  https://rss.fizi.ca/\n")
-        #expect(endpoint.apiRoot.absoluteString == "https://rss.fizi.ca/api/greader.php")
+        let endpoint = try GReaderEndpoint(serverURLString: "  https://rss.pickysysadmin.ca/\n")
+        #expect(endpoint.apiRoot.absoluteString == "https://rss.pickysysadmin.ca/api/greader.php")
     }
 
     @Test("A pasted greader.php URL isn't doubled up")
     func fullAPIURLIsNotDuplicated() throws {
         // Users copy this straight out of the FreshRSS profile page.
-        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.fizi.ca/api/greader.php")
-        #expect(endpoint.apiRoot.absoluteString == "https://rss.fizi.ca/api/greader.php")
+        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.pickysysadmin.ca/api/greader.php")
+        #expect(endpoint.apiRoot.absoluteString == "https://rss.pickysysadmin.ca/api/greader.php")
     }
 
     @Test("A subdirectory install keeps its path")
@@ -95,38 +95,38 @@ struct GReaderEndpointTests {
 
     @Test("ClientLogin posts the credentials as a form")
     func clientLoginShape() throws {
-        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.fizi.ca")
+        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.pickysysadmin.ca")
         let request = endpoint.clientLogin(username: "claude", password: "p@ss word")
 
         #expect(request.httpMethod == "POST")
         #expect(request.url?.absoluteString
-                == "https://rss.fizi.ca/api/greader.php/accounts/ClientLogin")
+                == "https://rss.pickysysadmin.ca/api/greader.php/accounts/ClientLogin")
         #expect(String(decoding: request.httpBody!, as: UTF8.self)
                 == "Email=claude&Passwd=p%40ss%20word")
     }
 
     @Test("GET requests hang off /reader/api/0/ and ask for JSON")
     func getShape() throws {
-        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.fizi.ca")
+        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.pickysysadmin.ca")
         let request = endpoint.get("subscription/list")
 
         #expect(request.httpMethod == "GET")
         #expect(request.url?.absoluteString
-                == "https://rss.fizi.ca/api/greader.php/reader/api/0/subscription/list?output=json")
+                == "https://rss.pickysysadmin.ca/api/greader.php/reader/api/0/subscription/list?output=json")
     }
 
     @Test("The token endpoint opts out of output=json")
     func tokenRequestIsPlaintext() throws {
         // It answers with a bare token, and asking for JSON makes FreshRSS
         // return the token wrapped in nothing useful.
-        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.fizi.ca")
+        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.pickysysadmin.ca")
         let request = endpoint.get("token", json: false)
         #expect(request.url?.query == nil)
     }
 
     @Test("Stream queries escape the stream id")
     func streamQueryEscaping() throws {
-        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.fizi.ca")
+        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.pickysysadmin.ca")
         let request = endpoint.get(
             "stream/items/ids",
             query: [
@@ -146,7 +146,7 @@ struct GReaderEndpointTests {
 
     @Test("POST bodies carry the edit token as T")
     func postCarriesEditToken() throws {
-        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.fizi.ca")
+        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.pickysysadmin.ca")
         let request = endpoint.post(
             "edit-tag",
             form: [("i", "tag:google.com,2005:reader/item/00065840df55c158"),
@@ -167,7 +167,7 @@ struct GReaderEndpointTests {
     func postWithoutEditToken() throws {
         // stream/items/contents is a POST purely because of body length; it
         // isn't a mutation and FreshRSS doesn't want a token for it.
-        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.fizi.ca")
+        let endpoint = try GReaderEndpoint(serverURLString: "https://rss.pickysysadmin.ca")
         let request = endpoint.post("stream/items/contents", form: [("i", "1")], editToken: nil)
         #expect(String(decoding: request.httpBody!, as: UTF8.self) == "i=1")
     }

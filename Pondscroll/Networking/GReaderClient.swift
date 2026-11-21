@@ -124,7 +124,7 @@ actor GReaderClient: GReaderAPI {
 
     /// Response headers that mean "your token is stale", across the servers that
     /// bother to send one. FreshRSS sends the first (verified against
-    /// `rss.fizi.ca`); the Google Reader and BazQux docs describe the second.
+    /// `rss.pickysysadmin.ca`); the Google Reader and BazQux docs describe the second.
     static let badTokenHeaders = ["google-bad-token", "x-reader-google-bad-token"]
 
     private let endpoint: GReaderEndpoint

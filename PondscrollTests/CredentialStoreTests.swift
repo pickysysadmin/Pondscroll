@@ -12,7 +12,7 @@ import Security
 struct CredentialStoreTests {
 
     private let credentials = GReaderCredentials(
-        serverURL: URL(string: "https://rss.fizi.ca")!,
+        serverURL: URL(string: "https://rss.pickysysadmin.ca")!,
         username: "claude",
         password: "api-password"
     )

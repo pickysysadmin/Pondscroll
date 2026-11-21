@@ -28,7 +28,7 @@ struct GReaderDTOTests {
         #expect(ars.title == "Ars Technica - All content")
         #expect(ars.url?.absoluteString == "https://feeds.arstechnica.com/arstechnica/index")
         #expect(ars.htmlURL?.absoluteString == "https://arstechnica.com/")
-        #expect(ars.iconURL?.host() == "rss.fizi.ca")
+        #expect(ars.iconURL?.host() == "rss.pickysysadmin.ca")
         #expect(ars.primaryCategoryID == "user/-/label/Category 1")
     }
 
@@ -343,7 +343,7 @@ struct GReaderDTOTests {
     /// server, so it has to be gone before the body is stored — and the pass
     /// that removes it reads `class`, which the sanitizer strips. This asserts
     /// the two run in the order that makes both work, on the markup
-    /// `rss.fizi.ca` actually returns for an Ars item.
+    /// `rss.pickysysadmin.ca` actually returns for an Ars item.
     @Test("The server's duplicate image is gone before the body is stored")
     func enclosureDuplicateIsPrunedOnTheWayIn() throws {
         let photo = "https://cdn.arstechnica.net/wp-content/uploads/2026/09/Spectrum-1152x648.jpg"

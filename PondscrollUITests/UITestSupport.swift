@@ -18,7 +18,7 @@ import UIKit
 /// target stays parallelizable and a fresh clone runs it offline.
 ///
 /// The rejected alternative was making this target serial and pointing it at
-/// `rss.fizi.ca` the way `PondscrollTests` does. See `UITestFixture` in the app
+/// `rss.pickysysadmin.ca` the way `PondscrollTests` does. See `UITestFixture` in the app
 /// target for why.
 enum UITest {
 
