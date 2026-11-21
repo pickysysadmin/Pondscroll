@@ -308,6 +308,17 @@ final class AppEnvironment {
     /// sees the Settings screen a user does before the products go live.
     static let uiTestingTipOffersArgument = "-PondscrollUITestTipOffers"
 
+    /// Lets the launch sign-in sheet come up during a UI test, which it
+    /// otherwise never does. The credential store is ephemeral under UI
+    /// testing, so this is the fresh-install screen. Issue #110's Quit button
+    /// lives there and nothing else would reach it.
+    static let uiTestingNeedsAccountArgument = "-PondscrollUITestNeedsAccount"
+
+    /// See `uiTestingNeedsAccountArgument`.
+    var showsAccountSheetUnderUITesting: Bool {
+        isUITesting && ProcessInfo.processInfo.arguments.contains(Self.uiTestingNeedsAccountArgument)
+    }
+
     init(
         credentialStore: (any CredentialStoring)? = nil,
         defaults: UserDefaults? = nil,

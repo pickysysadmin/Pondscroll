@@ -28,6 +28,8 @@ enum UITest {
     static let keepSettings = "-PondscrollUITestKeepSettings"
     /// Gives the fake tip store something to sell.
     static let tipOffers = "-PondscrollUITestTipOffers"
+    /// Brings up the fresh-install sign-in sheet.
+    static let needsAccount = "-PondscrollUITestNeedsAccount"
 
     /// The corpus's shape, mirrored from `UITestFixture`. The two are pinned
     /// against each other by `FixtureTests.testFixtureSeedsWhatItClaims`, so a

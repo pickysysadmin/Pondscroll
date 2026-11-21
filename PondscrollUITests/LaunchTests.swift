@@ -173,6 +173,26 @@ nonisolated final class LaunchTests: XCTestCase {
     /// toolbar beside Pane 2's title. That platform gets a `Settings` scene on
     /// ⌘, instead, which is covered by the Chunk 7 walkthrough rather than here
     /// — driving a separate settings window is Chunk 10's job.
+    #if os(macOS)
+    /// Issue #110. With no account the sign-in sheet can't be dismissed and the
+    /// window can't be closed, so this button is the only way out short of
+    /// Force Quit.
+    ///
+    /// Clicks it and waits for the app to exit, rather than only looking for
+    /// it: a version that drew the button in a row of its own over the form
+    /// showed it but never received the click.
+    @MainActor
+    func testQuitButtonLeavesTheSignInSheet() {
+        let app = UITest.launch(extra: [UITest.needsAccount])
+
+        let quit = UITest.element("account.quit", in: app)
+        XCTAssertTrue(quit.waitForExistence(timeout: 10), "The sign-in sheet offered no Quit button")
+        quit.tapOrClick()
+
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10), "Quit Pondscroll did not quit the app")
+    }
+    #endif
+
     #if !os(macOS)
     @MainActor
     func testSettingsButtonOpensSettings() {

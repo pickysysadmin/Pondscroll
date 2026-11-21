@@ -220,7 +220,7 @@ struct RootView: View {
             await environment.reconcileCloudAccount()
             // A no-op when the icon is already the one stored.
             environment.applyAppIcon()
-            guard !environment.isUITesting else { return }
+            guard !environment.isUITesting || environment.showsAccountSheetUnderUITesting else { return }
             if environment.needsAccount {
                 sheet = .account
             } else {
