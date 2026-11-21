@@ -3393,3 +3393,11 @@ already 2 and unused.
   returns, so the test could catch the gap between them. It now waits on the
   status, as `listenerDiscardsUnverified` already did. No app change.
 - iOS: `build-for-testing` only. iOS stays on 1.0.
+
+**Uploaded:** 1.0.1 build 2 for macOS, from `a04eb23`, on 2026-11-21. Same steps as for
+1.0: Release `xcodebuild archive` to
+`~/Library/Developer/Xcode/Archives/2026-11-21/Pondscroll-macOS-1.0.1-2.xcarchive`,
+then `-exportArchive` with the same ExportOptions (app-store-connect, upload). arm64
+only, like 1.0. The reviewer account was reset first (180 items, all unread). Build 2
+is now used up, so `CURRENT_PROJECT_VERSION` is 3. Eric is creating the 1.0.1 version
+in App Store Connect and submitting it.

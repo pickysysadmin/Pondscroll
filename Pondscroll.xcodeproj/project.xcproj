@@ -43,7 +43,7 @@
         "CODE_SIGN_ENTITLEMENTS": "Pondscroll.entitlements",
         "CODE_SIGN_IDENTITY[sdk=macosx*]": "Apple Development",
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "2",
+        "CURRENT_PROJECT_VERSION": "3",
         "DEAD_CODE_STRIPPING": "YES",
         "DEVELOPMENT_TEAM": "8WB2PKB5YF",
         "ENABLE_APP_SANDBOX": "YES",
@@ -105,7 +105,7 @@
       "build-settings": {
         "BUNDLE_LOADER": "$(TEST_HOST)",
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "2",
+        "CURRENT_PROJECT_VERSION": "3",
         "DEAD_CODE_STRIPPING": "YES",
         "DEVELOPMENT_TEAM": "8WB2PKB5YF",
         "GENERATE_INFOPLIST_FILE": "YES",
@@ -139,7 +139,7 @@
       ],
       "build-settings": {
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "2",
+        "CURRENT_PROJECT_VERSION": "3",
         "DEAD_CODE_STRIPPING": "YES",
         "DEVELOPMENT_TEAM": "8WB2PKB5YF",
         "GENERATE_INFOPLIST_FILE": "YES",
