@@ -7,8 +7,8 @@ Security problems are the exception: please report them privately, as described 
 
 ## Licensing of contributions
 
-Pondscroll is licensed under the GNU General Public License, version 3 (see
-[LICENSE](LICENSE)). Pondscroll is also published on Apple's App Store, whose terms add
+Pondscroll is licensed under the GNU General Public License, version 3 or (at your
+option) any later version (see [LICENSE](LICENSE)). Pondscroll is also published on Apple's App Store, whose terms add
 restrictions the GPL doesn't allow. As the copyright holder of the existing code, the
 maintainer can publish it there anyway, but that only covers code the maintainer owns. So
 contributions come with one extra permission.
@@ -16,15 +16,15 @@ contributions come with one extra permission.
 By submitting a contribution to this project (a pull request, patch, or any other code,
 documentation or assets), you agree that:
 
-1. Your contribution is licensed under the GNU General Public License, version 3, the
-   same as the rest of Pondscroll.
+1. Your contribution is licensed under the GNU General Public License, version 3 or (at
+   your option) any later version, the same as the rest of Pondscroll.
 2. You grant Eric Schewe, the maintainer, a perpetual, worldwide, non-exclusive,
    royalty-free and irrevocable permission to distribute your contribution, as part of
    Pondscroll or a work based on it, through Apple's App Store, TestFlight and other app
    distribution platforms, even where those platforms' terms add restrictions beyond the
    GPL.
 3. You have the right to submit the contribution under these terms. If it includes work
-   by anyone else, that work is under a license compatible with the GPL version 3, and
+   by anyone else, that work is under a license compatible with GPL version 3, and
    you've said where it came from.
 
 You keep the copyright in your contribution. This permission covers only distribution

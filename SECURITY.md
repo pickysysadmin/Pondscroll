@@ -125,6 +125,13 @@ The following are known security trade-offs that have been evaluated and accepte
   Mercury server for full-text extraction, it receives the URL of each article you fetch
   through it, plus its API key if you set one. Readability on the device needs no server.
 
+- **Cached articles use the system's default file protection:** the local cache (article
+  text, extracted full text, AI summaries and reading progress) is encrypted until the
+  device is unlocked for the first time after a restart, and readable by the system after
+  that. It's included in device backups. This is the default for iOS apps and matches
+  most RSS readers. Credentials aren't affected: they're in the Keychain, as described
+  above.
+
 ---
 
 *This policy was last updated: 2026-11-21*
