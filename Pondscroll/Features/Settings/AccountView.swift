@@ -127,6 +127,19 @@ struct AccountView: View {
                             .accessibilityIdentifier("account.done")
                     }
                 }
+                // Issue #110. With no account the sheet can't be dismissed and
+                // it disables the window's close button, so someone who
+                // installed Pondscroll before having their FreshRSS details to
+                // hand was left with Force Quit. iOS gets no equivalent: apps
+                // there don't quit themselves, and leaving is a swipe home.
+                #if os(macOS)
+                if environment.needsAccount {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Quit Pondscroll") { NSApplication.shared.terminate(nil) }
+                            .accessibilityIdentifier("account.quit")
+                    }
+                }
+                #endif
             }
         }
         .interactiveDismissDisabled(environment.needsAccount)
