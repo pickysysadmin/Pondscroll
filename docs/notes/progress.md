@@ -3178,8 +3178,9 @@ section is now on the blog, and its jsDelivr mention needs to come out.
 ### #64 — Tip jar ✅ code, products still to create (2026-11-05)
 
 *Closed 2026-11-20. The products are live, and a real purchase on 1.0 (1) went through.
-The "Not verified" list below is out of date. See #64 in Forgejo for what's still
-untested.*
+The "Not verified" list below is out of date. The one path still untested, an
+interrupted purchase arriving through `Transaction.updates`, was dropped as optional on
+2026-11-21 by Eric's call. Nothing is owed on #64.*
 
 A Support Pondscroll button in Settings, after Send Feedback, opens a screen of five
 consumable tips: prices from `displayPrice`, no restore, nothing locked. The button
@@ -3313,7 +3314,7 @@ in the listing entry above.
   filing. Neither is available to an individual developer.
 - No App Store Server Notifications URL. The tips are consumables handled on the
   device and there's no server to notify.
-- The accessibility labels are left for later. Dark Interface and Larger Text are safe
+- The accessibility labels are left for later (checklist in #111). Dark Interface and Larger Text are safe
   to claim. Claim VoiceOver and Voice Control only after a pass on a device.
 - Third-party content: "Yes, with the necessary rights". Pondscroll ships no content
   and shows only the user's own subscriptions.
