@@ -1412,6 +1412,11 @@ hand; nothing in the repo creates them any more.
 
 Post-plan work, tracked in Forgejo at `git.pickysysadmin.ca/eric/Pondscroll`.
 
+**Not every issue has an entry here.** From #59 on, many were closed with their write-up
+in the issue's closing comment and the commits, and no entry was added here. Examples
+are #59–62, #65–68, #71–75, #77, #78, #80–82, #96, #98 and #100–107. Forgejo is the
+record for those. Check it for open work rather than relying on this file.
+
 ### #1 — Automatically hide the sidebar when an article opens ✅ 2026-08-06
 
 Pane 1 now collapses when an article is opened for reading and comes back when the
@@ -3172,6 +3177,10 @@ section is now on the blog, and its jsDelivr mention needs to come out.
 
 ### #64 — Tip jar ✅ code, products still to create (2026-11-05)
 
+*Closed 2026-11-20. The products are live, and a real purchase on 1.0 (1) went through.
+The "Not verified" list below is out of date. See #64 in Forgejo for what's still
+untested.*
+
 A Support Pondscroll button in Settings, after Send Feedback, opens a screen of five
 consumable tips: prices from `displayPrice`, no restore, nothing locked. The button
 doesn't exist until `Product.products(for:)` returns something, so it's merged and
@@ -3209,7 +3218,8 @@ iPhone simulator: unit 830 passed. macOS: unit 829 passed, ad hoc signed, so tha
 run proves the logic and not iCloud. A signed iOS device build provisions correctly.
 `SettingsRoundTripTests` passed on iPhone. The full UI suites were not run.
 
-**Blocks the Mac:** "Device MUSTARDSEED isn't registered", so the Mac can't sign with
+**Blocks the Mac** *(resolved: the Mac was registered before the 2026-11-19
+submission)*: "Device MUSTARDSEED isn't registered", so the Mac can't sign with
 the iCloud capability until it is registered on the paid team. Until then, Mac builds
 need ad hoc overrides, which is also what stands between us and the Mac UI suite.
 
@@ -3224,6 +3234,7 @@ alert, which no UI test can show because a UI-test launch has no iCloud.
 **#63 live check, 2026-11-05:** Eric set up an iPhone from scratch, signed in and turned
 on iCloud, then installed on an iPad and turned on iCloud, and everything synced. That
 covers step 1 of §6 in the iCloud note. Steps 2 to 9 are still open, as far as reported.
+#63 stays open in Forgejo, and its checklist there is the current one.
 
 ### App Store listing, screenshots and the review account (2026-11-07)
 
@@ -3256,7 +3267,8 @@ Learned while building it:
   the app.
 - A landscape iPad screenshot from `XCUIScreen` is portrait pixels plus an orientation
   flag. The test redraws it upright, because App Store Connect checks pixel sizes.
-- **#99: with App Theme = Dark the reader is blank** on the iOS simulator. It's
+- **#99: with App Theme = Dark the reader is blank** on the iOS simulator. *(Closed
+  2026-11: it was a screenshot timing problem, not a theme bug. See #99 in Forgejo.)* It's
   reproducible, and Light renders the same article fine. Eric says dark mode has
   worked on his real iPhone and iPad since the first build, and the Mac run below
   renders dark correctly, so it looks simulator-only. The `LayoutTests` theme checks
@@ -3345,11 +3357,11 @@ small things are left:
 - ~~The home page says "Coming soon to the App Store". Change it on approval.~~ Done
   2026-11-20: the home page now links to the App Store listing.
 
-**Still open:**
-- #64: a sandbox purchase on a real device. It's the first real test of the purchase
-  sheet and of `Transaction.updates`. Close #64 after that.
-- #108: the iPhone screenshot size error was probably the 6.3" slot. 1320×2868 is the
-  6.9" size. Not acted on yet.
+**Still open** *(as of 2026-11-19; see Forgejo for the current state)*:
+- ~~#64: a sandbox purchase on a real device.~~ Closed 2026-11-20 after a real purchase
+  in production. See #64.
+- ~~#108: the iPhone screenshot size error.~~ Closed as a false alarm (wrong slot). See
+  #108.
 - #63: the two-device iCloud checks, steps 2 to 9 of §6 in the iCloud note.
 - Keep the reviewer account and server up until review finishes. Run
   `scripts/store-screenshots.sh reset` before every submission.
