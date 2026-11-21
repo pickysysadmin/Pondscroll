@@ -14,7 +14,11 @@ builds published on the App Store.
 Please contact me privately so I have a chance to investigate and release a fix before
 the issue is disclosed publicly. Please don't open a public issue for a security problem.
 
-**Email:** `eric@pickysysadmin.ca`
+**GitHub:** use [Report a vulnerability](https://github.com/pickysysadmin/Pondscroll/security/advisories/new)
+on the repository's Security tab. Only you and I can see the report, and we can discuss
+it and agree on a fix there.
+
+**Email:** `eric@pickysysadmin.ca`, if you'd rather not use GitHub.
 
 I use [Proton Mail](https://proton.me), so if you also have a Proton Mail account,
 your message will be end-to-end encrypted automatically. Otherwise, you can use my
