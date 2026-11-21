@@ -3455,3 +3455,10 @@ FreshRSS server used for development and App Review moves off Eric's personal do
 - **Dated entries above keep `rss.fizi.ca`**, since that's the server those runs used.
 - **App Review notes** in `docs/appstore/listing.md` give `rss.pickysysadmin.ca`. App
   Store Connect's App Review Information has to be changed to match by hand.
+- **Rebuilt on the new server (2026-11-21).** `appleReviewer` signs in on the LAN and
+  through Cloudflare's public address. Six of the seven feeds are back in their
+  folders. FreshRSS refused The Picky SysAdmin (`https://www.pickysysadmin.ca/feed/`)
+  with a 400, though the feed loads from the Mac over both the LAN and Cloudflare, even
+  with FreshRSS's user agent. So the server itself can't fetch it, which points at DNS
+  or routing from the FreshRSS host. After a reset: 110 items, all unread. macOS unit
+  tests 830/830, including `GReaderLiveTests` and `SyncLiveTests`.
