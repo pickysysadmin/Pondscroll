@@ -3352,8 +3352,10 @@ checked by eye. An iOS `build-for-testing` succeeded. The unit and UI suites wer
 support page list what iCloud syncs. The privacy policy (effective 2026-11-08) says the
 account and API keys sync through iCloud Keychain and that Apple handles tips. Two
 small things are left:
-- The privacy policy's Remove Account line doesn't say that, with iCloud sync on, it
-  signs out every device. The support page and the app's own alert do say so.
+- ~~The privacy policy's Remove Account line doesn't say that, with iCloud sync on, it
+  signs out every device. The support page and the app's own alert do say so.~~ Done
+  2026-11-21. The policy (effective 2026-11-21) now covers that, and also how to delete
+  synced data from iCloud.
 - ~~The home page says "Coming soon to the App Store". Change it on approval.~~ Done
   2026-11-20: the home page now links to the App Store listing.
 
