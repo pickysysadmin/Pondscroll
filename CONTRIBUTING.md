@@ -2,9 +2,22 @@
 
 Thanks for your interest in Pondscroll. Bug reports, fixes and improvements are welcome.
 
-There's no public issue tracker yet, so send bug reports, feature ideas and patches by
-email to `eric@pickysysadmin.ca`. For a bug, please include the app version and build
-(shown in Settings), your device and OS version, and your FreshRSS version.
+## Bugs and ideas
+
+Open an issue at
+[github.com/pickysysadmin/Pondscroll/issues](https://github.com/pickysysadmin/Pondscroll/issues).
+The bug report form asks for the app version and build (shown in Settings), your device
+and OS version, and your FreshRSS version. If you'd rather not use GitHub, email
+`eric@pickysysadmin.ca` with the same details.
+
+## Pull requests
+
+Pull requests are welcome on GitHub. For anything bigger than a small fix, please open an
+issue first so we can agree on the approach before you put time into it.
+
+The GitHub repository is a mirror. Accepted changes are merged into the main repository
+and then pushed back to GitHub, which marks the pull request as merged. Your commits
+keep your name.
 
 Security problems are the exception: please report them privately, as described in
 [SECURITY.md](SECURITY.md), and don't open a public issue.

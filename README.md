@@ -6,6 +6,11 @@ An RSS reader for iPhone, iPad and Mac that syncs with your own
 Features, screenshots, support and the privacy policy are on the website:
 **[pondscroll.pickysysadmin.ca](https://pondscroll.pickysysadmin.ca/)**.
 
+The source lives at
+**[github.com/pickysysadmin/Pondscroll](https://github.com/pickysysadmin/Pondscroll)**.
+Report bugs and suggest features in its
+[issues](https://github.com/pickysysadmin/Pondscroll/issues).
+
 ## Building
 
 You need Xcode with the iOS 27 and macOS 27 SDKs. Open `Pondscroll.xcodeproj` and run
@@ -39,8 +44,9 @@ login password.
 
 ## Contributing, security and license
 
-- Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first,
-  since it includes one licensing term for App Store distribution.
+- Bug reports, ideas and pull requests are welcome. Please read
+  [CONTRIBUTING.md](CONTRIBUTING.md) first, since it includes one licensing term for App
+  Store distribution.
 - Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 - Pondscroll is free software, licensed under the GNU General Public License, version 3
   or (at your option) any later version. See [LICENSE](LICENSE).

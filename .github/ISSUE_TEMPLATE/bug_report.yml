@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in Pondscroll doesn't work the way it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please don't include your server
+        address, username or password. For a security problem, don't open an issue:
+        follow [SECURITY.md](https://github.com/pickysysadmin/Pondscroll/blob/main/SECURITY.md).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a feed with …
+        2. Tap …
+        3. See …
+  - type: input
+    id: app-version
+    attributes:
+      label: Pondscroll version and build
+      description: Shown in Settings, for example 1.0 (1).
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Device
+      options:
+        - iPhone
+        - iPad
+        - Mac
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version
+      placeholder: iOS 27.1
+    validations:
+      required: true
+  - type: input
+    id: freshrss-version
+    attributes:
+      label: FreshRSS version
+      description: Shown on FreshRSS's About page.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, the feed URL if one feed causes it, or anything else that helps.
