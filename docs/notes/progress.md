@@ -3342,7 +3342,8 @@ account and API keys sync through iCloud Keychain and that Apple handles tips. T
 small things are left:
 - The privacy policy's Remove Account line doesn't say that, with iCloud sync on, it
   signs out every device. The support page and the app's own alert do say so.
-- The home page says "Coming soon to the App Store". Change it on approval.
+- ~~The home page says "Coming soon to the App Store". Change it on approval.~~ Done
+  2026-11-20: the home page now links to the App Store listing.
 
 **Still open:**
 - #64: a sandbox purchase on a real device. It's the first real test of the purchase
@@ -3352,3 +3353,43 @@ small things are left:
 - #63: the two-device iCloud checks, steps 2 to 9 of §6 in the iCloud note.
 - Keep the reviewer account and server up until review finishes. Run
   `scripts/store-screenshots.sh reset` before every submission.
+
+## 1.0 approved, and 1.0.1 for the Mac (2026-11-21)
+
+**Approved:** Pondscroll 1.0 build 1 on both iOS and macOS. The Mac approval came on
+the morning of 2026-11-21. The website's home page has linked to the App Store
+listing since 2026-11-20.
+
+**#110, the first update.** On the Mac, the launch sign-in sheet can't be dismissed
+without an account, and it disables the window's close button. Someone who
+installed Pondscroll before having their FreshRSS details to hand had to Force Quit.
+`AccountView` now shows **Quit Pondscroll** in the sheet's toolbar
+(`.cancellationAction`) while `needsAccount` is true (`7b225cf`). iOS is unchanged:
+apps there don't quit themselves.
+
+- **Keep it a toolbar item.** An attempt to put Sign In bottom-left and Quit
+  bottom-right in a hand-built row drew both buttons and never delivered the click,
+  first in a `safeAreaInset` over the form and then in a `VStack` below it. The cause
+  wasn't found and the change was reverted.
+- **Covered by `LaunchTests.testQuitButtonLeavesTheSignInSheet`** (macOS only,
+  `a56431c`). It clicks Quit and waits for `.notRunning`. UI-test launches never show
+  the sign-in sheet, so the new `-PondscrollUITestNeedsAccount` flag
+  (`AppEnvironment.uiTestingNeedsAccountArgument`) lets it come up. Credentials are
+  ephemeral under UI testing, so it's the fresh-install screen.
+
+**1.0.1 is Mac-only.** Since build 1, the changes are #110, the Mac Settings focus
+fix, and #109, which is a build setting plus an App Store Connect choice. None of them
+changes what an iPhone or iPad runs, so iOS stays on 1.0. An approved 1.0 can't take
+another build, so `MARKETING_VERSION` goes to `1.0.1`. `CURRENT_PROJECT_VERSION` is
+already 2 and unused.
+
+**Tested before 1.0.1 (2026-11-21), on the Mac:**
+- The full `PondscrollUITests` suite except `StoreScreenshotTests`, with 2 workers:
+  41 tests, 0 failures. The 5 skips are the iPhone and iPad only ones (rotation, the
+  iPad layout, the largest text size, VoiceOver on article rows).
+- `PondscrollTests` run serially: 830 tests pass. The first run failed once in
+  `TipStoreTests.approvalArrivesThroughTheListener`. The test waited for the finish
+  count and then read the status, but `settle` sets `.thanked` only after `finish`
+  returns, so the test could catch the gap between them. It now waits on the
+  status, as `listenerDiscardsUnverified` already did. No app change.
+- iOS: `build-for-testing` only. iOS stays on 1.0.
