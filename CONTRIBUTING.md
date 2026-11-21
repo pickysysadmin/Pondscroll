@@ -2,6 +2,10 @@
 
 Thanks for your interest in Pondscroll. Bug reports, fixes and improvements are welcome.
 
+There's no public issue tracker yet, so send bug reports, feature ideas and patches by
+email to `eric@pickysysadmin.ca`. For a bug, please include the app version and build
+(shown in Settings), your device and OS version, and your FreshRSS version.
+
 Security problems are the exception: please report them privately, as described in
 [SECURITY.md](SECURITY.md), and don't open a public issue.
 
