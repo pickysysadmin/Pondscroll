@@ -3462,3 +3462,7 @@ FreshRSS server used for development and App Review moves off Eric's personal do
   with FreshRSS's user agent. So the server itself can't fetch it, which points at DNS
   or routing from the FreshRSS host. After a reset: 110 items, all unread. macOS unit
   tests 830/830, including `GReaderLiveTests` and `SyncLiveTests`.
+- **All seven feeds now.** The 400 was FreshRSS's newer rule refusing to fetch feeds
+  from internal addresses (`www.pickysysadmin.ca` resolves to the LAN from the server).
+  Eric allowed the internal hosts in FreshRSS's configuration, and The Picky SysAdmin
+  was added to `Self-Hosting`. After a reset: 130 items, all unread.
