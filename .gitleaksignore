@@ -1,0 +1,30 @@
+# False positives: example tokens in a FreshRSS server log quoted from
+# FreshRSS issue #2566 (docs/references/01-SyncBestPractices.md). Not Pondscroll credentials.
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:100
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:109
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:130
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:139
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:159
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:168
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:189
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:198
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:217
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:226
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:47
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:55
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:73
+c795458cd11efe21f839038779c5cb325fb056ba:docs/references/01-SyncBestPractices.md:generic-api-key:82
+docs/references/01-SyncBestPractices.md:generic-api-key:47
+docs/references/01-SyncBestPractices.md:generic-api-key:55
+docs/references/01-SyncBestPractices.md:generic-api-key:73
+docs/references/01-SyncBestPractices.md:generic-api-key:82
+docs/references/01-SyncBestPractices.md:generic-api-key:100
+docs/references/01-SyncBestPractices.md:generic-api-key:109
+docs/references/01-SyncBestPractices.md:generic-api-key:130
+docs/references/01-SyncBestPractices.md:generic-api-key:139
+docs/references/01-SyncBestPractices.md:generic-api-key:159
+docs/references/01-SyncBestPractices.md:generic-api-key:168
+docs/references/01-SyncBestPractices.md:generic-api-key:189
+docs/references/01-SyncBestPractices.md:generic-api-key:198
+docs/references/01-SyncBestPractices.md:generic-api-key:217
+docs/references/01-SyncBestPractices.md:generic-api-key:226
