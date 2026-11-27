@@ -3,6 +3,9 @@
 An RSS reader for iPhone, iPad and Mac that syncs with your own
 [FreshRSS](https://freshrss.org) server.
 
+Get it on the
+**[App Store](https://apps.apple.com/us/app/pondscroll/id6831776231)**.
+
 Features, screenshots, support and the privacy policy are on the website:
 **[pondscroll.pickysysadmin.ca](https://pondscroll.pickysysadmin.ca/)**.
 
