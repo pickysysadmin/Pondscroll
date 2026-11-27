@@ -3510,4 +3510,4 @@ passed 2 of 5. Every failure has the same shape: the top of the reader sits at 9
 paragraph 2, right on a boundary, and after the rotation it reports the start of
 paragraph 3 (once, paragraph 2 at 57%). So either the position held across the rotation
 (#104) rounds onto the next paragraph at a boundary, or the test picks a starting point
-too close to one. It needs its own issue.
+too close to one. Filed as #112.
