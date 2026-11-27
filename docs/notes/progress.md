@@ -3466,3 +3466,48 @@ FreshRSS server used for development and App Review moves off Eric's personal do
   from internal addresses (`www.pickysysadmin.ca` resolves to the LAN from the server).
   Eric allowed the internal hosts in FreshRSS's configuration, and The Picky SysAdmin
   was added to `Self-Hosting`. After a reset: 130 items, all unread.
+
+## Gentle test runs and lessons back from Pondping (2026-11-26)
+
+Pondping started from this repo's test script and learned a few things on the same
+machine. They're brought back here:
+
+- **One simulator up at a time.** `scripts/run-tests.sh` now shuts down every other
+  simulator before a device and shuts the device down afterwards. That's the fix for the
+  2026-11-08 overheating, which Pondping adopted but this script never got. A serial run
+  (the unit target, or `WORKERS=1`) passes `-parallel-testing-enabled NO`, so it runs in
+  the booted simulator with no clone. Runs one after another are fine; two at once are not.
+- **`GENTLE=1`** keeps a run under about 80% CPU. macOS has no hard cap (`nice` only
+  reorders work), so it lowers priority, which mostly moves work onto the efficiency cores:
+  - `xcodebuild` runs under `taskpolicy -c utility -jobs 3`.
+  - Tests run on one worker.
+  - A watcher marks the simulator's processes as background, except accessibility,
+    `testmanagerd`, the runner, the app, SpringBoard and backboardd. Marking those
+    starved the accessibility server. It also skips PIDs still named `xpcproxy`, because
+    the mark survives the exec into the real program.
+  - It skips `PerformanceTests`, whose ceilings assume full speed. The script header has
+    the details.
+- **`scripts/bench-tests.sh`** measures wall time and CPU per mode. It runs from a clean
+  build with nothing booted, with `top` sampling every 2 s and a cool-down between modes.
+
+The iPhone UI suite (43 tests, 3 skipped, and `GENTLE=1` also skips the 3 performance
+tests), with CPU as total user + sys across all 10 cores:
+
+| Mode | Wall time | Average | Median | p90 | Over 80% for |
+|---|---|---|---|---|---|
+| `WORKERS=2` (the default) | 666 s | 58% | 45% | 100% | 35% of the run |
+| `WORKERS=1` | 1052 s | 22% | 14% | 40% | 6% |
+| `GENTLE=1` | 1107 s | 32% | 22% | 66% | 1% |
+
+Unlike Pondping's 4-test suite, where two workers were slower *and* hotter, here two
+workers are about 37% faster than one, but run much hotter. **The default stays at two.**
+Use `WORKERS=1` or `GENTLE=1` when heat matters more than time. `GENTLE=1` costs about
+the same time as one worker and is the only mode that stays under 80% almost throughout.
+
+**`LayoutTests.testRotatingKeepsTheReadingPosition` is flaky**, independent of all this.
+It failed in all three benchmark runs, and run alone with the *unchanged* settings it
+passed 2 of 5. Every failure has the same shape: the top of the reader sits at 94–100% of
+paragraph 2, right on a boundary, and after the rotation it reports the start of
+paragraph 3 (once, paragraph 2 at 57%). So either the position held across the rotation
+(#104) rounds onto the next paragraph at a boundary, or the test picks a starting point
+too close to one. It needs its own issue.

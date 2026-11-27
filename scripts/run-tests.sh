@@ -43,6 +43,42 @@
 #   scripts/run-tests.sh all             # unit then UI, iPhone
 #   scripts/run-tests.sh all both        # the full pre-release sweep
 #   REPEAT=5 scripts/run-tests.sh ui     # repeat, keeping every bundle
+#   WORKERS=1 scripts/run-tests.sh ui    # UI tests with no simulator clone
+#   GENTLE=1 scripts/run-tests.sh ui     # slower and cooler: see below
+#
+# One simulator up at a time. On 2026-11-08 back-to-back runs with two
+# simulators booted (and xcodebuild cloning each) overheated the machine and
+# crashed unrelated system processes. Before each device this script shuts down
+# every other simulator, and it shuts the device down when it's done. A serial
+# run (the unit target, or WORKERS=1) passes `-parallel-testing-enabled NO`, so
+# it runs in the booted simulator with no clone at all. Runs one after another
+# are fine; two at once are not. (Learned here, applied in Pondping first, and
+# brought back on 2026-11-26.)
+#
+# GENTLE=1 trades speed for heat, to keep a run under about 80% CPU. macOS has
+# no hard CPU cap (no cgroups, and `nice` only reorders work), so it lowers
+# priority instead, which on Apple silicon mostly moves work onto the six
+# efficiency cores:
+#   - xcodebuild runs under `taskpolicy -c utility` with `-jobs 3`, so the
+#     compile uses three cores rather than ten, and its children inherit it.
+#   - One worker, so there's no clone.
+#   - A watcher marks the booted simulator's processes `taskpolicy -b` every
+#     3 s. The simulator isn't a child of xcodebuild, and its daemons don't
+#     inherit a mark on `launchd_sim`, so each one is marked by PID. Two things
+#     it must get right, both found the hard way in Pondping:
+#       * The processes a UI test talks to (accessibility, testmanagerd, the
+#         runner, the app, SpringBoard, backboardd) stay at normal priority.
+#         Marking them starved the accessibility server: "Timed out waiting for
+#         AX loaded notification".
+#       * A PID still named `xpcproxy` is left for the next pass. launchd_sim
+#         starts every process as xpcproxy, which then execs the real program
+#         under the same PID, and the mark survives the exec. Marking at first
+#         sight marked the runner, which crashed in `handleStalledWait`.
+#   - PerformanceTests is skipped, because its ceilings measure a machine at
+#     full speed and would fail on a deliberately slowed one.
+# In Pondping's 4-test UI suite it held the median at 62% CPU (over 80% for 3%
+# of the run, against 90% at two workers) and took about 2.5x as long as one
+# worker. `scripts/bench-tests.sh` measures it here.
 #
 set -u
 cd "$(dirname "$0")/.."
@@ -51,6 +87,8 @@ TARGETS="${1:-ui}"
 DEVICES="${2:-iphone}"
 REPEAT="${REPEAT:-1}"
 WORKERS="${WORKERS:-2}"
+GENTLE="${GENTLE:-0}"
+[[ "$GENTLE" == "1" ]] && WORKERS=1
 
 # Suites the `fast` lane leaves out, so a per-commit run stays quick enough to
 # actually be run on every commit.
@@ -116,11 +154,70 @@ mkdir -p "$RESULTS"
 # Pre-boot. xcodebuild loses the race against a cold simulator and fails the
 # runner with FBSOpenApplicationServiceErrorDomain "Application failed
 # preflight checks", which reads like a real failure and is not one.
+#
+# Any other booted simulator is shut down first, so there's only ever one up.
 preboot() {
   [[ -z "$SIM" ]] && return 0
+  local other
+  for other in $(xcrun simctl list devices booted | grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}'); do
+    [[ "$other" != "$SIM" ]] && { print "shutting down $other…"; xcrun simctl shutdown "$other" >/dev/null 2>&1; }
+  done
   print "booting $SIM…"
   xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1
 }
+
+# Shut the device down when it's done, so a sweep never has two simulators up.
+shutdown_sim() {
+  [[ -z "$SIM" ]] && return 0
+  print "shutting down $SIM…"
+  xcrun simctl shutdown "$SIM" >/dev/null 2>&1
+}
+
+# GENTLE=1: marks the booted simulator's processes as background priority
+# until it's killed. See the header for the two rules it follows.
+SIM_WATCHER=""
+start_sim_watcher() {
+  [[ "$GENTLE" != "1" || -z "$SIM" ]] && return 0
+  (
+    typeset -A marked
+    local root pid name
+    while true; do
+      root="$(pgrep -f "launchd_sim.*$SIM" | head -1)"
+      if [[ -n "$root" ]]; then
+        # The whole tree in one `ps`, rather than a `pgrep` per process, so the
+        # watcher doesn't become load of its own.
+        for pid in $(ps -A -o pid=,ppid= | awk -v root="$root" '
+            { parent[$1] = $2 }
+            END {
+              for (p in parent) {
+                q = p
+                while (q != "" && q != root && q != 1 && q != 0) q = parent[q]
+                if (q == root) print p
+              }
+              print root
+            }'); do
+          [[ -n "${marked[$pid]-}" ]] && continue
+          name="$(ps -o comm= -p "$pid" 2>/dev/null)"
+          [[ "$name" == *xpcproxy* || -z "$name" ]] && continue
+          if [[ "$name" == *(Accessibility|accessibility|testmanagerd|XCTest|-Runner|Pondscroll.app|backboardd|SpringBoard)* ]]; then
+            taskpolicy -B -p "$pid" 2>/dev/null
+          else
+            taskpolicy -b -p "$pid" 2>/dev/null
+          fi
+          marked[$pid]=1
+        done
+      fi
+      sleep 3
+    done
+  ) &
+  SIM_WATCHER=$!
+}
+
+stop_sim_watcher() {
+  [[ -n "$SIM_WATCHER" ]] && kill "$SIM_WATCHER" 2>/dev/null
+  SIM_WATCHER=""
+}
+trap stop_sim_watcher EXIT INT TERM
 
 # Reports what actually ran, read from the bundle rather than from stdout —
 # stdout drops the odd result line and it looks exactly like a skipped test.
@@ -144,15 +241,31 @@ run_one() { # target, parallel(yes/no), label, [skip-slow]
   local target="$1" parallel="$2" label="$3" lane="${4:-full}"
   local bundle="$RESULTS/${label}.xcresult"
   local flags=()
-  # Only the UI target is parallelizable; never pass the flag for the unit
-  # target, because it would override the test plan's serial setting.
-  [[ "$parallel" == "yes" ]] && flags=(-maximum-parallel-testing-workers "$WORKERS")
+  # Only the UI target is parallelizable, on at most $WORKERS clones. A serial
+  # run says so explicitly (`NO` agrees with the plan for the unit target and
+  # never overrides it the way `YES` would), which keeps it in the booted
+  # simulator with no clone.
+  if [[ "$parallel" == "yes" && "$WORKERS" -gt 1 ]]; then
+    flags=(-maximum-parallel-testing-workers "$WORKERS")
+  else
+    flags=(-parallel-testing-enabled NO)
+  fi
   if [[ "$lane" == "skip-slow" ]]; then
     for suite in "${SLOW_SUITES[@]}"; do flags+=(-skip-testing:"$suite"); done
   fi
 
+  local wrapper=()
+  if [[ "$GENTLE" == "1" ]]; then
+    wrapper=(taskpolicy -c utility)
+    flags+=(-jobs 3)
+    if [[ "$target" == "PondscrollUITests" ]]; then
+      flags+=(-skip-testing:PondscrollUITests/PerformanceTests)
+      print "  GENTLE=1: skipping PerformanceTests, whose ceilings assume full speed"
+    fi
+  fi
+
   print "\n=== $target on $DEVICE  ->  $bundle"
-  xcodebuild test -scheme Pondscroll -destination "$DESTINATION" \
+  "${wrapper[@]}" xcodebuild test -scheme Pondscroll -destination "$DESTINATION" \
     -only-testing:"$target" "${flags[@]}" \
     -resultBundlePath "$bundle" > "$RESULTS/${label}.log" 2>&1
   # `rc`, not `status` — zsh makes `status` a read-only alias for `$?`.
@@ -174,6 +287,7 @@ overall=0
 for DEVICE in ${=DEVICES}; do
   resolve_device "$DEVICE"
   preboot
+  start_sim_watcher
   for i in $(seq 1 "$REPEAT"); do
     stamp="$(date +%Y%m%d-%H%M%S)-$DEVICE-$i"
     case "$TARGETS" in
@@ -184,6 +298,8 @@ for DEVICE in ${=DEVICES}; do
             run_one PondscrollUITests yes "ui-$stamp"   || overall=1 ;;
     esac
   done
+  stop_sim_watcher
+  shutdown_sim
 done
 
 print "\nbundles kept in $RESULTS/ — they are gitignored, delete when done with them"
