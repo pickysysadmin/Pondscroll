@@ -94,15 +94,27 @@ final class ArticleSummaryModel {
         return text.isEmpty || isTooLong
     }
 
-    /// The line the reader shows above the bar when the button is greyed out.
+    /// The line the reader shows above the bar when the greyed-out button is
+    /// tapped.
     ///
-    /// The plan asks for the button to *state why* rather than looking broken,
-    /// and a disabled control can't be tapped to find out. It appears only on
-    /// articles that are actually over the threshold, in the same slot a failed
-    /// extraction uses.
+    /// The plan asks for the button to *state why* rather than looking broken.
+    /// It used to sit above the bar for as long as the article was open; Issue
+    /// 114 moved it behind a tap, so most long articles, which are only being
+    /// read, show nothing. It exists only on articles that are actually over
+    /// the threshold, in the same slot a failed extraction uses.
     var disabledExplanation: String? {
         guard isButtonVisible, isTooLong, !hasSummary else { return nil }
         return lengthCheck?.explanation
+    }
+
+    /// Whether the control answers a tap at all.
+    ///
+    /// Not the opposite of `isButtonDisabled`: a too-long article draws the
+    /// button greyed out but still lets it be tapped, because the tap is how
+    /// the reader asks for `disabledExplanation`. Streaming, or an article with
+    /// no text, has nothing to explain and stays truly disabled.
+    var isButtonTappable: Bool {
+        !isButtonDisabled || disabledExplanation != nil
     }
 
     // MARK: - Preparing

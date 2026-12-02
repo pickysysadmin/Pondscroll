@@ -37,6 +37,11 @@ struct ArticleReaderView: View {
 
     @State private var isShowingTypography = false
     @State private var isShowingSummary = false
+    /// Set by a tap on the greyed-out summarize button, cleared when its
+    /// explanation dismisses itself. A fresh value per tap, not a `Bool`: a
+    /// second tap while it is up restarts the countdown, because the view is
+    /// keyed on it.
+    @State private var summaryNoticeID: UUID?
 
     private var model: ArticleReaderModel { environment.reader }
     private var settings: AppSettings { environment.settings }
@@ -102,11 +107,22 @@ struct ArticleReaderView: View {
                 if let message = model.extractionFailure {
                     barMessage(message, identifier: "reader.fullText.error")
                 }
-                // The greyed-out summarize button's explanation. A disabled
-                // control can't be tapped to find out why, and the plan asks
-                // for it to say so rather than look broken.
-                if let message = summary.disabledExplanation {
-                    barMessage(message, identifier: "reader.summarize.unavailable")
+                // The greyed-out summarize button's explanation, shown only
+                // when that button is tapped and gone again on its own (Issue
+                // 114). On permanently, it sat over the body of every long
+                // article, and most of those are only being read. Re-checked
+                // here as well as at the tap, because the full-text toggle
+                // can bring the article under the threshold while it is up.
+                if let noticeID = summaryNoticeID,
+                   let message = summary.disabledExplanation {
+                    DismissingBarMessage(
+                        text: message,
+                        duration: 6,
+                        identifier: "reader.summarize.unavailable",
+                        onDismiss: dismissSummaryNotice
+                    )
+                    .id(noticeID)
+                    .transition(.opacity)
                 }
                 bottomBar
             }
@@ -130,6 +146,8 @@ struct ArticleReaderView: View {
                 .preferredColorScheme(settings.theme.colorScheme)
         }
         .task(id: articleID) {
+            // An explanation belongs to the article it was asked about.
+            summaryNoticeID = nil
             await model.open(articleID)
             // Marking read on open changes Pane 1's counts, and Pane 1 is on
             // screen beside the reader on iPad and Mac.
@@ -159,18 +177,18 @@ struct ArticleReaderView: View {
         }
     }
 
-    /// The one shape both above-the-bar messages take, so they can't drift.
+    /// The extraction error's above-the-bar message. The summarize explanation
+    /// is a `DismissingBarMessage`, which draws the same capsule with its
+    /// countdown behind the text.
     private func barMessage(_ text: String, identifier: String) -> some View {
-        Label(text, systemImage: "exclamationmark.triangle")
-            .font(Typography.syncStatus)
-            .foregroundStyle(Palette.secondaryText)
-            // Not `.fixedSize` vertically — see the headline above.
-            .lineLimit(3)
-            .padding(.horizontal, Spacing.medium)
-            .padding(.vertical, Spacing.small)
+        BarMessageLabel(text: text)
             .glassEffect(.regular, in: .capsule)
             .padding(.horizontal, Spacing.large)
             .accessibilityIdentifier(identifier)
+    }
+
+    private func dismissSummaryNotice() {
+        withAnimation { summaryNoticeID = nil }
     }
 
     // MARK: - Header
@@ -370,11 +388,17 @@ struct ArticleReaderView: View {
     // MARK: Summarize
 
     /// Drawn only where the on-device model exists — `isButtonVisible` above is
-    /// the gate. Disabled where it exists but this article is too long for it,
-    /// with the reason in the line above the bar.
+    /// the gate. Greyed out where it exists but this article is too long for
+    /// it, and then a tap shows the reason above the bar instead of opening
+    /// the sheet (Issue 114). `isButtonTappable`, not `isButtonDisabled`, is
+    /// what actually disables it.
     private var summarizeButton: some View {
         Button {
-            isShowingSummary = true
+            if summary.disabledExplanation != nil {
+                withAnimation { summaryNoticeID = UUID() }
+            } else {
+                isShowingSummary = true
+            }
         } label: {
             // One symbol, tinted rather than swapped: the accent colour is how
             // the other bar buttons say "this article already has one".
@@ -383,7 +407,7 @@ struct ArticleReaderView: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(summary.isButtonDisabled)
+        .disabled(!summary.isButtonTappable)
         .foregroundStyle(
             summary.isButtonDisabled ? Palette.tertiaryText
                 : summary.hasSummary ? Palette.accent : Palette.secondaryText
@@ -720,5 +744,76 @@ private struct BottomProgressMeter: View {
             // takes a tap.
             .allowsHitTesting(false)
         }
+    }
+}
+
+// MARK: - Above-the-bar messages
+
+/// The text half of an above-the-bar message. Both kinds draw it, so the
+/// extraction error and the summarize explanation can't drift apart.
+private struct BarMessageLabel: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle")
+            .font(Typography.syncStatus)
+            .foregroundStyle(Palette.secondaryText)
+            // Not `.fixedSize` vertically — see the reader's headline.
+            .lineLimit(3)
+            .padding(.horizontal, Spacing.medium)
+            .padding(.vertical, Spacing.small)
+    }
+}
+
+/// An above-the-bar message that goes away on its own, and on a tap
+/// straight away (Issue 114).
+///
+/// The capsule fills from the leading edge like a progress bar, so it is
+/// clear how long the message has left. With Reduce Motion on there is no
+/// fill, and it simply goes when the time is up.
+///
+/// The countdown is this view's own `.task`, so it is cancelled when the view
+/// leaves, whatever the reason. The caller keys it with `.id`, and a new key
+/// starts the fill and the countdown again.
+private struct DismissingBarMessage: View {
+    let text: String
+    let duration: TimeInterval
+    let identifier: String
+    let onDismiss: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var elapsed: CGFloat = 0
+
+    var body: some View {
+        BarMessageLabel(text: text)
+            .background(alignment: .leading) {
+                if !reduceMotion {
+                    Rectangle()
+                        .fill(Palette.accent.opacity(0.18))
+                        .scaleEffect(x: elapsed, y: 1, anchor: .leading)
+                }
+            }
+            .clipShape(.capsule)
+            .glassEffect(.regular, in: .capsule)
+            .contentShape(.capsule)
+            .onTapGesture(perform: onDismiss)
+            .padding(.horizontal, Spacing.large)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Dismisses this message")
+            .accessibilityAction(.default, onDismiss)
+            .accessibilityIdentifier(identifier)
+            .onAppear {
+                withAnimation(.linear(duration: duration)) { elapsed = 1 }
+            }
+            .task {
+                do {
+                    try await Task.sleep(for: .seconds(duration))
+                    onDismiss()
+                } catch {
+                    // Cancelled: dismissed by a tap, replaced by a new
+                    // tap, or the reader moved on. Nothing left to do.
+                }
+            }
     }
 }

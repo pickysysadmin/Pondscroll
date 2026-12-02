@@ -223,6 +223,9 @@ struct ArticleSummaryModelTests {
         #expect(harness.model.isTooLong)
         #expect(harness.model.isButtonDisabled)
         #expect(harness.model.disabledExplanation?.isEmpty == false)
+        // Greyed out but still tappable: the tap is what shows the
+        // explanation (Issue 114).
+        #expect(harness.model.isButtonTappable)
     }
 
     @Test("An article under the threshold leaves it usable and unexplained")
@@ -235,6 +238,7 @@ struct ArticleSummaryModelTests {
         #expect(!harness.model.isTooLong)
         #expect(!harness.model.isButtonDisabled)
         #expect(harness.model.disabledExplanation == nil)
+        #expect(harness.model.isButtonTappable)
     }
 
     @Test("The pre-check refuses without reaching the model")
@@ -260,6 +264,8 @@ struct ArticleSummaryModelTests {
         await harness.model.prepare(article: article, html: "")
 
         #expect(harness.model.isButtonDisabled)
+        // Nothing to explain, so nothing to tap for either.
+        #expect(!harness.model.isButtonTappable)
         await harness.model.summarizeIfNeeded()
         #expect(harness.summarizer.prompts.isEmpty)
     }
