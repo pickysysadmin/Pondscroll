@@ -364,11 +364,17 @@ struct ReaderDocumentTests {
         let script = ReaderDocument.progressScript
         // Anchored on whatever is at the top of the viewport, which is what
         // the reader is reading, not on a fraction of the document.
-        #expect(script.contains("document.elementFromPoint(window.innerWidth / 2, y)"))
+        #expect(script.contains("document.elementFromPoint(layoutWidth() / 2, y)"))
         // Captured only at the width it was measured at. Once a tick sees the
         // new width WebKit may already have moved the offset, so recapturing
         // then would record the wrong place.
         #expect(script.contains("if (place !== null && (holding || width !== place.width))"))
+        // The width the text wraps to. A rotation reflows the document a frame
+        // before `innerWidth` changes, and a capture in that frame restored
+        // the turn to the wrong place (#112).
+        #expect(script.contains("return document.documentElement.clientWidth;"))
+        #expect(script.contains("var width = layoutWidth();"))
+        #expect(!script.contains("innerWidth"))
         // Held, then let go, so the reader can scroll on from there.
         #expect(script.contains("holding = false; schedule(); }, \(Int(ReaderDocument.placeHoldWindow * 1000)));"))
         // A finger on the glass ends the hold as well as a restore.

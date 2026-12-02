@@ -3511,3 +3511,11 @@ paragraph 2, right on a boundary, and after the rotation it reports the start of
 paragraph 3 (once, paragraph 2 at 57%). So either the position held across the rotation
 (#104) rounds onto the next paragraph at a boundary, or the test picks a starting point
 too close to one. Filed as #112.
+
+*Resolved 2026-12-02 (#112): both, and mostly the app.* Logging the script showed that the
+rotation reflows the document to an in-between width a frame before `innerWidth` changes,
+and WebKit scrolls in that frame. Keyed on `innerWidth`, the script captured that frame as
+the reader's place and restored the turn to it, landing at paragraph 2 at 44% every time.
+It now keys on `documentElement.clientWidth`. The test also measures across a paragraph
+boundary, so 2 at 100% and 3 at 0% count as the same place. On iPhone 17 / iOS 27.0, run
+alone: old script 8 failures in 17 runs, new script 10 of 10 passing.

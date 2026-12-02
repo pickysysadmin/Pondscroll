@@ -179,15 +179,27 @@ nonisolated final class LayoutTests: XCTestCase {
         return last
     }
 
-    /// The same paragraph, and within a fifth of it. A paragraph reflows
-    /// to a different height in landscape, so the line breaks don't map
-    /// exactly, but the bug moved the reader by whole paragraphs.
+    /// Within a fifth of a paragraph. A paragraph reflows to a different
+    /// height in landscape, so the line breaks don't map exactly, but #104
+    /// moved the reader by whole paragraphs and #112 by half of one.
+    ///
+    /// **Measured across a paragraph boundary.** The end of one paragraph
+    /// and the start of the next are the same line: "paragraph 2 at 100%"
+    /// against "paragraph 3 at 0%" is the reader in the same place. Two slow
+    /// swipes don't land at the same point every run, and comparing paragraph
+    /// numbers exactly failed whenever they stopped near the end of one.
     @MainActor
     private func assertSamePlace(_ now: TopLine, _ before: TopLine, stage: String) {
         let message = "\(stage) moved the top of the reader from paragraph \(before.paragraph) "
             + "at \(Int(before.depth * 100))% to paragraph \(now.paragraph) at \(Int(now.depth * 100))%"
-        XCTAssertEqual(now.paragraph, before.paragraph, message)
-        XCTAssertEqual(now.depth, before.depth, accuracy: 0.2, message)
+        let distance: Double
+        switch now.paragraph - before.paragraph {
+        case 0: distance = abs(now.depth - before.depth)
+        case 1: distance = (1 - before.depth) + now.depth
+        case -1: distance = (1 - now.depth) + before.depth
+        default: distance = .infinity
+        }
+        XCTAssertLessThanOrEqual(distance, 0.2, message)
     }
 
     /// The bug's signature is the body laid out at roughly iPhone width inside

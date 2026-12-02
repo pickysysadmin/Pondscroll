@@ -443,6 +443,15 @@ nonisolated enum ReaderDocument {
     /// - **Captured only at the width it was measured at.** By the time a tick
     ///   sees the new width, WebKit may already have scrolled, so a capture
     ///   then would record the wrong place.
+    /// - **The width is `documentElement.clientWidth`, not `innerWidth`.** On
+    ///   an iPhone simulator the turn reflows the document to an in-between
+    ///   width (221 or 278 points) a frame before `innerWidth` changes, and
+    ///   WebKit scrolls as it does. Keyed on `innerWidth`, that frame looked
+    ///   like an ordinary scroll at the old width, so it was captured as the
+    ///   place and the turn restored to it: half a paragraph back, the same
+    ///   spot every time (#112). `innerWidth` can also report the in-between
+    ///   width after the layout has reached the new one. `clientWidth` is the
+    ///   width the text actually wraps to, so it moves in the same frame.
     /// - **The top of the viewport, not the middle.** The top is where the
     ///   reader is reading, and it is the same distance from the edge in
     ///   either orientation. A landscape iPhone is about half as tall as a
@@ -461,6 +470,11 @@ nonisolated enum ReaderDocument {
       var holding = false;
       var holdTimer = null;
 
+      // The width the text is laid out at, which a rotation changes a frame
+      // before the window reports it (#112).
+      function layoutWidth() {
+        return document.documentElement.clientWidth;
+      }
       function scrollSpan() {
         return document.documentElement.scrollHeight - window.innerHeight;
       }
@@ -476,7 +490,7 @@ nonisolated enum ReaderDocument {
         report();
       }
       function anchorAt(y) {
-        var node = document.elementFromPoint(window.innerWidth / 2, y);
+        var node = document.elementFromPoint(layoutWidth() / 2, y);
         while (node && node !== document.body && node !== document.documentElement &&
                getComputedStyle(node).display.indexOf('inline') === 0) {
           node = node.parentElement;
@@ -497,7 +511,7 @@ nonisolated enum ReaderDocument {
           }
         }
         place = {
-          width: window.innerWidth,
+          width: layoutWidth(),
           anchor: anchor,
           fraction: span > 0 ? Math.max(0, window.scrollY) / span : 0
         };
@@ -519,7 +533,7 @@ nonisolated enum ReaderDocument {
         holdTimer = setTimeout(function () { holding = false; schedule(); }, \(Int(placeHoldWindow * 1000)));
       }
       function keepPlace() {
-        var width = window.innerWidth;
+        var width = layoutWidth();
         if (place !== null && (holding || width !== place.width)) {
           if (width !== place.width) {
             place.width = width;
