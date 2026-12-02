@@ -420,7 +420,10 @@ nonisolated enum ReaderDocument {
     ///   reflows the whole article without producing a single scroll event.
     ///   Without it the fraction goes stale exactly when it's being looked at.
     /// - **The clamp.** Rubber-banding puts `scrollY` below zero and past the
-    ///   span at either end.
+    ///   span at either end, and both clamp into 0…1. An overshoot at the top
+    ///   is the reader at the top. It must never read as `-1`: that hides the
+    ///   meter, and a meter that flickered off with every pull at the top fed
+    ///   the resize loop described on `TopProgressMeter` (#115).
     ///
     /// It also **holds the reader's place across a change of width** (#104), a
     /// rotation on iOS or a window resize on the Mac. WebKit's own handling
@@ -465,8 +468,8 @@ nonisolated enum ReaderDocument {
         pending = false;
         if (target !== null) { return; }
         var span = scrollSpan();
-        var value = span > 0 ? window.scrollY / span : -1;
-        window.webkit.messageHandlers.\(progressHandler).postMessage(Math.max(-1, Math.min(1, value)));
+        var value = span > 0 ? Math.max(0, Math.min(1, window.scrollY / span)) : -1;
+        window.webkit.messageHandlers.\(progressHandler).postMessage(value);
       }
       function tick() {
         if (target !== null) { restore(); } else { keepPlace(); }

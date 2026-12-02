@@ -645,23 +645,37 @@ struct ArticleReaderView: View {
 ///
 /// It carries the same accessibility representation, and the two placements are
 /// exclusive — `reader.progress` is on one element or on none.
+///
+/// **The band is there whether or not there is a fraction to draw (#115).**
+/// Only the fill comes and goes. This is the top inset, so a band that appeared
+/// and disappeared resized the web view by its 3pt, and resizing a `WKWebView`
+/// snaps its scroll offset back inside the content. At the top of an article
+/// that becomes a loop: a rubber-band pull reads as "no fraction", the band
+/// goes, the web view grows and snaps to 0, which reads as a fraction, the band
+/// comes back, and the next frame of the pull starts it again. It ran every
+/// frame for as long as the bounce lasted, and pinned the reader to the
+/// headline. The first report of a fresh article did the same thing once, just
+/// as the reader started to scroll.
 private struct TopProgressMeter: View {
 
     let model: ArticleReaderModel
 
     var body: some View {
-        if let progress = model.scrollProgress {
-            GeometryReader { proxy in
-                Palette.accent
-                    .frame(width: proxy.size.width * progress)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(height: ArticleReaderView.progressMeterHeight)
-            // The inset region sits outside the body's own background, so
-            // without this the unfilled part of the track is whatever the window
-            // is rather than the page the article is on.
-            .background(Palette.background)
-            .accessibilityRepresentation {
+        let progress = model.scrollProgress
+        GeometryReader { proxy in
+            Palette.accent
+                .frame(width: proxy.size.width * (progress ?? 0))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: ArticleReaderView.progressMeterHeight)
+        // The inset region sits outside the body's own background, so
+        // without this the unfilled part of the track is whatever the window
+        // is rather than the page the article is on.
+        .background(Palette.background)
+        .accessibilityRepresentation {
+            // No element at all without a fraction, as before: a meter that
+            // reports 0% for a page with nothing to scroll would be wrong.
+            if let progress {
                 ProgressView(value: progress)
                     .accessibilityLabel("Reading progress")
                     .accessibilityIdentifier("reader.progress")

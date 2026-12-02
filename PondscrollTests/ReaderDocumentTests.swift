@@ -303,11 +303,16 @@ struct ReaderDocumentTests {
         // `scrollHeight` moves without a scroll event: images finish loading,
         // and a font-size change reflows the whole article.
         #expect(script.contains("ResizeObserver"))
-        // Rubber-banding overshoots both ends.
-        #expect(script.contains("Math.max(-1, Math.min(1, value))"))
-        // The sentinel for a document shorter than the viewport. It cannot be
-        // 0 or 1; both are positions a reader can genuinely be at.
-        #expect(script.contains("span > 0 ? window.scrollY / span : -1"))
+        // Rubber-banding overshoots both ends, and both clamp into 0…1. An
+        // overshoot at the top that escaped as a negative hid the meter on
+        // every pull, which resized the web view and snapped it back to the
+        // top, frame after frame (#115).
+        // The sentinel is only for a document shorter than the viewport. It
+        // cannot be 0 or 1; both are positions a reader can genuinely be at.
+        #expect(script.contains(
+            "span > 0 ? Math.max(0, Math.min(1, window.scrollY / span)) : -1"
+        ))
+        #expect(!script.contains("Math.max(-1"))
     }
 
     // MARK: - Restoring a position
