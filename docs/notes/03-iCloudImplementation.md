@@ -152,7 +152,8 @@ Two devices on the same Apple Account, with iCloud Keychain on:
 8. Repeat 1 and 7 with the Mac as one of the devices, to prove the sandboxed Mac
    build and the data protection keychain. **This can't start until the Mac is
    registered on the paid team.** Check the sandbox entitlement survived with
-   `codesign -d --entitlements :- Pondscroll.app`.
+   `codesign -d --entitlements - --xml <path>/Pondscroll.app`, where the app is
+   in `~/Library/Developer/Xcode/DerivedData/Pondscroll-*/Build/Products/Debug/`.
 9. Confirm the launch log has no KVS or keychain errors.
 
 ---
