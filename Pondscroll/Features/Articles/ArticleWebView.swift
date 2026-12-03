@@ -86,6 +86,24 @@ struct ArticleWebView {
         /// `documentElement` exists does nothing.
         var latestScript: String?
         var appliedScript: String?
+        /// True from a document load starting until it finishes or fails.
+        ///
+        /// **A script that changes in that window waits for `didFinish`.**
+        /// Evaluated straight away, it runs in whatever document is current —
+        /// before the load commits, that is the one being replaced — and is lost.
+        /// `appliedScript` would still record it, so `didFinish` would see
+        /// nothing new to apply. This was #118's second-visit bug: a comic's
+        /// image words came from the cache within milliseconds of the reader
+        /// being rebuilt, and the stats they carried never reached the page.
+        ///
+        /// Held as the navigation rather than a flag, so a load that a newer one
+        /// cancelled can't end the newer one's wait when its failure arrives.
+        var loadingNavigation: WKNavigation?
+        var isLoadingDocument: Bool { loadingNavigation != nil }
+
+        private func endLoad(_ navigation: WKNavigation?) {
+            if navigation === loadingNavigation { loadingNavigation = nil }
+        }
         /// Reassigned on every `sync`, not captured once in `makeCoordinator`:
         /// the representable is a struct SwiftUI rebuilds on each update, so a
         /// closure kept from the first one goes stale.
@@ -164,6 +182,7 @@ struct ArticleWebView {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            endLoad(navigation)
             // The restore first, so the document is already heading for the
             // right offset while any restyling is applied on top of it.
             if let pendingRestore {
@@ -176,6 +195,24 @@ struct ArticleWebView {
             guard let latestScript, latestScript != appliedScript else { return }
             appliedScript = latestScript
             webView.evaluateJavaScript(latestScript, completionHandler: nil)
+        }
+
+        /// A failed load has no document to apply anything to, but it must not
+        /// leave scripts held back for one that will never finish.
+        func webView(
+            _ webView: WKWebView,
+            didFail navigation: WKNavigation!,
+            withError error: any Error
+        ) {
+            endLoad(navigation)
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            didFailProvisionalNavigation navigation: WKNavigation!,
+            withError error: any Error
+        ) {
+            endLoad(navigation)
         }
 
         /// Puts the article's title on the pasteboard (#86).
@@ -551,10 +588,14 @@ struct ArticleWebView {
             // main-frame navigation out to the browser.
             let documentBase = Self.webBaseURL(baseURL)
             coordinator.loadedBaseURL = documentBase
-            coordinator.documentLoad = webView.loadHTMLString(html, baseURL: documentBase)
+            let load = webView.loadHTMLString(html, baseURL: documentBase)
+            coordinator.documentLoad = load
+            coordinator.loadingNavigation = load
             return
         }
 
+        // `latestScript` is already set, and `didFinish` applies it.
+        guard !coordinator.isLoadingDocument else { return }
         guard coordinator.appliedScript != script else { return }
         coordinator.appliedScript = script
         webView.evaluateJavaScript(script, completionHandler: nil)
