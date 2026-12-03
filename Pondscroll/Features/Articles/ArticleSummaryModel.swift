@@ -167,7 +167,7 @@ final class ArticleSummaryModel {
 
     /// Builds the summary text without blocking the main actor.
     ///
-    /// `Task.detached` for the same reason as `ArticleReaderModel.countWords`:
+    /// `Task.detached` for the same reason as `ArticleReaderModel.prepare`:
     /// under approachable concurrency a `nonisolated` async function runs on its
     /// caller's executor, which here is the main actor.
     nonisolated static func plainText(title: String, html: String) async -> String {

@@ -222,8 +222,17 @@ enum UITestFixture {
             "<p>Fixture paragraph \(paragraph + 1) of article \(index), from "
             + "\(feed.title). \(filler[(index + paragraph) % filler.count])</p>"
         }
-        return "<h2>\(feed.title)</h2>" + paragraphs.joined()
+        // One article carries an image with hover text, the way xkcd's do, so
+        // the reader's folded note under it can be tapped open (#119). The
+        // second row rather than the first, so the tests that open the first
+        // article measure the same body they always have. No `src`, and an
+        // empty `alt`: it draws nothing and fetches nothing.
+        let note = index == imageNoteArticleIndex ? "<img alt='' title='\(imageNoteText)'>" : ""
+        return "<h2>\(feed.title)</h2>" + note + paragraphs.joined()
     }
+
+    static let imageNoteArticleIndex = 1
+    static let imageNoteText = "A heron, reading over your shoulder."
 
     private static let filler = [
         "The water is high enough this morning that the stepping stones are under it, "

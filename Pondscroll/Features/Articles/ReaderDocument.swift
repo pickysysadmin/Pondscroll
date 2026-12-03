@@ -230,6 +230,17 @@ nonisolated enum ReaderDocument {
         .reader-embed-arrow { margin-left: auto; color: var(--reader-muted); }
         figure { margin: 1em 0; }
         figcaption { font-size: 0.85em; color: var(--reader-muted); }
+        /* An image's hover text, folded under it (#119). Caption-sized and
+           muted, so it reads as part of the picture rather than as body text;
+           `ImageNotes` writes the markup and names the class. The summary is
+           the tap target, so it gets a little height of its own. */
+        .\(ImageNotes.noteClass) {
+          margin: 0.25em 0 1em;
+          font-size: 0.85em;
+          color: var(--reader-muted);
+        }
+        .\(ImageNotes.noteClass) summary { cursor: pointer; padding: 0.3em 0; }
+        .\(ImageNotes.noteClass) p { margin: 0.35em 0 0; font-style: italic; }
         h1, h2, h3, h4 { line-height: 1.25; }
         blockquote {
           margin: 1em 0;

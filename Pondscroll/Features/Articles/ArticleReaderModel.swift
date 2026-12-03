@@ -109,6 +109,7 @@ final class ArticleReaderModel {
         let token = loadToken
         if article?.id != id {
             article = nil
+            bodyHTML = ""
             failure = nil
             extractionFailure = nil
             isShowingExtracted = false
@@ -118,6 +119,7 @@ final class ArticleReaderModel {
             guard let stored = try await articles.article(id: id) else {
                 guard token == loadToken else { return }
                 article = nil
+                bodyHTML = ""
                 wordCount = nil
                 failure = "That article is no longer in the cache."
                 restoreProgress = nil
@@ -139,11 +141,15 @@ final class ArticleReaderModel {
             // being rendered — re-requesting every image in it. The reader shows
             // nothing during this scan, which is what it was showing anyway
             // while the store was being read.
-            let words = await Self.countWords(in: snapshot.extractedHTML ?? snapshot.contentHTML)
+            let prepared = await Self.prepare(
+                snapshot.extractedHTML ?? snapshot.contentHTML,
+                title: snapshot.title
+            )
 
             guard token == loadToken else { return }
             article = snapshot
-            wordCount = words
+            bodyHTML = prepared.body
+            wordCount = prepared.words
             failure = nil
             isShowingExtracted = snapshot.extractedHTML != nil
             // Set on every open, not only on a change of article: backing out to
@@ -206,12 +212,15 @@ final class ArticleReaderModel {
 
     // MARK: - Full text
 
-    /// The body the web view should be showing.
-    var bodyHTML: String {
-        guard let article else { return "" }
-        if isShowingExtracted, let extracted = article.extractedHTML { return extracted }
-        return article.contentHTML
-    }
+    /// The body the web view should be showing: the feed's content or the
+    /// extraction, with each image's hover text folded in under it (#119).
+    ///
+    /// **Stored, not derived.** The reader's `body` builds the document from
+    /// this, and that runs once per animation frame while the progress meter
+    /// moves; `ImageNotes` walks the whole body, so it runs once, off the main
+    /// actor, in the same three places that set `wordCount` — see
+    /// `prepare(_:title:)`.
+    private(set) var bodyHTML = ""
 
     /// What `ArticleWebView` reloads on.
     ///
@@ -236,7 +245,7 @@ final class ArticleReaderModel {
     /// The scan behind it is linear in the whole feed-supplied body, which
     /// arrives with no size cap: 57 ms for a heavy long-form article and a few
     /// hundred for one carrying inline base64 images. So it runs off the main
-    /// actor — see `countWords(in:)` — and each of those three callers waits for
+    /// actor — see `prepare(_:title:)` — and each of those three callers waits for
     /// it before publishing the new body.
     private(set) var wordCount: Int?
 
@@ -305,7 +314,7 @@ final class ArticleReaderModel {
         let html = bodyHTML
         let baseURL = current.url
         imageTextTask = Task { [weak self] in
-            // Off the main actor for the reason `countWords(in:)` is: a body
+            // Off the main actor for the reason `prepare(_:title:)` is: a body
             // with few words can still be megabytes of inline base64 image,
             // and the pattern walks all of it.
             let images = await Task.detached(priority: .utility) {
@@ -318,15 +327,20 @@ final class ArticleReaderModel {
         }
     }
 
-    /// Counts one body without blocking the main actor.
+    /// Readies one body for the screen — its hover text folded in, then its
+    /// words counted — without blocking the main actor.
+    ///
+    /// Counted *after* the notes go in, so a comic's hover text counts toward
+    /// its read time: it is words the reader reads.
     ///
     /// `Task.detached` rather than a `nonisolated` async method: this module
     /// builds with approachable concurrency, under which a nonisolated async
     /// function runs on its *caller's* executor — so from here it would run the
     /// scan on the main actor, which is the whole thing being avoided.
-    private static func countWords(in html: String) async -> Int {
+    private static func prepare(_ html: String, title: String) async -> (body: String, words: Int) {
         await Task.detached(priority: .userInitiated) {
-            ReadingEstimate.wordCount(of: html)
+            let body = ImageNotes.annotated(html, articleTitle: title)
+            return (body, ReadingEstimate.wordCount(of: body))
         }.value
     }
 
@@ -361,13 +375,15 @@ final class ArticleReaderModel {
     /// second reload of a body that has just been loaded.
     private func show(extracted: Bool) async {
         guard let current = article else { return }
-        let words = await Self.countWords(
-            in: extracted ? current.extractedHTML ?? "" : current.contentHTML
+        let prepared = await Self.prepare(
+            extracted ? current.extractedHTML ?? "" : current.contentHTML,
+            title: current.title
         )
         // A long body can be counted for longer than it takes the reader to move
         // on to another article.
         guard article?.id == current.id else { return }
-        wordCount = words
+        bodyHTML = prepared.body
+        wordCount = prepared.words
         isShowingExtracted = extracted
         extractionFailure = nil
         refreshImageText()
@@ -400,12 +416,14 @@ final class ArticleReaderModel {
             // The reader may have moved on to another article while this ran.
             guard article?.id == current.id else { return }
             let refreshed = try await articles.article(id: current.id) ?? current
-            let words = await Self.countWords(
-                in: refreshed.extractedHTML ?? refreshed.contentHTML
+            let prepared = await Self.prepare(
+                refreshed.extractedHTML ?? refreshed.contentHTML,
+                title: refreshed.title
             )
             guard article?.id == current.id else { return }
             article = refreshed
-            wordCount = words
+            bodyHTML = prepared.body
+            wordCount = prepared.words
             isShowingExtracted = true
             refreshImageText()
         } catch {

@@ -40,7 +40,8 @@ struct ArticleReaderModelTests {
         _ store: SwiftDataStore,
         _ number: Int64,
         published: Date = TestDate.reference,
-        isRead: Bool = false
+        isRead: Bool = false,
+        body: String = "<p>body</p>"
     ) async throws -> String {
         let id = Sample.itemID(number)
         try await store.upsert([
@@ -50,7 +51,7 @@ struct ArticleReaderModelTests {
                 title: "Title \(number)",
                 published: published,
                 crawled: published,
-                body: "<p>body</p>",
+                body: body,
                 isRead: isRead
             )
         ])
@@ -114,6 +115,22 @@ struct ArticleReaderModelTests {
         let kinds = try await harness.store.pendingOperations().map(\.kind)
         // Coalesced on `targetID`, so the mark-read from opening is replaced.
         #expect(kinds == [.markUnread])
+    }
+
+    // MARK: - Hover text
+
+    @Test("The body on screen carries each image's hover text, and counts it")
+    func bodyCarriesHoverText() async throws {
+        // xkcd's shape: the joke is the image's `title` (#119).
+        let harness = try harness()
+        let body = #"<img src="https://imgs.example.com/c.png" title="four extra words here" alt="Comic">"#
+        let id = try await seed(harness.store, 1, body: body)
+
+        await harness.model.open(id)
+
+        #expect(harness.model.bodyHTML.contains(ImageNotes.markup(for: "four extra words here")))
+        #expect(harness.model.wordCount == ReadingEstimate.wordCount(of: harness.model.bodyHTML))
+        #expect(harness.model.wordCount ?? 0 >= 4)
     }
 
     // MARK: - Full text
