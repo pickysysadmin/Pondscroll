@@ -140,7 +140,11 @@ Two devices on the same Apple Account, with iCloud Keychain on:
 2. Change the font size and theme on A. B must not change.
 3. Change the words per minute on A. B picks it up within a few seconds to minutes.
 4. Clear the FiveFilters address on A. It clears on B.
-5. Rotate the API password on A. B keeps working, and keeps its cache.
+5. A saved password can't be edited, so a new one arrives by remove and re-add.
+   Quit the app on B fully, not just backgrounded. On A, rotate the API password
+   in FreshRSS, remove the account, and sign in again with the new password and
+   sync on. Launch B. It adopts the new password and keeps its cache. If B sees
+   the removal first, it signs out instead, which is check 7.
 6. Sign in to a different account on B with sync off, then turn sync on. It should
    ask. Try both answers.
 7. Remove Account on A. Read the confirmation, then bring B to the foreground. It
