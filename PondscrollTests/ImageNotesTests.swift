@@ -109,10 +109,14 @@ struct ImageNotesTests {
         #expect(annotated(html) == html)
     }
 
-    @Test("A title that repeats the alt text is a CMS copying it, not hover text")
+    @Test("xkcd as FreshRSS delivers it: the joke in both title and alt is still a note")
     func titleRepeatsAlt() {
-        let html = #"<img src="a.png" title="A Photo  of the stage" alt="a photo of the stage">"#
-        #expect(annotated(html) == html)
+        let joke = "The universe is darker than your body is wet, and the universe contains more "
+            + "dark matter than water, but the fraction of the universe that&#39;s water is much "
+            + "larger than the fraction of your body that&#39;s dark matter."
+        let html = #"<img loading="lazy" src="https://imgs.xkcd.com/comics/dark_water.png" "#
+            + #"title="\#(joke)" alt="\#(joke)">"#
+        #expect(annotated(html, title: "Dark Water") == html + note(joke))
     }
 
     @Test("A title that repeats the article's headline is left out")

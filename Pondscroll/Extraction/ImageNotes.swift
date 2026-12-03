@@ -7,10 +7,10 @@ import Foundation
 
 /// Puts an image's hover text under it, folded away until it's asked for (#119).
 ///
-/// **The `title` attribute, not `alt`.** xkcd's feed item is
-/// `<img src="…" title="the joke" alt="Comic Title">`: the joke is the text a
-/// desktop browser shows when the pointer rests on the picture. A touch screen
-/// has no hover, so in the reader it was simply gone. `alt` is the other
+/// **The `title` attribute, not `alt`.** xkcd puts its joke in the image's
+/// `title`: the text a desktop browser shows when the pointer rests on the
+/// picture. A touch screen has no hover, so in the reader it was simply gone.
+/// `alt` is the other
 /// attribute people mean by "alt text", and it is left where it is on purpose —
 /// on a news site it is a description written for screen readers, VoiceOver
 /// already reads it, and drawing it under every photo would bury the article
@@ -42,7 +42,7 @@ nonisolated enum ImageNotes {
     static let label = "Hover text"
 
     /// `html` with a collapsed note after each image whose `title` says
-    /// something its `alt`, its caption and the article's title don't already.
+    /// something its caption and the article's title don't already.
     ///
     /// Returns the input unchanged when no image has a title, which is most
     /// bodies — the substring check up front keeps those to one search.
@@ -245,10 +245,13 @@ nonisolated enum ImageNotes {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = normalized(text)
         guard !key.isEmpty else { return nil }
-        // A CMS that copies the alt into the title — WordPress does by default
-        // on some themes — or the article's name, which the headline already
-        // shows. Neither is hover text anyone wrote on purpose.
-        if let alt = attributes["alt"], normalized(alt) == key { return nil }
+        // The article's name, which the headline already shows.
+        //
+        // **A title that matches the `alt` is kept.** That rule was here, to
+        // drop a CMS copying one attribute into the other, and it dropped
+        // xkcd: FreshRSS delivers its strips with the joke in both. A folded
+        // copy of a photo's description costs one closed line; losing the
+        // case this exists for costs the feature.
         if key == articleTitle { return nil }
         return Note(text: text, key: key)
     }
