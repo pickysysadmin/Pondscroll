@@ -195,15 +195,36 @@ final class ArticleListModel {
             // are the current ones; these are stale by definition.
             guard token == loadToken else { return }
 
-            matchCount = results.count
-            scopeUnreadCount = unread
-            groups = ArticleGrouping.groups(for: results, now: now(), calendar: calendar)
-            failure = nil
+            // Each output is written only when it moved. An `@Observable`
+            // setter notifies on every assignment, equal value or not, and the
+            // list reloads far more often than its contents change: on every
+            // foreground, every sync and every reader pop. Each of those used
+            // to invalidate everything reading these, the Liquid Glass bottom
+            // bar included, and two loads landing in one frame were enough for
+            // "glassEffect() tried to update multiple times per frame" (#123).
+            assignIfChanged(\.matchCount, results.count)
+            assignIfChanged(\.scopeUnreadCount, unread)
+            assignIfChanged(
+                \.groups,
+                ArticleGrouping.groups(for: results, now: now(), calendar: calendar)
+            )
+            assignIfChanged(\.failure, nil)
         } catch {
             guard token == loadToken else { return }
-            failure = error.localizedDescription
+            assignIfChanged(\.failure, error.localizedDescription)
         }
-        hasLoaded = true
+        assignIfChanged(\.hasLoaded, true)
+    }
+
+    /// Assigns only when the value differs, so observers see a change only
+    /// when there is one. See `load()`.
+    private func assignIfChanged<Value: Equatable>(
+        _ keyPath: ReferenceWritableKeyPath<ArticleListModel, Value>,
+        _ value: Value
+    ) {
+        if self[keyPath: keyPath] != value {
+            self[keyPath: keyPath] = value
+        }
     }
 
     /// The opened article, when the read filter has just dropped it out from

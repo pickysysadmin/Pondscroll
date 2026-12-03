@@ -37,7 +37,6 @@ struct ArticleListView: View {
 
     @State private var isSearching = false
     @State private var isConfirmingMarkAll = false
-    @State private var isShowingTypography = false
     @FocusState private var isSearchFocused: Bool
 
     /// Dynamic Type's multiplier, as a number this view can do arithmetic with.
@@ -112,7 +111,12 @@ struct ArticleListView: View {
                 .allowsHitTesting(false)
         }
         .safeAreaInset(edge: .bottom) {
-            bottomBar
+            // Its own view, so only what the bar shows can redraw its glass.
+            // See `ArticleListBottomBar`.
+            ArticleListBottomBar(
+                isSearching: $isSearching,
+                isConfirmingMarkAll: $isConfirmingMarkAll
+            )
         }
         .confirmationDialog(
             "Mark all as read?",
@@ -182,6 +186,14 @@ struct ArticleListView: View {
         // the same update that clears the text — the clear has to land.
         .onChange(of: model.searchText) {
             model.searchTextChanged()
+        }
+        // The search button only flips `isSearching`; the focus and the clear
+        // follow from here, which keeps a closure out of the bar's inputs.
+        .onChange(of: isSearching) { _, searching in
+            isSearchFocused = searching
+            if !searching {
+                model.searchText = ""
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             // A list left open across midnight has "TODAY" headers that are no
@@ -447,9 +459,92 @@ struct ArticleListView: View {
         return "\(feedTitle(for: article)), \(time), \(displayTitle(for: article)), \(state)"
     }
 
-    // MARK: - Bottom bar
+    // MARK: - Empty states
 
-    private var bottomBar: some View {
+    @ViewBuilder
+    private var emptyState: some View {
+        if let failure = model.failure {
+            ContentUnavailableView(
+                "Couldn't read the cache",
+                systemImage: "exclamationmark.triangle",
+                description: Text(failure)
+            )
+        } else if model.hasLoaded, model.groups.isEmpty {
+            if model.query.normalizedSearchText != nil {
+                ContentUnavailableView.search(text: model.searchText)
+            } else if model.readFilter == .unread {
+                ContentUnavailableView(
+                    "No unread articles",
+                    systemImage: "checkmark.circle",
+                    description: Text("Everything here has been read.")
+                )
+            } else {
+                ContentUnavailableView(
+                    "Nothing here yet",
+                    systemImage: "tray",
+                    description: Text("Pull down to sync.")
+                )
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    /// Pushes the article a launch restore left waiting, once.
+    ///
+    /// Cleared as it is taken, so the two callers above can't push it twice and
+    /// a later scope change can't push it again.
+    private func restorePendingArticle() {
+        guard let pending = pendingArticleID else { return }
+        pendingArticleID = nil
+        path = [pending]
+    }
+
+    private func toggleRead(_ article: ArticleRow) async {
+        await model.toggleRead(article)
+        // Pane 1's counts come from the same cache and have just changed.
+        await environment.sidebar.load()
+    }
+
+    private func markAllRead() async {
+        await model.markAllRead()
+        await environment.sidebar.load()
+    }
+
+    private func reload() async {
+        await model.load()
+        await environment.sidebar.load()
+    }
+}
+
+// MARK: - Bottom bar
+
+/// Pane 2's floating Liquid Glass bar: mark-all-as-read, the unread/all
+/// filter, search, and text options.
+///
+/// **Its own view on purpose (#123).** Built inline, the bar was part of
+/// `ArticleListView.body`, so anything that body reads redrew the glass: the
+/// rows, the sidebar's feed snapshots (which change as each favicon lands
+/// during a sync), the sync time and the type scale. Several of those landing
+/// in one frame made SwiftUI log "glassEffect() tried to update multiple times
+/// per frame". As a separate view it reads only the unread count, the read
+/// filter and the two bindings, so nothing else reaches the glass.
+///
+/// Its inputs are bindings rather than closures for the same reason: SwiftUI
+/// can't compare closures, so a closure input would redraw it on every parent
+/// update. The list watches `isSearching` and does the focus and the clear.
+private struct ArticleListBottomBar: View {
+
+    @Environment(AppEnvironment.self) private var environment
+
+    @Binding var isSearching: Bool
+    @Binding var isConfirmingMarkAll: Bool
+
+    @State private var isShowingTypography = false
+
+    private var model: ArticleListModel { environment.articleList }
+
+    var body: some View {
         HStack(spacing: Spacing.small) {
             Button {
                 isConfirmingMarkAll = true
@@ -486,7 +581,7 @@ struct ArticleListView: View {
             Spacer(minLength: 0)
 
             Button {
-                toggleSearch()
+                isSearching.toggle()
             } label: {
                 Image(systemName: "magnifyingglass")
                     .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
@@ -609,72 +704,5 @@ struct ArticleListView: View {
         .accessibilityLabel(label)
         .accessibilityAddTraits(isActive ? [.isSelected] : [])
         .accessibilityIdentifier(identifier)
-    }
-
-    // MARK: - Empty states
-
-    @ViewBuilder
-    private var emptyState: some View {
-        if let failure = model.failure {
-            ContentUnavailableView(
-                "Couldn't read the cache",
-                systemImage: "exclamationmark.triangle",
-                description: Text(failure)
-            )
-        } else if model.hasLoaded, model.groups.isEmpty {
-            if model.query.normalizedSearchText != nil {
-                ContentUnavailableView.search(text: model.searchText)
-            } else if model.readFilter == .unread {
-                ContentUnavailableView(
-                    "No unread articles",
-                    systemImage: "checkmark.circle",
-                    description: Text("Everything here has been read.")
-                )
-            } else {
-                ContentUnavailableView(
-                    "Nothing here yet",
-                    systemImage: "tray",
-                    description: Text("Pull down to sync.")
-                )
-            }
-        }
-    }
-
-    // MARK: - Actions
-
-    /// Pushes the article a launch restore left waiting, once.
-    ///
-    /// Cleared as it is taken, so the two callers above can't push it twice and
-    /// a later scope change can't push it again.
-    private func restorePendingArticle() {
-        guard let pending = pendingArticleID else { return }
-        pendingArticleID = nil
-        path = [pending]
-    }
-
-    private func toggleSearch() {
-        isSearching.toggle()
-        if isSearching {
-            isSearchFocused = true
-        } else {
-            isSearchFocused = false
-            model.searchText = ""
-        }
-    }
-
-    private func toggleRead(_ article: ArticleRow) async {
-        await model.toggleRead(article)
-        // Pane 1's counts come from the same cache and have just changed.
-        await environment.sidebar.load()
-    }
-
-    private func markAllRead() async {
-        await model.markAllRead()
-        await environment.sidebar.load()
-    }
-
-    private func reload() async {
-        await model.load()
-        await environment.sidebar.load()
     }
 }
