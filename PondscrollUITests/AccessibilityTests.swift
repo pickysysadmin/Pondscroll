@@ -107,6 +107,12 @@ nonisolated final class AccessibilityTests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 10), "The settings button is missing")
         XCTAssertFalse(settings.label.isEmpty, "The settings button has no VoiceOver label")
         #endif
+
+        #if os(iOS)
+        let unreadOnly = app.buttons["sidebar.unreadOnly"].firstMatch
+        XCTAssertTrue(unreadOnly.waitForExistence(timeout: 10), "The filter toggle is missing")
+        XCTAssertEqual(unreadOnly.label, "Show unread only")
+        #endif
     }
 
     /// Rows speak as one line rather than four fragments.

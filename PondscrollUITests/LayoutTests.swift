@@ -291,7 +291,7 @@ nonisolated final class LayoutTests: XCTestCase {
             UITest.element("sidebar.root", in: app).waitForExistence(timeout: 10),
             "Could not get back to Pane 1"
         )
-        for identifier in ["sidebar.settings", "sidebar.refresh"] {
+        for identifier in ["sidebar.settings", "sidebar.unreadOnly", "sidebar.refresh"] {
             let element = app.buttons[identifier].firstMatch
             XCTAssertTrue(element.exists, "\(identifier) is missing from Pane 1's toolbar at AX5")
             XCTAssertTrue(

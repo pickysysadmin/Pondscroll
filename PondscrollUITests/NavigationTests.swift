@@ -474,6 +474,42 @@ nonisolated final class NavigationTests: XCTestCase {
         )
     }
 
+    /// Issue #120: Pane 1's own toggle drives the same filter as Pane 2's bar,
+    /// without opening a scope first. Watched the same way as the test above —
+    /// `Empty Shelf` appears under show-all — and then followed into Pane 2,
+    /// whose all button has to come back selected.
+    ///
+    /// iOS only, as the toggle is. macOS always has Pane 2's bar on screen.
+    @MainActor
+    func testSidebarToggleSwitchesTheReadFilter() throws {
+        #if os(iOS)
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+        if UITest.isCompact { returnToSidebar(in: app) }
+
+        let empty = UITest.element("sidebar.category.user/-/label/Empty Shelf", in: app)
+        XCTAssertFalse(empty.exists, "A category with nothing unread is in Pane 1 at launch")
+
+        let toggle = app.buttons["sidebar.unreadOnly"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "Pane 1's filter toggle is missing")
+        XCTAssertTrue(toggle.isSelected, "The toggle should start on: the fixture is unread-only")
+        toggle.tapOrClick()
+
+        XCTAssertTrue(empty.waitForExistence(timeout: 10), "The toggle left the empty category hidden")
+        XCTAssertFalse(toggle.isSelected, "The toggle still reads as unread-only")
+
+        if UITest.isCompact {
+            UITest.element("sidebar.row.all", in: app).tapOrClick()
+        }
+        let showAll = UITest.element("articles.bar.all", in: app)
+        XCTAssertTrue(showAll.waitForExistence(timeout: 10), "Pane 2's filter is missing")
+        XCTAssertTrue(showAll.isSelected, "Pane 2 did not follow Pane 1's toggle")
+        #else
+        throw XCTSkip("The toggle is iOS only")
+        #endif
+    }
+
     /// A category with no feeds renders its empty state rather than the previous
     /// scope's rows. `Empty Shelf` exists in the fixture for the same reason the
     /// dev account has one.

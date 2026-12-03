@@ -73,6 +73,17 @@ struct FeedSidebarView: View {
                 .accessibilityIdentifier("sidebar.settings")
             }
             #endif
+            // Issue #120. On a phone Pane 2's bottom bar — the filter's only
+            // other home — is a push away, and getting there needs a row that
+            // the filter itself may be hiding. iOS rather than a size-class
+            // check, for the same reason as the gear: iPad gets a second copy
+            // of a control it can already see, which costs nothing, and the
+            // app keeps its one code path for every width.
+            #if os(iOS)
+            ToolbarItem(placement: .primaryAction) {
+                readFilterToggle
+            }
+            #endif
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     turnTheArrow()
@@ -108,6 +119,37 @@ struct FeedSidebarView: View {
         .onChange(of: environment.syncState.isSyncing) { _, isSyncing in
             if isSyncing { turnTheArrow() }
         }
+    }
+
+    // MARK: - Read filter
+
+    /// The same filter as Pane 2's unread/all pair, as one toggle: filled while
+    /// only the unread are shown.
+    ///
+    /// Writes through `ArticleListModel.setReadFilter(_:)`, so the choice is
+    /// remembered across launches exactly as a tap in Pane 2 would be, and
+    /// reloads the list here rather than leaving it to the next scope change —
+    /// tapping the scope Pane 2 already holds is not a change, and its rows
+    /// would come back under the old filter.
+    ///
+    /// An `Image`, not a `Label`, for the reason the refresh button gives:
+    /// UIKit bridges a `Label` into a bar button item and drops the modifiers,
+    /// the selected trait among them.
+    private var readFilterToggle: some View {
+        Button {
+            let list = environment.articleList
+            list.setReadFilter(unreadOnly ? .all : .unread)
+            Task { await list.load() }
+        } label: {
+            Image(
+                systemName: unreadOnly
+                    ? "line.3.horizontal.decrease.circle.fill"
+                    : "line.3.horizontal.decrease.circle"
+            )
+            .accessibilityLabel("Show unread only")
+            .accessibilityAddTraits(unreadOnly ? [.isSelected] : [])
+        }
+        .accessibilityIdentifier("sidebar.unreadOnly")
     }
 
     // MARK: - Refresh animation
