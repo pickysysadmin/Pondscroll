@@ -461,6 +461,14 @@ nonisolated enum ReaderDocument {
     /// - **Held for `placeHoldWindow`, not applied once.** A rotation animates,
     ///   and WebKit may move the offset after the first frame of it. A gesture
     ///   ends the hold early, the same way it ends a restore.
+    /// - **Put back with an absolute scroll, not a relative one.** During a
+    ///   rotation a scroll shows up in the next frame's measurements a frame
+    ///   late. A `scrollBy(delta)` was then added again before the last one
+    ///   had landed, and the offset cycled around the target every six frames
+    ///   for the whole hold: on a device the article flickered between two
+    ///   places, then stopped a paragraph off when the hold ended (#112).
+    ///   Scrolling to a position computed from layout alone gives the same
+    ///   answer however many frames late the last scroll is.
     static let progressScript = """
     (function () {
       var pending = false;
@@ -516,12 +524,20 @@ nonisolated enum ReaderDocument {
           fraction: span > 0 ? Math.max(0, window.scrollY) / span : 0
         };
       }
+      // Where the node starts in the document, from layout alone. Not
+      // `getBoundingClientRect().top + scrollY`: both of those move with
+      // the scroll, and mid-rotation they lag it by a frame (#112).
+      function documentTop(node) {
+        var top = 0;
+        for (var n = node; n; n = n.offsetParent) { top += n.offsetTop; }
+        return top;
+      }
       function realign() {
         var anchor = place.anchor;
         if (anchor && anchor.node.isConnected) {
-          var box = anchor.node.getBoundingClientRect();
-          var delta = box.top + anchor.ratio * box.height - anchor.y;
-          if (Math.abs(delta) >= 1) { window.scrollBy(0, delta); }
+          var height = anchor.node.getBoundingClientRect().height;
+          var y = documentTop(anchor.node) + anchor.ratio * height - anchor.y;
+          if (Math.abs(window.scrollY - y) >= 1) { window.scrollTo(0, y); }
           return;
         }
         var span = scrollSpan();

@@ -3519,3 +3519,11 @@ the reader's place and restored the turn to it, landing at paragraph 2 at 44% ev
 It now keys on `documentElement.clientWidth`. The test also measures across a paragraph
 boundary, so 2 at 100% and 3 at 0% count as the same place. On iPhone 17 / iOS 27.0, run
 alone: old script 8 failures in 17 runs, new script 10 of 10 passing.
+
+On a real iPhone, the turn back to portrait then flickered between two places for most of a
+second, and stopped a paragraph off. `realign()` corrected with `scrollBy(delta)`, and
+mid-rotation a scroll reaches the next frame's measurements a frame late, so each delta was
+added on top of one still landing. The offset cycled around the target every six frames
+(three of six logged simulator runs). Sampled every third frame at 60 fps, that looks like
+the A/B flicker in Eric's screen recording. It now scrolls to an absolute target computed
+from `offsetTop`, and every hold settles in two or three frames.

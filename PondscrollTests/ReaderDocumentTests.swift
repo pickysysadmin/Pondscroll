@@ -375,6 +375,12 @@ struct ReaderDocumentTests {
         #expect(script.contains("return document.documentElement.clientWidth;"))
         #expect(script.contains("var width = layoutWidth();"))
         #expect(!script.contains("innerWidth"))
+        // Put back with an absolute scroll worked out from layout. A relative
+        // one was re-applied before the last had landed, and cycled around
+        // the target for the whole hold (#112).
+        #expect(script.contains("for (var n = node; n; n = n.offsetParent) { top += n.offsetTop; }"))
+        #expect(script.contains("window.scrollTo(0, y);"))
+        #expect(!script.contains("scrollBy"))
         // Held, then let go, so the reader can scroll on from there.
         #expect(script.contains("holding = false; schedule(); }, \(Int(ReaderDocument.placeHoldWindow * 1000)));"))
         // A finger on the glass ends the hold as well as a restore.
