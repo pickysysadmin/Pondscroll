@@ -26,11 +26,25 @@ import SwiftData
 actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
 
     nonisolated let modelContainer: ModelContainer
-    let modelContext: ModelContext
+
+    /// Built on first use, inside the actor's isolation, not in `init` (#122).
+    ///
+    /// A synchronous actor `init` runs on its caller's thread, and the store is
+    /// built by `AppEnvironment` on the main actor. A context made there binds
+    /// to the main queue, and its first use on the cooperative pool makes
+    /// SwiftData log "Unbinding from the main queue". Created lazily, it is
+    /// made on the thread that will use it.
+    private(set) lazy var modelContext: ModelContext = {
+        contextWasCreatedOnMainThread = Thread.isMainThread
+        return ModelContext(modelContainer)
+    }()
+
+    /// Where `modelContext` was built: nil until first use.
+    /// `StoreThreadingTests` reads it.
+    private(set) var contextWasCreatedOnMainThread: Bool?
 
     init(modelContainer: ModelContainer) {
         self.modelContainer = modelContainer
-        self.modelContext = ModelContext(modelContainer)
     }
 
     /// Ceiling on ids per `IN`-style predicate. A sync can hand over tens of
