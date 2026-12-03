@@ -130,7 +130,10 @@ construct `KeychainCredentialStore(scope: .iCloud)` and call its write methods.
 
 ---
 
-## 6. Manual checks still owed
+## 6. Manual checks
+
+All passed on 2026-12-03 (iPhone, iPad and Mac; #63). Repeat them after a change to
+how the account or settings sync.
 
 Two devices on the same Apple Account, with iCloud Keychain on:
 

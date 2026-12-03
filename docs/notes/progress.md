@@ -3242,6 +3242,18 @@ on iCloud, then installed on an iPad and turned on iCloud, and everything synced
 covers step 1 of §6 in the iCloud note. Steps 2 to 9 are still open, as far as reported.
 #63 stays open in Forgejo, and its checklist there is the current one.
 
+*Finished 2026-12-03, and #63 closed.* Eric ran every §6 check on his iPhone, iPad and
+the Mac, and all of them passed. The Mac's signed Debug build has the sandbox,
+KVS and keychain-access-group entitlements, it signs in from iCloud by itself, and
+Remove Account on it signs the iPhone out. Step 5 was reworded: the app can't edit a
+saved password, so a new one arrives by remove and re-add while the other device is
+quit, which reaches the same-account, new-password row. The launch logs on the
+iPhone and Mac have no KVS or keychain errors. Two unrelated console warnings were
+split out for 1.0.2: #122 (`SwiftDataStore`'s context is created on the main queue)
+and #123 (SwiftUI "tried to update multiple times per frame"). UI suites: iPhone 17
+41 passed, 3 skipped; iPad Pro 11-inch (M5) 43 passed, 1 skipped; macOS 36 passed,
+8 skipped (all iOS-only, Dynamic Type, or known XCUITest limits on the Mac); none failed.
+
 ### App Store listing, screenshots and the review account (2026-11-07)
 
 `docs/appstore/listing.md` has every App Store Connect text field (all within Apple's
