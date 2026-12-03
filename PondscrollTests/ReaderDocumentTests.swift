@@ -16,9 +16,10 @@ struct ReaderDocumentTests {
         title: String = "A Headline",
         dateLine: String = "1 January 2026 at 9:00 AM",
         byline: String = "Ada Lovelace · Example Feed",
-        url: URL? = URL(string: "https://example.com/a")
+        url: URL? = URL(string: "https://example.com/a"),
+        stats: String = ""
     ) -> ReaderDocument.Header {
-        ReaderDocument.Header(title: title, dateLine: dateLine, byline: byline, url: url)
+        ReaderDocument.Header(title: title, dateLine: dateLine, byline: byline, url: url, stats: stats)
     }
 
     private func html(
@@ -195,13 +196,44 @@ struct ReaderDocumentTests {
         #expect(html(header: header(title: "")).contains("Untitled"))
     }
 
-    @Test("An absent date or byline leaves out its element rather than drawing it blank")
+    @Test("An absent date is left out, and an empty byline is drawn hidden rather than blank")
     func emptyFieldsAreOmitted() {
-        // Plenty of feeds supply neither an author nor a usable date.
+        // Plenty of feeds supply neither an author nor a usable date. The
+        // byline's line stays in the document, hidden, because the stats can
+        // arrive after it has loaded and `statsScript` needs it to write to.
         let document = html(header: header(dateLine: "", byline: ""))
         #expect(!document.contains("<p class=\"reader-date\">"))
-        #expect(!document.contains("<p class=\"reader-byline\">"))
+        #expect(document.contains("<p class=\"reader-byline\" hidden>"))
         #expect(document.contains("<h1 class=\"reader-title\">"))
+    }
+
+    @Test("The stats follow the byline, with a separator only when both are there")
+    func statsJoinTheByline() {
+        let both = html(header: header(byline: "Ada", stats: "120 words · 1 min read"))
+        #expect(both.contains("<p class=\"reader-byline\">"))
+        #expect(both.contains("<span class=\"reader-author\">Ada</span>"))
+        #expect(both.contains("<span class=\"reader-stats-separator\"> · </span>"))
+        #expect(both.contains("<span class=\"reader-stats\">120 words · 1 min read</span>"))
+
+        // No author: the stats alone, and no dangling separator.
+        let statsOnly = html(header: header(byline: "", stats: "9 words · 1 min read"))
+        #expect(statsOnly.contains("<p class=\"reader-byline\">"))
+        #expect(statsOnly.contains("<span class=\"reader-stats-separator\" hidden> · </span>"))
+    }
+
+    @Test("The stats are not part of the header's identity, so a new count doesn't reload")
+    func statsAreNotPartOfTheIdentity() {
+        // The words in a comic's images are counted after the document has
+        // loaded (#118). A reload for that would re-request every image.
+        #expect(header(stats: "8 words · 1 min read").identity
+            == header(stats: "120 words · 1 min read").identity)
+    }
+
+    @Test("The stats script carries its text as a string literal, whatever it holds")
+    func statsScriptEncodesItsText() {
+        let script = ReaderDocument.statsScript(stats: "it's \"quoted\" </script>")
+        #expect(script.contains(#"var text = "it's \"quoted\" <\/script>";"#))
+        #expect(script.contains(".reader-header .reader-byline"))
     }
 
     @Test("Header text is escaped, unlike the body")

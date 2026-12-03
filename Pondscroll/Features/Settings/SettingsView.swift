@@ -296,6 +296,9 @@ struct SettingsView: View {
             .disabled(settings.isWordsPerMinuteDefault)
             .accessibilityIdentifier("settings.reading.reset")
 
+            Toggle("Count Words in Images", isOn: bindable.countsImageText)
+                .accessibilityIdentifier("settings.reading.countsImageText")
+
             // The Appearance pickers' arrangement, for the reason given there:
             // a segmented picker in a `Form` hides its own label on iOS, so the
             // name has to be drawn above the control rather than by it.
@@ -315,7 +318,7 @@ struct SettingsView: View {
         } header: {
             Text("Reading")
         } footer: {
-            Text("Sets the rate the reader's estimated read time is calculated at. Accepts \(ReadingSpeed.range.lowerBound)–\(ReadingSpeed.range.upperBound); the default is \(ReadingSpeed.default). The progress indicator shows how far through an article you are, under the toolbar or along the reader's bar.")
+            Text("Sets the rate the reader's estimated read time is calculated at. Accepts \(ReadingSpeed.range.lowerBound)–\(ReadingSpeed.range.upperBound); the default is \(ReadingSpeed.default). Count Words in Images uses on-device text recognition (OCR) to count the words in an article that is mostly pictures, which is useful for web comics. The progress indicator shows how far through an article you are, under the toolbar or along the reader's bar.")
         }
         // The number key pad has no return key and macOS gives a form field none
         // either, so `onSubmit` alone would strand a typed rate — the same gap

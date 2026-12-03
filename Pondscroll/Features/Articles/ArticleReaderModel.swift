@@ -25,6 +25,12 @@ final class ArticleReaderModel {
     private let articles: any ArticleStore
     private let queue: PendingOperationQueue
     private let extractor: any FullTextExtracting
+    /// Nil in a test launch, and wherever recognising image text isn't wanted
+    /// at all. See `refreshImageText()`.
+    private let imageText: (any ImageTextCounting)?
+    /// Read at the moment a count would start, so a change in Settings takes
+    /// effect from the next body without anything being rebuilt.
+    private let countsImageText: @MainActor () -> Bool
 
     private(set) var article: ArticleSnapshot?
     private(set) var failure: String?
@@ -77,11 +83,15 @@ final class ArticleReaderModel {
     init(
         articles: any ArticleStore,
         queue: PendingOperationQueue,
-        extractor: any FullTextExtracting
+        extractor: any FullTextExtracting,
+        imageText: (any ImageTextCounting)? = nil,
+        countsImageText: @escaping @MainActor () -> Bool = { true }
     ) {
         self.articles = articles
         self.queue = queue
         self.extractor = extractor
+        self.imageText = imageText
+        self.countsImageText = countsImageText
     }
 
     /// Loads an article and marks it read.
@@ -113,6 +123,7 @@ final class ArticleReaderModel {
                 restoreProgress = nil
                 progressArticleID = nil
                 persistedProgress = nil
+                refreshImageText()
                 return
             }
 
@@ -141,6 +152,7 @@ final class ArticleReaderModel {
             restoreProgress = snapshot.readingProgress
             persistedProgress = snapshot.readingProgress
             progressArticleID = snapshot.id
+            refreshImageText()
         } catch {
             guard token == loadToken else { return }
             failure = error.localizedDescription
@@ -240,8 +252,70 @@ final class ArticleReaderModel {
     /// `speed` is a parameter rather than state because words-per-minute lives
     /// in `AppSettings`, which this model has no handle on — and a change to it
     /// does not need one, since it costs nothing to re-derive.
-    func estimate(speed: Int) -> ReadingEstimate? {
-        wordCount.map { ReadingEstimate(words: $0, speed: speed) }
+    ///
+    /// `includingImageText` is the Settings toggle, passed for the same reason
+    /// `speed` is — and so switching it off drops the image words at once,
+    /// rather than leaving a count the user just turned off on screen.
+    func estimate(speed: Int, includingImageText: Bool = true) -> ReadingEstimate? {
+        wordCount.map { text in
+            let images = includingImageText ? imageWordCount ?? 0 : 0
+            return ReadingEstimate(words: text + images, speed: speed)
+        }
+    }
+
+    // MARK: - Words in images
+
+    /// How many words were recognised in the body's images, or nil when none
+    /// were, none have been yet, or the body isn't one worth reading (#118).
+    ///
+    /// **Arrives after the body, not with it.** `wordCount` is taken before an
+    /// article is shown, because it is cheap. This needs a download and a Vision
+    /// pass per image, which is seconds rather than milliseconds, and holding
+    /// the reader blank for that would be worse than the estimate changing. The
+    /// header picks the new number up in place; see `ReaderDocument.statsScript`.
+    private(set) var imageWordCount: Int?
+
+    /// The body `imageWordCount` was counted, or is being counted, for, so the
+    /// same body is never read twice in a row — reopening an article rebuilds
+    /// the web view and calls `open(_:)` again with nothing changed.
+    private var imageTextDocumentID: String?
+    private var imageTextTask: Task<Void, Never>?
+
+    /// Starts reading the text in the current body's images, if it is the kind
+    /// of body that has any worth reading.
+    ///
+    /// Called wherever `wordCount` is set, since it needs that count, and by the
+    /// reader when the Settings toggle turns on. A count for a body that is no
+    /// longer on screen is dropped when it lands.
+    func refreshImageText() {
+        guard let imageText, countsImageText(), let current = article, let words = wordCount else {
+            imageTextTask?.cancel()
+            imageTextTask = nil
+            imageTextDocumentID = nil
+            imageWordCount = nil
+            return
+        }
+
+        let documentID = documentID
+        guard imageTextDocumentID != documentID else { return }
+        imageTextTask?.cancel()
+        imageTextDocumentID = documentID
+        imageWordCount = nil
+
+        let html = bodyHTML
+        let baseURL = current.url
+        imageTextTask = Task { [weak self] in
+            // Off the main actor for the reason `countWords(in:)` is: a body
+            // with few words can still be megabytes of inline base64 image,
+            // and the pattern walks all of it.
+            let images = await Task.detached(priority: .utility) {
+                ComicImages.candidates(in: html, textWords: words, baseURL: baseURL)
+            }.value
+            guard !images.isEmpty, !Task.isCancelled else { return }
+            let found = await imageText.wordCount(in: images)
+            guard !Task.isCancelled, let self, self.documentID == documentID else { return }
+            self.imageWordCount = found > 0 ? found : nil
+        }
     }
 
     /// Counts one body without blocking the main actor.
@@ -296,6 +370,7 @@ final class ArticleReaderModel {
         wordCount = words
         isShowingExtracted = extracted
         extractionFailure = nil
+        refreshImageText()
     }
 
     /// Runs one extractor and caches what it returns.
@@ -332,6 +407,7 @@ final class ArticleReaderModel {
             article = refreshed
             wordCount = words
             isShowingExtracted = true
+            refreshImageText()
         } catch {
             guard article?.id == current.id else { return }
             extractionFailure = error.localizedDescription

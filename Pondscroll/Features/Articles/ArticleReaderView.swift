@@ -197,6 +197,12 @@ struct ArticleReaderView: View {
         // way out and macOS never reaches `.background` at all while a window is
         // open. Both land here, and a flush with nothing new to say is not a
         // write — see `flushScrollProgress()`.
+        // Turning the setting on reads the article already open, rather than
+        // waiting for the next one. Turning it off needs nothing here:
+        // `estimate` stops adding the image words at once.
+        .onChange(of: settings.countsImageText) {
+            model.refreshImageText()
+        }
         .onChange(of: scenePhase) { _, phase in
             guard phase != .active else { return }
             Task { await model.flushScrollProgress() }
@@ -234,7 +240,8 @@ struct ArticleReaderView: View {
             title: article.title,
             dateLine: dateLine,
             byline: byline,
-            url: article.url
+            url: article.url,
+            stats: estimate?.displayText ?? ""
         )
     }
 
@@ -243,7 +250,9 @@ struct ArticleReaderView: View {
         return article.publishedAt.formatted(date: .long, time: .shortened)
     }
 
-    /// Author, then the article's length and how long it will take to read.
+    /// The author. The article's length and how long it will take to read
+    /// follow it on the same line, but as `Header.stats`, which can change
+    /// without reloading the document.
     ///
     /// **The feed's title is deliberately not here.** It is the reader's
     /// `navigationTitle`, pinned at the top of the screen while this line scrolls
@@ -254,10 +263,7 @@ struct ArticleReaderView: View {
     /// `author` empty for plenty of feeds, and a feed item that is a title and a
     /// link has no words to count.
     private var byline: String {
-        let author = article?.author?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return [author?.isEmpty == false ? author : nil, estimate?.displayText]
-            .compactMap { $0 }
-            .joined(separator: " · ")
+        article?.author?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
     /// Measured from the same `bodyHTML` the document below is built from — so a
@@ -271,7 +277,10 @@ struct ArticleReaderView: View {
     /// which is what makes this safe to reach from `body`. The progress meter
     /// re-runs `body` once per animation frame. See `ArticleReaderModel.wordCount`.
     private var estimate: ReadingEstimate? {
-        model.estimate(speed: settings.wordsPerMinute)
+        model.estimate(
+            speed: settings.wordsPerMinute,
+            includingImageText: settings.countsImageText
+        )
     }
 
     private var sourceName: String {
@@ -300,10 +309,12 @@ struct ArticleReaderView: View {
                     isDark: colorScheme == .dark
                 ),
                 baseURL: article.url,
+                // The stats ride with the style for the same reason: both
+                // change on an open document, and neither is worth a reload.
                 script: ReaderDocument.styleScript(
                     typography: settings.typography,
                     isDark: colorScheme == .dark
-                ),
+                ) + "\n" + ReaderDocument.statsScript(stats: header.stats),
                 // `model`, not `self`: the closure outlives this struct — the
                 // coordinator holds it — and the model is app-scoped, built
                 // once in `AppEnvironment`.

@@ -483,7 +483,15 @@ final class AppEnvironment {
         )
         self.extraction = extraction
         // Pane 3 marks read on open, through that same queue.
-        self.reader = ArticleReaderModel(articles: store, queue: queue, extractor: extraction)
+        // Image text is left out of a test launch: it would fetch whatever
+        // images a fixture names, and no test is about recognising them.
+        self.reader = ArticleReaderModel(
+            articles: store,
+            queue: queue,
+            extractor: extraction,
+            imageText: (uiTesting || Self.isHostingTests) ? nil : ImageTextCounter(session: session),
+            countsImageText: { [settings] in settings.countsImageText }
+        )
         // On-device only: `SystemLanguageModel.default` is the model that ships
         // with the OS, and there is no network call anywhere behind this. The
         // summarizer is built unconditionally — asking it for `availability` is

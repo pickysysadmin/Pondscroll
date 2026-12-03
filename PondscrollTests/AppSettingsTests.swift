@@ -40,6 +40,19 @@ struct AppSettingsTests {
         #expect(!relaunched.isDefault)
     }
 
+    @Test("Counting words in images is on by default, kept per device, and survives a relaunch")
+    func countsImageTextPersists() {
+        let storage = InMemorySettingsStore()
+        let settings = AppSettings(storage: storage)
+        #expect(settings.countsImageText)
+        // The cost is the device's own, so the setting is too (#118).
+        #expect(!AppSettings.Key.synced.contains(AppSettings.Key.countsImageText))
+
+        settings.countsImageText = false
+
+        #expect(!AppSettings(storage: storage).countsImageText)
+    }
+
     @Test("Size steps stop at the ends of the range")
     func sizeStepsClamp() {
         let settings = AppSettings(storage: InMemorySettingsStore())

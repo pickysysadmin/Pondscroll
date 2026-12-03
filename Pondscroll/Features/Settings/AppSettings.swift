@@ -292,6 +292,7 @@ final class AppSettings {
         static let retentionDays = "ca.pickysysadmin.Pondscroll.cache.retentionDays"
         static let wordsPerMinute = "ca.pickysysadmin.Pondscroll.reading.wordsPerMinute"
         static let progressPlacement = "ca.pickysysadmin.Pondscroll.reading.progressPlacement"
+        static let countsImageText = "ca.pickysysadmin.Pondscroll.reading.countsImageText"
         static let aiSystemPrompt = "ca.pickysysadmin.Pondscroll.ai.systemPrompt"
         static let defaultSource = "ca.pickysysadmin.Pondscroll.service.defaultSource"
 
@@ -306,7 +307,7 @@ final class AppSettings {
         /// Everything the iCloud key-value store carries: what makes a second
         /// device easier to set up and doesn't depend on its screen. Issue #63
         /// has the reasoning. Everything else stays on the device, including
-        /// fonts, theme, icon, progress placement and retention.
+        /// fonts, theme, icon, progress placement, image text and retention.
         ///
         /// The account and API keys are absent by construction. They aren't
         /// settings keys at all, and sync through iCloud Keychain instead.
@@ -472,6 +473,16 @@ final class AppSettings {
         didSet {
             storage.setString(progressPlacement.rawValue, forKey: Key.progressPlacement)
         }
+    }
+
+    /// Whether the reader reads the text in a web comic's images and counts it
+    /// toward the word count and read time (#118). On by default.
+    ///
+    /// Per device rather than mirrored: what it costs — a second download of
+    /// each comic image and a Vision pass — is paid by the device doing it, and
+    /// a phone on a metered connection may want it off where a Mac doesn't.
+    var countsImageText: Bool = true {
+        didSet { storage.setBool(countsImageText, forKey: Key.countsImageText) }
     }
 
     func resetWordsPerMinute() {
@@ -692,6 +703,9 @@ final class AppSettings {
         if let raw = storage.string(forKey: Key.progressPlacement),
            let stored = ReadingProgressPlacement(rawValue: raw) {
             progressPlacement = stored
+        }
+        if let stored = storage.bool(forKey: Key.countsImageText) {
+            countsImageText = stored
         }
         if let stored = storage.string(forKey: Key.aiSystemPrompt) {
             aiSystemPrompt = stored

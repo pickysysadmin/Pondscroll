@@ -76,14 +76,22 @@ nonisolated enum ReaderDocument {
         /// The original article. `nil` for a feed item with no link, which is
         /// drawn as bare words rather than as a link that goes nowhere.
         var url: URL?
+        /// The word count and read time, drawn after `byline` on the same line.
+        ///
+        /// **Not part of `identity`, unlike every other field.** It changes
+        /// while the article is open — when the words in a comic's images have
+        /// been read (#118), or the reading speed changes — and a reload for
+        /// that would re-request every image and drop the reader's place. It
+        /// reaches an open document through `statsScript` instead.
+        var stats: String = ""
 
         /// What `ArticleWebView` compares to decide whether to reload.
         ///
         /// The header is baked into the document, so a change to it can only
-        /// reach the screen through a reload. Everything here is fixed per
-        /// article except `byline`, which carries the feed's title and can
-        /// resolve after the reader has already opened — the reload that
-        /// follows lands before the user has scrolled anywhere.
+        /// reach the screen through a reload — except `stats`, which has a
+        /// script of its own. Everything here is fixed per article except
+        /// `byline`, which can resolve after the reader has already opened —
+        /// the reload that follows lands before the user has scrolled anywhere.
         ///
         /// A unit separator, because it can't appear in any of the fields.
         var identity: String {
@@ -267,14 +275,56 @@ nonisolated enum ReaderDocument {
         // placeholder, not text anyone wants on the pasteboard.
         let copy = header.title.isEmpty ? "" : copyTitleHTML
         lines.append("<h1 class=\"reader-title\">\(headline(title, url: header.url))\(copy)</h1>")
-        if !header.byline.isEmpty {
-            lines.append("<p class=\"reader-byline\">\(escaped(header.byline))</p>")
-        }
+        lines.append(bylineHTML(byline: header.byline, stats: header.stats))
 
         return """
         <header class="reader-header">
         \(lines.joined(separator: "\n"))
         </header>
+        """
+    }
+
+    /// The byline and the stats as one line, with the parts `statsScript` fills.
+    ///
+    /// **Always drawn, hidden when empty**, rather than left out as the date
+    /// is: the stats can arrive after the document has loaded, and the script
+    /// that writes them needs somewhere to write. The separator is its own
+    /// element for the same reason — it shows only when both halves have text.
+    private static func bylineHTML(byline: String, stats: String) -> String {
+        let hidden = byline.isEmpty && stats.isEmpty ? " hidden" : ""
+        let separatorHidden = byline.isEmpty || stats.isEmpty ? " hidden" : ""
+        return "<p class=\"\(bylineClass)\"\(hidden)>"
+            + "<span class=\"\(authorClass)\">\(escaped(byline))</span>"
+            + "<span class=\"\(statsSeparatorClass)\"\(separatorHidden)> · </span>"
+            + "<span class=\"\(statsClass)\">\(escaped(stats))</span></p>"
+    }
+
+    static let bylineClass = "reader-byline"
+    static let authorClass = "reader-author"
+    static let statsSeparatorClass = "reader-stats-separator"
+    static let statsClass = "reader-stats"
+
+    /// Rewrites the stats on a document that is already loaded.
+    ///
+    /// Run alongside `styleScript`, through the same path, so it is reapplied
+    /// only when the text changes. The text is passed as a JSON string, which
+    /// is a valid JavaScript string literal whatever it holds.
+    static func statsScript(stats: String) -> String {
+        let literal = (try? JSONEncoder().encode(stats)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        return """
+        (function () {
+          var line = document.querySelector('.reader-header .\(bylineClass)');
+          if (!line) { return; }
+          var author = line.querySelector('.\(authorClass)');
+          var separator = line.querySelector('.\(statsSeparatorClass)');
+          var stats = line.querySelector('.\(statsClass)');
+          if (!author || !separator || !stats) { return; }
+          var text = \(literal);
+          if (stats.textContent === text) { return; }
+          stats.textContent = text;
+          separator.hidden = !(author.textContent && text);
+          line.hidden = !(author.textContent || text);
+        })();
         """
     }
 
