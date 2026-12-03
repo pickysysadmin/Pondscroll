@@ -42,13 +42,37 @@ struct ArticleReaderView: View {
     /// second tap while it is up restarts the countdown, because the view is
     /// keyed on it.
     @State private var summaryNoticeID: UUID?
+    /// The `articleID` this view has finished `open(_:)` for, since it last
+    /// appeared. See `article`.
+    @State private var openedID: String?
 
     private var model: ArticleReaderModel { environment.reader }
+
+    /// The article to draw, or nil until `open(_:)` has finished for the one
+    /// this view was asked for (#117).
+    ///
+    /// **Not `model.article` directly.** The model is app-scoped, so when the
+    /// reader is pushed it still holds the article last open, and `.task` only
+    /// calls `open(_:)` after the first render. Drawing that article built a
+    /// web view for it, loaded it, images included, and threw it away a few
+    /// hundred milliseconds later when `open(_:)` moved on — and on iPad, where
+    /// Pane 3 is already on screen, could flash it.
+    ///
+    /// Keyed on this view's own state rather than only on the id, because
+    /// reopening the *same* article is stale too: `restoreProgress` is still
+    /// the position from the last open, not where the reader just left it, and
+    /// the web view reads it once, when it loads.
+    private var article: ArticleSnapshot? {
+        guard openedID == articleID, let article = model.article, article.id == articleID else {
+            return nil
+        }
+        return article
+    }
     private var settings: AppSettings { environment.settings }
     private var summary: ArticleSummaryModel { environment.summary }
 
     var body: some View {
-        articleBody(for: model.article)
+        articleBody(for: article)
         .background(Palette.background)
         #if os(iOS)
         // Hiding the back button below takes the left-edge swipe with it. This
@@ -91,7 +115,9 @@ struct ArticleReaderView: View {
         // over the bar and takes it out of the accessibility tree — the defect
         // Chunk 5 found in Pane 2.
         .overlay {
-            if let failure = model.failure {
+            // Gated like `article`: until this view's open finishes, the
+            // failure is the last article's, if it is anyone's.
+            if openedID == articleID, let failure = model.failure {
                 ContentUnavailableView(
                     "Couldn't open that article",
                     systemImage: "exclamationmark.triangle",
@@ -104,7 +130,7 @@ struct ArticleReaderView: View {
                 // Above the bar rather than over the body: a failed extraction
                 // leaves the original perfectly readable, so it must not cover
                 // it. `failure` is the other thing — that one blanks the screen.
-                if let message = model.extractionFailure {
+                if article != nil, let message = model.extractionFailure {
                     barMessage(message, identifier: "reader.fullText.error")
                 }
                 // The greyed-out summarize button's explanation, shown only
@@ -149,15 +175,18 @@ struct ArticleReaderView: View {
             // An explanation belongs to the article it was asked about.
             summaryNoticeID = nil
             await model.open(articleID)
+            // Not when a newer article has taken over: its own task sets this.
+            if !Task.isCancelled { openedID = articleID }
             // Marking read on open changes Pane 1's counts, and Pane 1 is on
             // screen beside the reader on iPad and Mac.
             await environment.sidebar.load()
         }
         // Keyed on `documentID`, not on the article: it changes when the
         // full-text toggle changes the body, so the text measured — and the
-        // text the model is eventually given — is the text on screen.
-        .task(id: model.documentID) {
-            await summary.prepare(article: model.article, html: model.bodyHTML)
+        // text the model is eventually given — is the text on screen. Empty
+        // while `article` is, so the last article isn't prepared on the way in.
+        .task(id: article == nil ? "" : model.documentID) {
+            await summary.prepare(article: article, html: article == nil ? "" : model.bodyHTML)
         }
         // The two moments a reading ends. Closing the article is the obvious
         // one; leaving the foreground is the one Issue 32 was about, because a
@@ -173,6 +202,9 @@ struct ArticleReaderView: View {
             Task { await model.flushScrollProgress() }
         }
         .onDisappear {
+            // `.task` opens again on the next appearance, and until it has,
+            // what the model holds is as stale as it is for a new view.
+            openedID = nil
             Task { await model.flushScrollProgress() }
         }
     }
@@ -207,7 +239,7 @@ struct ArticleReaderView: View {
     }
 
     private var dateLine: String {
-        guard let article = model.article else { return "" }
+        guard let article else { return "" }
         return article.publishedAt.formatted(date: .long, time: .shortened)
     }
 
@@ -222,7 +254,7 @@ struct ArticleReaderView: View {
     /// `author` empty for plenty of feeds, and a feed item that is a title and a
     /// link has no words to count.
     private var byline: String {
-        let author = model.article?.author?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let author = article?.author?.trimmingCharacters(in: .whitespacesAndNewlines)
         return [author?.isEmpty == false ? author : nil, estimate?.displayText]
             .compactMap { $0 }
             .joined(separator: " · ")
@@ -243,7 +275,7 @@ struct ArticleReaderView: View {
     }
 
     private var sourceName: String {
-        guard let feedID = model.article?.feedID else { return "" }
+        guard let feedID = article?.feedID else { return "" }
         return environment.sidebar.feedsByID[feedID]?.title ?? "Unknown feed"
     }
 
@@ -311,7 +343,7 @@ struct ArticleReaderView: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .disabled(model.article == nil)
+            .disabled(article == nil)
             .foregroundStyle(isRead ? Palette.accent : Palette.secondaryText)
             .accessibilityLabel(isRead ? "Mark as unread" : "Mark as read")
             .accessibilityIdentifier("reader.bar.read")
@@ -448,7 +480,7 @@ struct ArticleReaderView: View {
             fullTextLabel
         }
         .buttonStyle(.plain)
-        .modifier(FullTextButtonChrome(model: model))
+        .modifier(FullTextButtonChrome(model: model, article: article))
         .contextMenu {
             if !remoteSources.isEmpty {
                 ForEach(model.availableSources) { source in
@@ -495,9 +527,11 @@ struct ArticleReaderView: View {
     /// place so they can't drift.
     private struct FullTextButtonChrome: ViewModifier {
         let model: ArticleReaderModel
+        /// The view's gated `article`, not `model.article` — see `article`.
+        let article: ArticleSnapshot?
 
         private var isDisabled: Bool {
-            model.article?.url == nil || model.isExtracting
+            article?.url == nil || model.isExtracting
         }
 
         func body(content: Content) -> some View {
@@ -523,7 +557,7 @@ struct ArticleReaderView: View {
         // subject line, and as a message above the link, for share extensions
         // like Proton Mail's that never ask for a subject (#87). An untitled
         // article sends neither rather than "Untitled".
-        if let url = model.article?.url, ArticleWebView.isWebURL(url) {
+        if let url = article?.url, ArticleWebView.isWebURL(url) {
             ShareLink(item: url, subject: shareTitle, message: shareTitle) {
                 Image(systemName: "square.and.arrow.up")
                     .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
@@ -551,7 +585,7 @@ struct ArticleReaderView: View {
     }
 
     private var shareTitle: Text? {
-        guard let title = model.article?.title, !title.isEmpty else { return nil }
+        guard let title = article?.title, !title.isEmpty else { return nil }
         return Text(verbatim: title)
     }
 
@@ -611,7 +645,7 @@ struct ArticleReaderView: View {
 
     // MARK: - Actions
 
-    private var isRead: Bool { model.article?.isRead ?? false }
+    private var isRead: Bool { article?.isRead ?? false }
 
     private func close() {
         guard !path.isEmpty else { return }
