@@ -105,7 +105,14 @@ nonisolated final class LayoutTests: XCTestCase {
     @MainActor
     func testRotatingKeepsTheReadingPosition() throws {
         #if os(iOS)
-        let app = UITest.launch(UITest.seeded)
+        // On an iPad the usual fixture is barely more than a screen even at
+        // the largest text, so the first swipe reaches the end with paragraph
+        // 1 still at the top (#121). Longer paragraphs give it the iPhone's
+        // shape. The iPhone keeps the usual body.
+        let app = UITest.launch(
+            UITest.seeded,
+            extra: UITest.isPad ? ["-PondscrollUITestLongParagraphs"] : []
+        )
         XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
         XCTAssertTrue(UITest.openFirstArticle(in: app), "The reader did not open")
         // Several screens per paragraph, so "where in the paragraph" carries
@@ -117,10 +124,20 @@ nonisolated final class LayoutTests: XCTestCase {
             UITest.element("reader.progress", in: app).waitForExistence(timeout: 10),
             "The article doesn't scroll"
         )
-        // Two slow swipes are about two thirds of the way in. Three reach
-        // the end of the fixture, where there is nothing to lose.
+        // Two slow swipes are about two thirds of the way in on an iPhone.
+        // Three reach the end of the fixture, where there is nothing to lose.
+        // On an iPad, two land within a few points of the end of paragraph 1
+        // in the long fixture, either side of it from run to run, so it
+        // swipes on until paragraph 1 has left the top (#121).
         for _ in 0..<2 { body.swipeUp(velocity: .slow) }
-        let before = try XCTUnwrap(settledTopLine(of: body, in: app), "No paragraph at the top of the reader")
+        var settled = settledTopLine(of: body, in: app)
+        var extraSwipes = 0
+        while settled?.paragraph == 1, extraSwipes < 3 {
+            body.swipeUp(velocity: .slow)
+            extraSwipes += 1
+            settled = settledTopLine(of: body, in: app)
+        }
+        let before = try XCTUnwrap(settled, "No paragraph at the top of the reader")
         XCTAssertGreaterThan(before.paragraph, 1, "Expected to be mid-article, was at the top")
 
         XCUIDevice.shared.orientation = .landscapeLeft

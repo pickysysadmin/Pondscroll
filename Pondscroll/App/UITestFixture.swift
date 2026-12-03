@@ -46,6 +46,20 @@ enum UITestFixture {
         ProcessInfo.processInfo.arguments.contains(argument)
     }
 
+    /// Passed with `argument`: every paragraph runs to several sentences, not
+    /// one (#121). An iPad's reader column is wide enough that the usual body
+    /// is barely more than a screen even at the largest text size, so it
+    /// reaches the end before it leaves the first paragraph. Opt-in, because
+    /// every other test that opens an article measures the usual body.
+    static let longParagraphsArgument = "-PondscrollUITestLongParagraphs"
+
+    /// Sentences per paragraph under `longParagraphsArgument`.
+    static let longParagraphSentences = 8
+
+    private static var sentencesPerParagraph: Int {
+        ProcessInfo.processInfo.arguments.contains(longParagraphsArgument) ? longParagraphSentences : 1
+    }
+
     // MARK: - Shape
 
     /// 10 days × 12 articles. Enough that the list scrolls on every device, that
@@ -218,9 +232,13 @@ enum UITestFixture {
     /// Long enough that the rendered body has a measurable height and the reader
     /// actually scrolls, short enough that 120 of them seed instantly.
     private static func body(at index: Int, feed: FixtureFeed) -> String {
+        let sentences = sentencesPerParagraph
         let paragraphs = (0..<6).map { paragraph in
-            "<p>Fixture paragraph \(paragraph + 1) of article \(index), from "
-            + "\(feed.title). \(filler[(index + paragraph) % filler.count])</p>"
+            let text = (0..<sentences)
+                .map { filler[(index + paragraph + $0) % filler.count] }
+                .joined(separator: " ")
+            return "<p>Fixture paragraph \(paragraph + 1) of article \(index), from "
+                + "\(feed.title). \(text)</p>"
         }
         // One article carries an image with hover text, the way xkcd's do, so
         // the reader's folded note under it can be tapped open (#119). The

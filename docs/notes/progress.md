@@ -3527,3 +3527,21 @@ added on top of one still landing. The offset cycled around the target every six
 (three of six logged simulator runs). Sampled every third frame at 60 fps, that looks like
 the A/B flicker in Eric's screen recording. It now scrolls to an absolute target computed
 from `offsetTop`, and every hold settles in two or three frames.
+
+*Follow-up 2026-12-03 (#121): the iPad simulator failure was the fixture, not the reader.*
+On the iPad Pro 11-inch (M5), the test stopped before rotating with "Expected to be
+mid-article, was at the top". The swipes did scroll: the first one took the progress meter
+to 100%. At the largest text, the iPad's 800-point column fits a fixture paragraph in three
+lines, so the whole article scrolls only 316 points, and paragraph 1 never leaves the top.
+The test came in with #104 and was only ever run on iPhones. Two changes:
+
+- `-PondscrollUITestLongParagraphs` makes each fixture paragraph eight sentences instead of
+  one, about 685 points each on that iPad. The test passes it on iPad only. The iPhone, and
+  every other test that opens an article, keeps the usual body.
+- Two slow swipes on the long fixture stop within about 15 points of the end of paragraph 1,
+  and they fell either side of it from run to run (one failure in a full LayoutTests run).
+  The test now swipes again, up to three more times, while paragraph 1 is still at the top.
+  The iPhone is already past it after two, so its path is unchanged.
+
+iPad, iOS 27.0: the rotation test passed 7 of 7 run alone, and LayoutTests twice in a row
+passed 18 of 18. iPhone 17: LayoutTests green.
