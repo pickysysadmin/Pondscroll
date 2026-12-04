@@ -22,7 +22,7 @@
 # nothing unread opens on an empty list.
 #
 # Shots land in docs/appstore/screenshots/<device>/ (or $SHOTS_DIR/<device>/),
-# with the server and username pixelated (see redact), at the sizes App Store
+# with the username pixelated (see redact), at the sizes App Store
 # Connect asks for: 6.9" iPhone (1320x2868) and 13" iPad (2064x2752, landscape
 # here). The simulators' status bars are set to 9:41 with a full battery.
 #
@@ -137,17 +137,15 @@ capture() {
   return 0
 }
 
-# Pixelates the server's host name (and so its URL) and the reviewer's
-# username wherever they appear. Both come from .env.local, so neither is
-# written down here. Apple doesn't need to see either in the listing.
+# Pixelates the reviewer's username wherever it appears. It comes from
+# .env.local, so it isn't written down here. Apple doesn't need to see it in
+# the listing. The server's host name is left alone: it's the project's own
+# domain and easy to guess, so hiding it bought nothing.
 redact() {
-  local host
-  host=$(python3 -I -c 'import sys, urllib.parse; print(urllib.parse.urlsplit(sys.argv[1]).hostname or "")' "$PONDSCROLL_TEST_URL")
-  [[ -n "$host" ]] || { print -u2 "can't get a host name from PONDSCROLL_TEST_URL"; return 1; }
   print "  redacting"
   swift scripts/redact-screenshots.swift \
-    --redact "$host" --redact "$PONDSCROLL_TEST_USER" "$@" |
-    sed -e "s/$host/<server>/g" -e "s/$PONDSCROLL_TEST_USER/<username>/g"
+    --redact "$PONDSCROLL_TEST_USER" "$@" |
+    sed -e "s/$PONDSCROLL_TEST_USER/<username>/g"
   return ${pipestatus[1]}
 }
 
