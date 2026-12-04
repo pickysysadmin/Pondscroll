@@ -522,13 +522,12 @@ struct ArticleListView: View {
 /// Pane 2's floating Liquid Glass bar: mark-all-as-read, the unread/all
 /// filter, search, and text options.
 ///
-/// **Its own view on purpose (#123).** Built inline, the bar was part of
+/// **Its own view on purpose.** Built inline, the bar was part of
 /// `ArticleListView.body`, so anything that body reads redrew the glass: the
 /// rows, the sidebar's feed snapshots (which change as each favicon lands
-/// during a sync), the sync time and the type scale. Several of those landing
-/// in one frame made SwiftUI log "glassEffect() tried to update multiple times
-/// per frame". As a separate view it reads only the unread count, the read
-/// filter and the two bindings, so nothing else reaches the glass.
+/// during a sync), the sync time and the type scale. As a separate view it
+/// reads only the unread count, the read filter and the two bindings. The
+/// glass warning in #123 had a different cause; see `GlassOnceInWindow`.
 ///
 /// Its inputs are bindings rather than closures for the same reason: SwiftUI
 /// can't compare closures, so a closure input would redraw it on every parent
@@ -613,7 +612,7 @@ private struct ArticleListBottomBar: View {
         }
         .font(.title3)
         .padding(.horizontal, Spacing.large)
-        .glassEffect(.regular, in: .capsule)
+        .modifier(GlassOnceInWindow())
         .padding(.horizontal, Spacing.large)
         .padding(.bottom, Spacing.small)
         // **No identifier on this container.** An accessibility identifier on a
@@ -706,3 +705,76 @@ private struct ArticleListBottomBar: View {
         .accessibilityIdentifier(identifier)
     }
 }
+
+/// The bar's Liquid Glass, added only once the bar is in a window (#123).
+///
+/// On an iPhone, Pane 2 is built behind Pane 1 at launch even though nothing
+/// shows it, and its view stays out of any window until the user opens a
+/// feed. Glass in that state takes every data change (the launch sync, a
+/// pull to refresh) without drawing. Then backgrounding the app redraws the
+/// whole hierarchy for the app switcher's snapshots, and the unshown glass
+/// logged "glassEffect() tried to update multiple times per frame". It
+/// happened once per launch, and never after the list had been on screen.
+///
+/// **Absent, not `Glass.identity`.** Identity glass logs the same warning, so
+/// the modifier itself has to be missing. `onAppear` and the view's geometry
+/// can't tell the cases apart either: both fire, and both match, for the
+/// unshown list. The probe's `didMoveToWindow` is the signal that differs.
+///
+/// Sticky: once in a window it keeps its glass, so pushing the reader and
+/// coming back doesn't rebuild the bar. iOS only, because the Mac never logs
+/// this and has no collapsed split view hiding the list.
+private struct GlassOnceInWindow: ViewModifier {
+
+    #if os(iOS)
+    @State private var hasBeenInWindow = false
+
+    func body(content: Content) -> some View {
+        let probed = content.background {
+            WindowProbe {
+                if !hasBeenInWindow { hasBeenInWindow = true }
+            }
+        }
+        if hasBeenInWindow {
+            probed.glassEffect(.regular, in: .capsule)
+        } else {
+            probed
+        }
+    }
+    #else
+    func body(content: Content) -> some View {
+        content.glassEffect(.regular, in: .capsule)
+    }
+    #endif
+}
+
+#if os(iOS)
+/// An empty `UIView` that reports when it first enters a window.
+private struct WindowProbe: UIViewRepresentable {
+
+    let onEnterWindow: () -> Void
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.onEnterWindow = onEnterWindow
+        // Never in the way of a tap or VoiceOver; it only watches.
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: ProbeView, context: Context) {
+        view.onEnterWindow = onEnterWindow
+    }
+
+    final class ProbeView: UIView {
+        var onEnterWindow: (() -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            onEnterWindow?()
+        }
+    }
+}
+#endif

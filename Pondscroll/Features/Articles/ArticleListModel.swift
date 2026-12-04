@@ -198,10 +198,8 @@ final class ArticleListModel {
             // Each output is written only when it moved. An `@Observable`
             // setter notifies on every assignment, equal value or not, and the
             // list reloads far more often than its contents change: on every
-            // foreground, every sync and every reader pop. Each of those used
-            // to invalidate everything reading these, the Liquid Glass bottom
-            // bar included, and two loads landing in one frame were enough for
-            // "glassEffect() tried to update multiple times per frame" (#123).
+            // foreground, every sync and every reader pop, and each of those
+            // used to redraw everything reading these even when nothing moved.
             assignIfChanged(\.matchCount, results.count)
             assignIfChanged(\.scopeUnreadCount, unread)
             assignIfChanged(
