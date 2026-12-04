@@ -265,6 +265,15 @@ struct RootView: View {
             environment.readingSession.setOpenArticleID(nil)
             return
         }
+        // Issue #124. Hidden here, ahead of the push, rather than left to
+        // `onChange(of: path)`. Pane 2 pushes this id from its own `onChange`,
+        // and the visibility change that handler then makes lands in the same
+        // frame as the push — the split view's navigation is updated twice and
+        // the Mac logs "NavigationRequestObserver tried to update multiple times
+        // per frame". Already `.detailOnly` by then, the handler's write is no
+        // change at all. A tap doesn't need this: it pushes outside any
+        // `onChange`, so the two updates fall in different frames.
+        columnVisibility = .detailOnly
         pendingArticleID = id
     }
 }
