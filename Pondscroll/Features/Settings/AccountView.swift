@@ -144,7 +144,14 @@ struct AccountView: View {
         }
         .interactiveDismissDisabled(environment.needsAccount)
         #if os(macOS)
-        .frame(minWidth: 460, minHeight: 420)
+        // Issue #124. A fixed size, not a minimum. With only a minimum the
+        // sheet's window follows its content, and removing the account changes
+        // that content (the Quit button, the emptied fields) while the sheet
+        // is being laid out; SwiftUI then resizes the window from inside its
+        // own layout pass, which AppKit logs as "It's not legal to call
+        // -layoutSubtreeIfNeeded on a view which is already being laid out."
+        // The form scrolls, so nothing is cut off.
+        .frame(width: 460, height: 420)
         #endif
         .onAppear(perform: prefill)
         // Nothing announces a Keychain item arriving from iCloud, so while this
