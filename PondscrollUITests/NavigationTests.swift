@@ -307,13 +307,10 @@ nonisolated final class NavigationTests: XCTestCase {
 
     /// A left-edge swipe out of the reader brings Pane 1 back, the same as the X.
     ///
-    /// The swipe takes a different route to the reveal: UIKit's split view is
-    /// asked directly once the pop finishes, rather than through
-    /// `columnVisibility` (#125), so it needs its own coverage — including
-    /// that the next article still hides Pane 1, with SwiftUI's
-    /// `columnVisibility` and UIKit's column back in step. iPad only. A
-    /// collapsed split view has no Pane 1 to reveal, and macOS has no edge
-    /// swipe.
+    /// The swipe takes a different route to the reveal: it's started from the
+    /// pop gesture's commit rather than from `path` (#125), so it needs its own
+    /// coverage. iPad only. A collapsed split view has no Pane 1 to reveal, and
+    /// macOS has no edge swipe.
     @MainActor
     func testSwipingOutOfTheReaderBringsTheSidebarBack() throws {
         try XCTSkipIf(UITest.isCompact, "A collapsed split view shows one pane at a time anyway")
@@ -368,6 +365,8 @@ nonisolated final class NavigationTests: XCTestCase {
             "Pane 1 did not come back after the swipe"
         )
 
+        // The swipe sets `columnVisibility` from its own hook; opening the
+        // next article must still move it back to `.detailOnly`.
         UITest.articleRows(in: app).element(boundBy: 1).tapOrClick()
         XCTAssertTrue(
             UITest.element("reader.body", in: app).waitForExistence(timeout: 10),
