@@ -34,6 +34,11 @@ struct RootView: View {
     /// cost is that no sidebar row is highlighted until the first tap.
     @State private var selection: ArticleQuery.Scope?
     @State private var columnVisibility = NavigationSplitViewVisibility.all
+    /// Set when a left-edge swipe out of the reader commits, so the
+    /// `onChange(of: path)` reveal stands aside for the one close it causes:
+    /// `InteractivePopGestureEnabler` animates Pane 1 back itself, and this
+    /// reveal would land first and put it back in a single frame (#125).
+    @State private var swipeRevealsSidebar = false
     /// Pane 1 is the root of the collapsed stack. Belt and braces alongside the
     /// nil launch selection — this alone was not enough.
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
@@ -108,18 +113,11 @@ struct RootView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
-        // A left-edge swipe only reaches `path` once the pop has settled,
-        // so the `onChange(of: path)` reveal below — delayed on top of
-        // that — brought Pane 1 in after everything else had stopped
-        // (#125). Starting it when the finger lifts lets it slide in while
-        // Pane 2 finishes settling. No delay: the #41 jump came from the X,
-        // where the pop and the reveal started on the same frame.
-        //
         // Set here, on the split view, and not on the detail `NavigationStack`:
         // from there it never reached the pushed reader (nil in the
         // representable's `context.environment`, iPad simulator, iOS 27.2).
         .environment(\.interactivePopWillComplete, InteractivePopAction {
-            withAnimation(.smooth(duration: 0.3)) { columnVisibility = .all }
+            swipeRevealsSidebar = true
         })
         // Choosing a different feed or category while an article is open would
         // otherwise leave the reader on screen showing something from the old
@@ -153,8 +151,15 @@ struct RootView: View {
             // arrived in a single jump partway through the pop. Waiting for the
             // pop to settle leaves one animation on screen at a time. Opening
             // needs no delay: nothing else is moving when the reader appears.
-            withAnimation(.smooth(duration: 0.3).delay(path.isEmpty ? 0.25 : 0)) {
-                columnVisibility = path.isEmpty ? .all : .detailOnly
+            //
+            // A swipe out of the reader is the exception: see
+            // `swipeRevealsSidebar`.
+            if path.isEmpty, swipeRevealsSidebar {
+                swipeRevealsSidebar = false
+            } else {
+                withAnimation(.smooth(duration: 0.3).delay(path.isEmpty ? 0.25 : 0)) {
+                    columnVisibility = path.isEmpty ? .all : .detailOnly
+                }
             }
             // Written from `path` for the same reason the column visibility is:
             // every route into and out of the reader moves it, swipe-back and a
