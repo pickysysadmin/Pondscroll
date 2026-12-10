@@ -36,7 +36,6 @@ struct ArticleListView: View {
     @Binding var pendingArticleID: String?
 
     @State private var isSearching = false
-    @State private var isConfirmingMarkAll = false
     @FocusState private var isSearchFocused: Bool
 
     /// Dynamic Type's multiplier, as a number this view can do arithmetic with.
@@ -115,22 +114,7 @@ struct ArticleListView: View {
             // See `ArticleListBottomBar`.
             ArticleListBottomBar(
                 isSearching: $isSearching,
-                isConfirmingMarkAll: $isConfirmingMarkAll
-            )
-        }
-        .confirmationDialog(
-            "Mark all as read?",
-            isPresented: $isConfirmingMarkAll,
-            titleVisibility: .visible
-        ) {
-            Button("Mark \(model.scopeUnreadCount) as Read", role: .destructive) {
-                Task { await markAllRead() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(
-                "Every unread article in \(title) is marked read, here and on the server. "
-                + "The search field doesn't narrow this."
+                title: title
             )
         }
         .task(id: scope) {
@@ -506,11 +490,6 @@ struct ArticleListView: View {
         await environment.sidebar.load()
     }
 
-    private func markAllRead() async {
-        await model.markAllRead()
-        await environment.sidebar.load()
-    }
-
     private func reload() async {
         await model.load()
         await environment.sidebar.load()
@@ -526,7 +505,8 @@ struct ArticleListView: View {
 /// `ArticleListView.body`, so anything that body reads redrew the glass: the
 /// rows, the sidebar's feed snapshots (which change as each favicon lands
 /// during a sync), the sync time and the type scale. As a separate view it
-/// reads only the unread count, the read filter and the two bindings. The
+/// reads only the unread count, the read filter, the search binding and
+/// the scope's title, which the mark-all confirmation names. The
 /// glass warning in #123 had a different cause; see `GlassOnceInWindow`.
 ///
 /// Its inputs are bindings rather than closures for the same reason: SwiftUI
@@ -537,8 +517,10 @@ private struct ArticleListBottomBar: View {
     @Environment(AppEnvironment.self) private var environment
 
     @Binding var isSearching: Bool
-    @Binding var isConfirmingMarkAll: Bool
+    /// The scope's name, for the mark-all confirmation's message.
+    let title: String
 
+    @State private var isConfirmingMarkAll = false
     @State private var isShowingTypography = false
 
     private var model: ArticleListModel { environment.articleList }
@@ -561,6 +543,27 @@ private struct ArticleListBottomBar: View {
             )
             .accessibilityLabel("Mark all as read")
             .accessibilityIdentifier("articles.bar.markAllRead")
+            // On the button, not the list (#126). A dialog's popover points at
+            // the view it's attached to, and on the list it floated near the
+            // top of the screen. Here it pops up just above the bar with its
+            // arrow on the button. The Mac centres it over the window wherever
+            // it's attached.
+            .confirmationDialog(
+                "Mark all as read?",
+                isPresented: $isConfirmingMarkAll,
+                titleVisibility: .visible
+            ) {
+                Button("Mark \(model.scopeUnreadCount) as Read", role: .destructive) {
+                    Task { await markAllRead() }
+                }
+                .accessibilityIdentifier("articles.markAllRead.confirm")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    "Every unread article in \(title) is marked read, here and on the server. "
+                    + "The search field doesn't narrow this."
+                )
+            }
 
             Spacer(minLength: 0)
 
@@ -620,6 +623,12 @@ private struct ArticleListBottomBar: View {
         // descendant — all three bar buttons came back as `articles.bar` and
         // none of them could be addressed. That's the opposite direction from
         // Chunk 4's finding, where a `List` row absorbed a child's identifier.
+    }
+
+    private func markAllRead() async {
+        await model.markAllRead()
+        // Pane 1's counts come from the same cache and have just changed.
+        await environment.sidebar.load()
     }
 
     // MARK: - Typography controls

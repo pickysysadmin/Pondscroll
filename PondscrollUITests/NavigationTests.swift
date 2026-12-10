@@ -625,6 +625,46 @@ nonisolated final class NavigationTests: XCTestCase {
         XCTAssertEqual(UITest.articleRows(in: app).count, 0, "An empty category is showing rows")
     }
 
+    /// Mark-all-as-read asks first, and the question comes up over the bar's
+    /// button rather than near the top of the screen (#126).
+    ///
+    /// Confirming it then marks the scope read, which disables the button.
+    /// On the Mac the confirmation is centred over the window wherever it's
+    /// attached, so the position check is skipped there; the screenshot is
+    /// kept on every platform.
+    @MainActor
+    func testMarkAllConfirmationSitsByTheBarButton() {
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+
+        let markAll = UITest.element("articles.bar.markAllRead", in: app)
+        XCTAssertTrue(markAll.waitForExistence(timeout: 10), "Pane 2's bar is missing")
+        XCTAssertTrue(markAll.isEnabled, "The seeded scope should have something unread")
+        markAll.tapOrClick()
+
+        // The popover reports the identifier on the button and on its label,
+        // so the query needs `firstMatch` to resolve a frame.
+        let confirm = UITest.element("articles.markAllRead.confirm", in: app).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Mark all as read should ask first")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "mark-all-confirmation"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        #if !os(macOS)
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(
+            confirm.frame.midY, window.midY,
+            "The confirmation should sit by the bottom bar's button, not near the top"
+        )
+        #endif
+
+        confirm.tapOrClick()
+        let disabled = NSPredicate(format: "isEnabled == false")
+        expectation(for: disabled, evaluatedWith: markAll)
+        waitForExpectations(timeout: 10)
+    }
+
     /// The reader's controls stay put while the article scrolls under them.
     ///
     /// This is the half of the header change that a UI test can still reach. The
