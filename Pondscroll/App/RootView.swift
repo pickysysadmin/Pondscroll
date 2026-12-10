@@ -108,6 +108,19 @@ struct RootView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        // A left-edge swipe only reaches `path` once the pop has settled,
+        // so the `onChange(of: path)` reveal below — delayed on top of
+        // that — brought Pane 1 in after everything else had stopped
+        // (#125). Starting it when the finger lifts lets it slide in while
+        // Pane 2 finishes settling. No delay: the #41 jump came from the X,
+        // where the pop and the reveal started on the same frame.
+        //
+        // Set here, on the split view, and not on the detail `NavigationStack`:
+        // from there it never reached the pushed reader (nil in the
+        // representable's `context.environment`, iPad simulator, iOS 27.2).
+        .environment(\.interactivePopWillComplete, InteractivePopAction {
+            withAnimation(.smooth(duration: 0.3)) { columnVisibility = .all }
+        })
         // Choosing a different feed or category while an article is open would
         // otherwise leave the reader on screen showing something from the old
         // scope.

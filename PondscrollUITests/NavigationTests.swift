@@ -305,6 +305,68 @@ nonisolated final class NavigationTests: XCTestCase {
         )
     }
 
+    /// A left-edge swipe out of the reader brings Pane 1 back, the same as the X.
+    ///
+    /// The swipe takes a different route to the reveal: it's started from the
+    /// pop gesture's commit rather than from `path` (#125), so it needs its own
+    /// coverage. iPad only. A collapsed split view has no Pane 1 to reveal, and
+    /// macOS has no edge swipe.
+    @MainActor
+    func testSwipingOutOfTheReaderBringsTheSidebarBack() throws {
+        try XCTSkipIf(UITest.isCompact, "A collapsed split view shows one pane at a time anyway")
+        #if os(macOS)
+        throw XCTSkip("macOS has no left-edge swipe")
+        #else
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.waitForSeededRows(in: app), "The fixture seeded no rows")
+
+        let sidebar = UITest.element("sidebar.root", in: app)
+        UITest.articleRows(in: app).element(boundBy: 0).tapOrClick()
+        XCTAssertTrue(
+            UITest.element("reader.body", in: app).waitForExistence(timeout: 10),
+            "The reader did not open"
+        )
+        XCTAssertTrue(
+            waitForSidebar(sidebar, toExist: false),
+            "Pane 1 is still on screen with an article open"
+        )
+
+        let window = app.windows.firstMatch
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0.002, dy: 0.5))
+
+        // A short, slow swipe that is let go of snaps back. The reveal hangs
+        // off the swipe committing, so a cancelled one must not bring Pane 1
+        // out over an article that is still open.
+        edge.press(
+            forDuration: 0.05,
+            thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.5
+        )
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(
+            UITest.element("reader.body", in: app).exists,
+            "A cancelled swipe closed the reader"
+        )
+        XCTAssertFalse(sidebar.exists, "A cancelled swipe brought Pane 1 back")
+
+        edge
+            .press(
+                forDuration: 0.05,
+                thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            )
+        XCTAssertTrue(
+            UITest.element("articles.root", in: app).waitForExistence(timeout: 10),
+            "The swipe did not return to Pane 2"
+        )
+        XCTAssertTrue(
+            waitForSidebar(sidebar, toExist: true),
+            "Pane 1 did not come back after the swipe"
+        )
+        #endif
+    }
+
     /// Polls the sidebar's existence, since `waitForExistence` only waits one
     /// way and this test needs both.
     @MainActor
