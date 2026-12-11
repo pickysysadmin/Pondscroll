@@ -3557,3 +3557,25 @@ The test came in with #104 and was only ever run on iPhones. Two changes:
 
 iPad, iOS 27.0: the rotation test passed 7 of 7 run alone, and LayoutTests twice in a row
 passed 18 of 18. iPhone 17: LayoutTests green.
+
+## 1.0.2 uploaded for iOS and Mac (2026-12-10)
+
+1.0.2 build 3 brings iOS and Mac back into step (iOS skips 1.0.1). It holds every
+issue on the `1.0.2` milestone; #116 tracks the release and its draft release notes.
+The last two in were #125 (iPad: Pane 1 comes straight back after a swipe out of the
+reader) and #126 (the mark-all confirmation hangs off its bottom-bar button).
+
+**Tests at `6417a5d`:** `scripts/run-tests.sh all both`, then `scripts/run-tests.sh all
+mac`, one device at a time, with no failures. iPhone 17: 872 unit, 42 UI passed, 4
+skipped. iPad Pro 11-inch (M5): 872 unit, 45 UI passed, 1 skipped. Mac: 871 unit, 37 UI
+passed, 9 skipped (the iPhone and iPad only tests). The new
+`NavigationTests.testMarkAllConfirmationSitsByTheBarButton` ran on all three; the Mac
+shows the confirmation as its centred alert, as Pondping's does.
+
+**Uploaded:** iOS and macOS build 3 from `6417a5d`, the same way as 1.0 and 1.0.1:
+Release `xcodebuild archive` to
+`~/Library/Developer/Xcode/Archives/2026-12-10/Pondscroll-{iOS,macOS}-1.0.2-3.xcarchive`,
+then `-exportArchive` (app-store-connect, upload, team `8WB2PKB5YF`, automatic signing,
+symbols). The reviewer account was reset first (193 items, all unread). Build 3 is now
+used up, so `CURRENT_PROJECT_VERSION` is 4. Eric fills in App Store Connect and submits
+both for review.
