@@ -47,6 +47,8 @@ PONDSCROLL_TEST_PASSWORD=api-password
 `.env.local` is ignored by git. Use the account's FreshRSS API password, not its
 login password.
 
+If this app saved you some time, you can [buy me a coffee](https://buymeacoffee.com/pickysysadmin).
+
 ## Contributing, security and license
 
 - Bug reports, ideas and pull requests are welcome. Please read
