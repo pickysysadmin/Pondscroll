@@ -47,8 +47,6 @@ PONDSCROLL_TEST_PASSWORD=api-password
 `.env.local` is ignored by git. Use the account's FreshRSS API password, not its
 login password.
 
-If this app was useful, you can [buy me a coffee](https://buymeacoffee.com/pickysysadmin).
-
 ## Contributing, security and license
 
 - Bug reports, ideas and pull requests are welcome. Please read
@@ -60,3 +58,5 @@ If this app was useful, you can [buy me a coffee](https://buymeacoffee.com/picky
 
 Pondscroll bundles [Readability.js](https://github.com/mozilla/readability) (Apache
 License 2.0). The license doesn't cover the Pondscroll name, logo or app icons.
+
+If this app was useful, you can [buy me a coffee](https://buymeacoffee.com/pickysysadmin).
