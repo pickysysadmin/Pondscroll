@@ -3579,3 +3579,27 @@ then `-exportArchive` (app-store-connect, upload, team `8WB2PKB5YF`, automatic s
 symbols). The reviewer account was reset first (193 items, all unread). Build 3 is now
 used up, so `CURRENT_PROJECT_VERSION` is 4. Eric fills in App Store Connect and submits
 both for review.
+
+## FreshRSS 1.31.1 assessed, no changes needed (#127, 2026-12-25)
+
+Compared `greader.php`, `Entry.php`, `Feed.php` and `f.php` between 1.31.0 and 1.31.1, and
+`greader.php` between 1.30.0 and 1.31.0, against what the app calls. No code changed.
+
+- **Paging fix (FreshRSS #9727) helps us.** Older servers could skip an unread article at a
+  page boundary. The details are in `02-PondscrollSyncBehaviour.md` §2.
+- **`stream/items/ids` is now streamed**, with a JSON content type. Paging the dev account by
+  10 returned the same 241 ids, in the same order, as one request.
+- **`it`/`xt` fixes** only change starred queries, which we don't send.
+- **`srcset`** is already on the sanitizer's allow-list. **Enclosure thumbnails** lost their
+  `title`, but `DuplicateImagePruner` goes by class names, which are the same.
+- **1.31.0's breaking login change** is the web login only. `ClientLogin` still works.
+- **The new plain-text feed kind** sends its diff as a `<pre>` block with ➕ and ➖ sections.
+  The sanitizer keeps `<pre>` and the reader scrolls it sideways. Checked by reading the code,
+  not with a real feed of that kind.
+
+**Tests:** the dev server already runs 1.31.1 (its streamed ids layout is new in that release).
+`SIM_OS=27.3 scripts/run-tests.sh unit` on iPhone 17: 872 passed, including the 9 live tests.
+The account was unchanged afterwards. UI, iPad and Mac tests were not run, as no code changed.
+
+`SIM_OS` was needed because this Mac no longer has any iOS 27.0 simulator devices, though the
+27.0 runtime is still installed. The script's default of 27.0 fails until they are recreated.

@@ -102,6 +102,20 @@ be trusted on the strength of its status alone**. The id-diff absorbs this by de
 pull's reconciliation sees the server's actual state and re-applies the difference. That is a
 standing argument against ever "optimising" reconciliation into trusting the push.
 
+### Before 1.31.1, paging ids could skip an article
+
+A continuation is the last id of the previous page, and FreshRSS fetches from that id
+inclusive, then drops the first row as already sent. Up to 1.31.0 it dropped that row without
+checking it. If the boundary article had been read in the meantime, on another device say, it
+was no longer in the `xt=read` stream, so the row dropped was the next unread article instead.
+1.31.1 only drops the row when its id matches the continuation (FreshRSS #9727). This comes from
+reading `greader.php` in both versions; it was not reproduced.
+
+Only an account with more than one page of unread (1000) can hit it. The skipped id looks read
+by absence, so the article is marked read locally, and the next complete pull puts it back
+through unread-by-presence. That is one more reason rule 5 in §3 reconciles both ways. There is
+no client workaround, and none is needed.
+
 ### Units and shapes that bite
 
 - **`mark-all-as-read` takes `ts` in nanoseconds**, while `newestItemTimestampUsec` elsewhere in
