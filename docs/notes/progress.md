@@ -3631,3 +3631,29 @@ suite and no unit tests.
 **Tests:** the bare command on iPhone 17, iOS 27.3: 872 unit passed. To check `ONLY`, one
 LaunchTests case passed, two unit suites passed (16 tests), and the iPad rotation test on iPhone
 failed as "NOTHING RAN", as intended. No other UI tests ran, as no app code changed.
+
+## The sidebar's focused selection is readable (#129, 2026-12-25)
+
+On the iPad and the Mac, the unread count and a category's chevron stayed grey on the focused
+row's blue. The fix is Pondping's (eric/Pondping#143), whose `docs/notes/89-sidebar-selection.md`
+has the measurements.
+
+- **The fill changed as well as the text.** White on the system's blue is only 2.6:1 to 4.0:1 in
+  three of the four cases. `Palette.focusedSelection` is a darker blue on the iPad, set with the
+  list's `.tint`. The Mac ignores a tint there, so `focusedSelectionBackground()` draws
+  `selectedContentBackgroundColor` behind each row.
+- **`SidebarRowStyle` wraps the title, count and chevron.** It changes them only on the focused
+  selection, so the grey selection keeps its colours. New text or icons in a row need it too.
+- **No `.tint(.blue)` was needed.** Nothing else in the list uses the default blue: the header,
+  banner and empty row set their own colours. The feed's fallback icon has its own tile, so it
+  keeps its grey.
+- **Two test classes, both named `SidebarSelectionTests`.** The unit one draws the real sidebar on
+  the Mac with nobody at the machine. The UI one measures pixels on the iPad and skips on iPhone.
+  Both cover Unread, a category and a feed, in light and dark, and both failed with the sidebar's
+  changes undone.
+
+**Tests:** unit tests, 874 passed on the Mac and on iPhone 17. UI: `SidebarSelectionTests` on the
+iPad, 2 passed. No other UI tests ran, as only colours changed. The Mac UI tests were not run:
+they need Eric at the machine.
+
+**Still to do:** retake the iPad and Mac store screenshots that show the sidebar.

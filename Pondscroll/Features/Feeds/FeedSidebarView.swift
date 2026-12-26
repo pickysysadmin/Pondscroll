@@ -47,6 +47,13 @@ struct FeedSidebarView: View {
             feedsSection
         }
         .listStyle(.sidebar)
+        #if os(iOS)
+        // The focused selection's fill (#129). It reaches everything in the
+        // list, so a control added here that uses the default blue needs
+        // `.tint(.blue)` back. The Mac ignores a tint here and has
+        // `focusedSelectionBackground()` on each row instead.
+        .tint(Palette.focusedSelection)
+        #endif
         // No custom list background on purpose. The system sidebar material
         // *is* Liquid Glass on iOS 26 and macOS 26; painting over it with
         // `Palette.sidebarBackground` would opt the chrome out of it.
@@ -250,6 +257,7 @@ struct FeedSidebarView: View {
                 count: model.totalUnread,
                 identifier: "sidebar.row.all"
             )
+            .focusedSelectionBackground()
             .tag(ArticleQuery.Scope.all)
         }
     }
@@ -317,7 +325,7 @@ struct FeedSidebarView: View {
                 Image(systemName: "chevron.right")
                     .rotationEffect(.degrees(category.isCollapsed ? 0 : 90))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Palette.secondaryText)
+                    .foregroundStyle(SidebarRowStyle(color: Palette.secondaryText))
                     .frame(width: Metrics.faviconSize, height: Metrics.faviconSize)
                     .contentShape(.rect)
             }
@@ -337,6 +345,7 @@ struct FeedSidebarView: View {
         // chevron button entirely — the row took the button's label and the
         // button became unreachable to VoiceOver and to XCUITest alike.
         .accessibilityElement(children: .contain)
+        .focusedSelectionBackground()
         .tag(ArticleQuery.Scope.category(category.id))
     }
 
@@ -352,6 +361,7 @@ struct FeedSidebarView: View {
         }
         .padding(.leading, indented ? Spacing.section : 0)
         .accessibilityElement(children: .contain)
+        .focusedSelectionBackground()
         .tag(ArticleQuery.Scope.feed(feed.id))
     }
 
@@ -371,7 +381,7 @@ struct FeedSidebarView: View {
         HStack(spacing: Spacing.small) {
             Text(title)
                 .font(font)
-                .foregroundStyle(Palette.primaryText)
+                .foregroundStyle(SidebarRowStyle(color: Palette.primaryText))
                 .lineLimit(1)
                 // Without this the title yields width to the spacer and
                 // truncates while there's still room beside the count.
@@ -392,7 +402,7 @@ struct FeedSidebarView: View {
         if count > 0 {
             Text(count.formatted())
                 .font(Typography.unreadCount)
-                .foregroundStyle(Palette.secondaryText)
+                .foregroundStyle(SidebarRowStyle(color: Palette.secondaryText))
                 .monospacedDigit()
                 // Never truncates. A narrow sidebar was rendering "20" as "…",
                 // which is worse than a shortened feed name — the count is the
@@ -401,6 +411,32 @@ struct FeedSidebarView: View {
         }
     }
 }
+
+private extension View {
+    /// Draws `Palette.focusedSelection` over the Mac's own fill for the focused
+    /// row (#129), which is the bare accent color. On iOS the list's tint sets it.
+    func focusedSelectionBackground() -> some View {
+        #if os(macOS)
+        listRowBackground(FocusedSelectionBackground())
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+/// The shape and inset of the system's selection, measured on macOS 27. Clear
+/// unless the row is the focused selection, so the grey one shows through.
+private struct FocusedSelectionBackground: View {
+    @Environment(\.backgroundProminence) private var backgroundProminence
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 8)
+            .fill(backgroundProminence == .increased ? Palette.focusedSelection : .clear)
+            .padding(.horizontal, 10)
+    }
+}
+#endif
 
 /// The line beneath the server host.
 ///
