@@ -3656,4 +3656,10 @@ has the measurements.
 iPad, 2 passed. No other UI tests ran, as only colours changed. The Mac UI tests were not run:
 they need Eric at the machine.
 
-**Still to do:** retake the iPad and Mac store screenshots that show the sidebar.
+**Screenshots:** after 1.0.2 was approved, the iPad's `01-feeds-and-articles` and `05-settings` were
+retaken, and `search-app-light.png` rebuilt from the first. The other iPad shots don't show the
+sidebar and were left as they were: the retake opened on a Christmas photo.
+
+**Still to do:** the Mac screenshots. `store-screenshots.sh mac` wipes the Mac app's data, and its
+check for whose account that is can't be trusted from a terminal without access to other apps'
+data: macOS blocks the read, and the script takes that as "nobody is signed in".
