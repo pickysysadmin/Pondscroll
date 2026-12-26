@@ -15,8 +15,9 @@ the App Store. The website is a separate repo, `Pondscroll-Website`.
 - **Issues** are on Forgejo at `git.pickysysadmin.ca`, which is also the git remote. It
   isn't GitHub, so `gh` doesn't work here. Use the `gt` CLI (see the global `gt` skill).
   For example, `gt issue view <n> --comments` and `gt issue list --state all`. Run `gt`
-  writes in a call of their own, not chained with `git`. Releases are tracked in an issue
-  each, for example #116 for 1.0.2.
+  writes in a call of their own, not chained with `git`. Each release has a milestone
+  named for its version, for example `1.0.3`, which holds its issues. From 1.0.3 on there
+  is no separate tracking issue (1.0.2 used #116).
 - **GitHub** (`github.com/pickysysadmin/Pondscroll`) is a public mirror. Public bug reports
   and pull requests arrive there. Accepted changes are merged here and pushed back.
 - **Pondping** (`~/Documents/Gitrepos/Pondping`) started from this repo's layout, design
