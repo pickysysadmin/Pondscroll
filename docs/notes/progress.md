@@ -3611,3 +3611,23 @@ runs on the minimum version.
 `scripts/run-tests.sh all both` on iOS 27.3: iPhone 17, 872 unit and 42 UI passed, 4 skipped.
 iPad Pro 11-inch (M5), 872 unit and 45 UI passed, 1 skipped. No failures. The screenshot script
 was only checked for syntax and the version it picks, not run.
+
+## Unit tests by default, UI tests only when needed (#128, 2026-12-25)
+
+The old rule in `CLAUDE.md` was "unit tests, plus UI tests where relevant", which left
+"relevant" undefined. The command beside it, a bare `scripts/run-tests.sh`, ran the whole UI
+suite and no unit tests.
+
+- **`run-tests.sh` defaults to `unit`.** UI tests need `ui` or `all`. `bench-tests.sh` passes
+  its target explicitly, so it still measures the UI suite.
+- **`ONLY=` runs chosen classes** (`ONLY=LayoutTests scripts/run-tests.sh ui ipad`), so checking
+  one screen no longer costs a full suite. An unknown class is refused before anything boots.
+- **A run where nothing passed or failed now fails.** An iPad-only test picked on the iPhone
+  skips, and used to report green without running.
+- **`CLAUDE.md` says which tests to run**, under "Which tests to run". The full sweep is for
+  releases, or when Eric asks. The cost: a UI regression from a change that looks unrelated may
+  not show until that sweep.
+
+**Tests:** the bare command on iPhone 17, iOS 27.3: 872 unit passed. To check `ONLY`, one
+LaunchTests case passed, two unit suites passed (16 tests), and the iPad rotation test on iPhone
+failed as "NOTHING RAN", as intended. No other UI tests ran, as no app code changed.

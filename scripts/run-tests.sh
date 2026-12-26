@@ -34,18 +34,28 @@
 # the iPad by forgetting a second command.
 #
 # Usage:
-#   scripts/run-tests.sh                 # UI tests, iPhone
+#   scripts/run-tests.sh                 # unit tests, iPhone simulator
+#   scripts/run-tests.sh ui              # UI tests, iPhone
 #   scripts/run-tests.sh ui ipad         # UI tests, iPad
 #   scripts/run-tests.sh ui both         # UI tests, iPhone then iPad
-#   scripts/run-tests.sh unit            # unit tests, iPhone simulator
 #   scripts/run-tests.sh unit mac        # unit tests, macOS
 #   scripts/run-tests.sh fast mac        # unit tests minus the slow suites
 #   scripts/run-tests.sh all             # unit then UI, iPhone
 #   scripts/run-tests.sh all both        # the full pre-release sweep
+#   ONLY=LayoutTests scripts/run-tests.sh ui ipad   # just these classes
 #   REPEAT=5 scripts/run-tests.sh ui     # repeat, keeping every bundle
 #   WORKERS=1 scripts/run-tests.sh ui    # UI tests with no simulator clone
 #   GENTLE=1 scripts/run-tests.sh ui     # slower and cooler: see below
-#   SIM_OS=27.2 scripts/run-tests.sh    # not the newest iOS with simulators
+#   SIM_OS=27.2 scripts/run-tests.sh     # not the newest iOS with simulators
+#
+# The default is the unit tests, and UI tests have to be asked for by name. The
+# default used to be `ui`, so the plain command ran the slow, hot suite on every
+# change and no unit tests at all (#128). CLAUDE.md says when UI tests are due.
+#
+# ONLY takes one or more classes, separated by spaces or commas, and works with
+# `ui` and `unit`. A UI test can also be given as Class/testMethod. A name that isn't in the target is
+# refused, and a run where nothing passed or failed counts as a failure:
+# xcodebuild can report success without having run a single test.
 #
 # One simulator up at a time. On 2026-11-08 back-to-back runs with two
 # simulators booted (and xcodebuild cloning each) overheated the machine and
@@ -84,10 +94,11 @@
 set -u
 cd "$(dirname "$0")/.."
 
-TARGETS="${1:-ui}"
+TARGETS="${1:-unit}"
 DEVICES="${2:-iphone}"
 REPEAT="${REPEAT:-1}"
 WORKERS="${WORKERS:-2}"
+ONLY="${ONLY:-}"
 GENTLE="${GENTLE:-0}"
 [[ "$GENTLE" == "1" ]] && WORKERS=1
 
@@ -245,6 +256,9 @@ print("  total {} | passed {} | failed {} | skipped {}".format(
 for f in d.get("testFailures", []):
     print("  FAILED  {}\n          {}".format(
         f.get("testName"), (f.get("failureText") or "").strip()))
+if not (d.get("passedTests") or d.get("failedTests")):
+    print("  NOTHING RAN: every selected test was skipped, or none matched")
+    raise SystemExit(1)
 '
 }
 
@@ -275,21 +289,44 @@ run_one() { # target, parallel(yes/no), label, [skip-slow]
     fi
   fi
 
-  print "\n=== $target on $DEVICE  ->  $bundle"
+  local selection=()
+  local name
+  for name in ${=ONLY//,/ }; do selection+=(-only-testing:"$target/$name"); done
+  (( ${#selection} )) || selection=(-only-testing:"$target")
+
+  print "\n=== $target${ONLY:+ ($ONLY)} on $DEVICE  ->  $bundle"
   "${wrapper[@]}" xcodebuild test -scheme Pondscroll -destination "$DESTINATION" \
-    -only-testing:"$target" "${flags[@]}" \
+    "${selection[@]}" "${flags[@]}" \
     -resultBundlePath "$bundle" > "$RESULTS/${label}.log" 2>&1
   # `rc`, not `status` — zsh makes `status` a read-only alias for `$?`.
   local rc=$?
-  report "$bundle"
+  local reported=0
+  report "$bundle" || reported=1
   [[ $rc -ne 0 ]] && print "  xcodebuild exited $rc — full log: $RESULTS/${label}.log"
+  # Kept apart from `rc` so the line above only ever blames xcodebuild for its
+  # own exit code.
+  [[ $rc -eq 0 ]] && rc=$reported
   return $rc
 }
 
 case "$TARGETS" in
   ui|unit|fast|all) ;;
-  *) print -u2 "unknown target '$TARGETS' (want: ui, unit, fast, all)"; exit 2 ;;
+  *) print -u2 "unknown target '$TARGETS' (want: unit, ui, fast, all)"; exit 2 ;;
 esac
+
+# Checked before anything boots, so a typo costs a second and not a build.
+if [[ -n "$ONLY" ]]; then
+  case "$TARGETS" in
+    ui)   only_dir=PondscrollUITests ;;
+    unit) only_dir=PondscrollTests ;;
+    *) print -u2 "ONLY works with 'ui' or 'unit', not '$TARGETS'"; exit 2 ;;
+  esac
+  for name in ${=ONLY//,/ }; do
+    if ! grep -rqE "(class|struct|enum|actor) ${name%%/*}([^A-Za-z0-9_]|\$)" "$only_dir"; then
+      print -u2 "no test class '${name%%/*}' in $only_dir"; exit 2
+    fi
+  done
+fi
 
 # Devices outermost, so a sweep boots each simulator once rather than once per
 # repeat. A failure on one device does not stop the next: the point of `both` is

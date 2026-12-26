@@ -49,16 +49,28 @@ the App Store. The website is a separate repo, `Pondscroll-Website`.
 ## Building and testing
 
 ```sh
-scripts/run-tests.sh unit        # unit tests, iPhone simulator
+scripts/run-tests.sh             # unit tests, iPhone simulator (the default)
 scripts/run-tests.sh unit mac    # unit tests, macOS
-scripts/run-tests.sh             # UI tests, iPhone
-scripts/run-tests.sh ui both     # UI tests, iPhone then iPad
+ONLY=LayoutTests scripts/run-tests.sh ui        # chosen UI test classes, iPhone
+ONLY=LayoutTests scripts/run-tests.sh ui ipad   # the same, iPad
+scripts/run-tests.sh ui both     # every UI test, iPhone then iPad
 scripts/run-tests.sh all both    # the full pre-release sweep (then `all mac`)
 GENTLE=1 scripts/run-tests.sh    # slower and cooler: stays under ~80% CPU
 scripts/bench-tests.sh           # measure CPU and wall time per mode
 ```
 
 The script header lists the other options (`fast`, `REPEAT`, `WORKERS`).
+
+**Which tests to run (#128).** These are rules, not suggestions:
+
+- **Every code change:** run the unit tests. A change to documents only needs no tests.
+- **UI tests only when the change can affect what they check:** views, navigation, layout,
+  gestures, accessibility labels or identifiers, app launch, or the UI tests and their
+  support code. Run just the classes that cover the change, with `ONLY=`. Add iPad only if
+  the change touches iPad layout or behaviour.
+- **The full sweep** (`all both`, then `all mac`) only before a release, or when Eric asks.
+- **Anything else:** if UI tests seem worth running outside these cases, ask Eric first.
+- **Record it:** say in `progress.md` which UI tests ran, or that none did and why.
 
 **Be gentle with the machine.** It's a fanless MacBook Air with four performance cores.
 Two simulators up at once have overheated it and crashed unrelated system processes.
@@ -70,7 +82,7 @@ Two simulators up at once have overheated it and crashed unrelated system proces
 - **Never pass `-parallel-testing-enabled YES`.** It overrides the test plan, and
   `PondscrollTests` must run serially because it shares URLProtocol stubs and a global
   URLSession. About eighteen good tests fail if it doesn't.
-- A full check covers iPhone **and** iPad. iPad-only layout tests skip on iPhone and
+- The full sweep covers iPhone **and** iPad. iPad-only layout tests skip on iPhone and
   report green without running.
 - The live tests (`GReaderLiveTests`) read `.env.local` through `#filePath`. Unit tests
   run inside the app host, which doesn't inherit the shell environment, so
@@ -129,8 +141,8 @@ it stays current across Xcode updates. Don't export or copy skills by hand, and 
 
 1. Read this file, the issue (`gt issue view <n> --comments`), and the relevant parts of
    `docs/`.
-2. At the end, run `scripts/run-tests.sh` (unit tests, plus UI tests where relevant) and
-   make sure it's green.
+2. At the end of a code change, run `scripts/run-tests.sh` (unit tests) and make sure it's
+   green. Run UI tests only when "Which tests to run" above calls for them.
 3. Record what was done, decided and ruled out in `docs/notes/progress.md`.
 4. Commit with a message that references the issue, for example `Debounce Pane 2 search
    (#91)`, then push to `origin main`.

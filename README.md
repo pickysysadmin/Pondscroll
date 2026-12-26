@@ -26,9 +26,9 @@ own.
 ## Tests
 
 ```sh
-scripts/run-tests.sh unit        # unit tests, iPhone simulator
+scripts/run-tests.sh             # unit tests, iPhone simulator
 scripts/run-tests.sh unit mac    # unit tests, macOS
-scripts/run-tests.sh             # UI tests, iPhone simulator
+scripts/run-tests.sh ui          # UI tests, iPhone simulator
 GENTLE=1 scripts/run-tests.sh    # slower and cooler: stays under ~80% CPU
 scripts/bench-tests.sh           # measure CPU and wall time per mode
 ```
