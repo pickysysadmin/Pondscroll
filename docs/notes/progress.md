@@ -3653,13 +3653,16 @@ has the measurements.
   changes undone.
 
 **Tests:** unit tests, 874 passed on the Mac and on iPhone 17. UI: `SidebarSelectionTests` on the
-iPad, 2 passed. No other UI tests ran, as only colours changed. The Mac UI tests were not run:
-they need Eric at the machine.
+iPad and, with Eric at the machine, the Mac: 2 passed on each. No other UI tests ran, as only
+colours changed.
 
 **Screenshots:** after 1.0.2 was approved, the iPad's `01-feeds-and-articles` and `05-settings` were
 retaken, and `search-app-light.png` rebuilt from the first. The other iPad shots don't show the
 sidebar and were left as they were: the retake opened on a Christmas photo.
 
-**Still to do:** the Mac screenshots. `store-screenshots.sh mac` wipes the Mac app's data, and its
-check for whose account that is can't be trusted from a terminal without access to other apps'
-data: macOS blocks the read, and the script takes that as "nobody is signed in".
+The Mac's `01-feeds-and-articles` was retaken too, and its other shots left alone for the same reason.
+
+**`store-screenshots.sh mac` can't always protect or clear the Mac app's data.** Without access to
+other apps' data, macOS blocks the terminal from reading the app's container. The script takes that
+as "nobody is signed in", and its cleanup can't delete the cache. Check whose account the Mac app
+holds before running it. This time Eric had deleted the app and doesn't use it on the Mac.
