@@ -45,6 +45,7 @@
 #   REPEAT=5 scripts/run-tests.sh ui     # repeat, keeping every bundle
 #   WORKERS=1 scripts/run-tests.sh ui    # UI tests with no simulator clone
 #   GENTLE=1 scripts/run-tests.sh ui     # slower and cooler: see below
+#   SIM_OS=27.2 scripts/run-tests.sh    # not the newest iOS with simulators
 #
 # One simulator up at a time. On 2026-11-08 back-to-back runs with two
 # simulators booted (and xcodebuild cloning each) overheated the machine and
@@ -110,12 +111,22 @@ SLOW_SUITES=(
 # machine to grant automation permission.
 [[ "$DEVICES" == "both" ]] && DEVICES="iphone ipad"
 
-# The runtime the simulators come from — the deployment target. Device names
-# repeat across installed runtimes (an iPhone 17 on 26.5 and on 27.0), so a name
-# alone is ambiguous: xcodebuild skips the copy that can't run the app, but
-# `simctl bootstatus` by name can boot that one and leave the real destination
-# cold. Each device is resolved to this runtime's UDID instead.
-SIM_OS="${SIM_OS:-27.0}"
+# The newest iOS that has simulators. A runtime can stay installed after its
+# devices are deleted, so this goes by devices rather than runtimes. It isn't
+# pinned to a version because old simulators get cleaned up after an Xcode
+# update, and a pinned default then fails before any test runs (#127).
+newest_sim_os() {
+  xcrun simctl list devices available | awk '
+    /^-- / { os = ($2 == "iOS") ? $3 : ""; next }
+    os != "" && /\([0-9A-F]+(-[0-9A-F]+)+\)/ { print os }' | sort -V | tail -1
+}
+
+# The runtime the simulators come from. SIM_OS=27.2 picks another one. Device
+# names repeat across installed runtimes (an iPhone 17 on 27.2 and on 27.3), so
+# a name alone is ambiguous: `simctl bootstatus` by name can boot one copy and
+# leave the real destination cold. Each device is resolved to this runtime's
+# UDID instead.
+SIM_OS="${SIM_OS:-$(newest_sim_os)}"
 
 # The UDID of the simulator called $1 on iOS $SIM_OS, or nothing.
 sim_udid() {

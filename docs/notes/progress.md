@@ -3601,5 +3601,13 @@ Compared `greader.php`, `Entry.php`, `Feed.php` and `f.php` between 1.31.0 and 1
 `SIM_OS=27.3 scripts/run-tests.sh unit` on iPhone 17: 872 passed, including the 9 live tests.
 The account was unchanged afterwards. UI, iPad and Mac tests were not run, as no code changed.
 
-`SIM_OS` was needed because this Mac no longer has any iOS 27.0 simulator devices, though the
-27.0 runtime is still installed. The script's default of 27.0 fails until they are recreated.
+*Follow-up, same day: the scripts no longer pin a simulator version.* The iOS 27.0 simulators
+were removed on purpose, and the pinned default of 27.0 then failed before any test ran.
+`run-tests.sh` and `store-screenshots.sh` now default to the newest iOS that has simulator
+devices (27.3 here). They go by devices because the 27.0 runtime is still installed without
+any. `SIM_OS` still overrides it. The deployment target stays at 27.0, so the sweep no longer
+runs on the minimum version.
+
+`scripts/run-tests.sh all both` on iOS 27.3: iPhone 17, 872 unit and 42 UI passed, 4 skipped.
+iPad Pro 11-inch (M5), 872 unit and 45 UI passed, 1 skipped. No failures. The screenshot script
+was only checked for syntax and the version it picks, not run.

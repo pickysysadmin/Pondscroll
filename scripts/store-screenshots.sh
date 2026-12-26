@@ -37,7 +37,13 @@ set -a; source .env.local; set +a
 
 API="$PONDSCROLL_TEST_URL/api/greader.php"
 BUNDLE_ID="ca.pickysysadmin.Pondscroll"
-SIM_OS="${SIM_OS:-27.0}"
+# The newest iOS that has simulators, as in run-tests.sh. SIM_OS overrides it.
+newest_sim_os() {
+  xcrun simctl list devices available | awk '
+    /^-- / { os = ($2 == "iOS") ? $3 : ""; next }
+    os != "" && /\([0-9A-F]+(-[0-9A-F]+)+\)/ { print os }' | sort -V | tail -1
+}
+SIM_OS="${SIM_OS:-$(newest_sim_os)}"
 # Where the shots go. Point it elsewhere for a trial run that leaves the
 # committed set alone: SHOTS_DIR=~/Downloads/shots scripts/store-screenshots.sh
 SHOTS_DIR="${SHOTS_DIR:-docs/appstore/screenshots}"
