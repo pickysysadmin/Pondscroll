@@ -122,7 +122,7 @@ while IFS= read -r file; do
     # A build setting, entitlement or resource can stop the app from launching.
     Pondscroll.xcodeproj/*|*.plist|*.entitlements|*.xctestplan|*.xcassets/*|*.xcstrings|Pondscroll/Resources/*)
       picked+=(LaunchTests) ;;
-    # Sync, storage, networking, extraction and summaries: the unit tests cover them.
+    # Sync, storage, networking, extraction and the summarizers: the unit tests cover them.
     *) ;;
   esac
 done

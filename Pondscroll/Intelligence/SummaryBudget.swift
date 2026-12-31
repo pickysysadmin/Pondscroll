@@ -54,6 +54,10 @@ nonisolated enum SummaryBudget {
     /// tokenize, not the mechanism.
     static let charactersPerToken = 4.0
 
+    /// Private Cloud Compute's window, for when it can't be asked. What it
+    /// reported on 27.0 (#76), and the size in Apple's documentation.
+    static let cloudContextSize = 32_768
+
     /// What's left for the article itself.
     static func inputBudget(contextSize: Int) -> Int {
         max(0, contextSize - reservedTokens)
@@ -75,16 +79,21 @@ nonisolated struct SummaryLengthCheck: Equatable, Sendable {
 
     /// Article plus instructions, exact where the model could count them and
     /// estimated where it couldn't.
-    let tokens: Int
+    var tokens: Int
     let budget: Int
     /// False when the count came from `SummaryBudget.estimatedTokens`.
     let isExact: Bool
+    /// Whose window `budget` is.
+    var engine: SummaryEngine = .onDevice
 
     var fits: Bool { tokens <= budget }
 
     /// What the reader shows beneath the bar when the button is greyed out.
     /// Deliberately says *why* and *where*, not just "too long".
     var explanation: String {
-        "This article is too long to summarize on this device."
+        switch engine {
+        case .onDevice: "This article is too long to summarize on this device."
+        case .privateCloud: "This article is too long to summarize, even with Private Cloud Compute."
+        }
     }
 }

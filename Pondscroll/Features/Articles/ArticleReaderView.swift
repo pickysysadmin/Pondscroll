@@ -188,6 +188,9 @@ struct ArticleReaderView: View {
         .task(id: article == nil ? "" : model.documentID) {
             await summary.prepare(article: article, html: article == nil ? "" : model.bodyHTML)
         }
+        .onChange(of: settings.summaryPreference) {
+            Task { await summary.preferenceChanged(article: article, html: model.bodyHTML) }
+        }
         // The two moments a reading ends. Closing the article is the obvious
         // one; leaving the foreground is the one Issue 32 was about, because a
         // suspended app is what iOS kills to get its memory back, and a process
@@ -430,9 +433,9 @@ struct ArticleReaderView: View {
 
     // MARK: Summarize
 
-    /// Drawn only where the on-device model exists — `isButtonVisible` above is
-    /// the gate. Greyed out where it exists but this article is too long for
-    /// it, and then a tap shows the reason above the bar instead of opening
+    /// Drawn only where a model the reader allows is available —
+    /// `isButtonVisible` above is the gate. Greyed out where this article is too
+    /// long for it, and then a tap shows the reason above the bar instead of opening
     /// the sheet (Issue 114). `isButtonTappable`, not `isButtonDisabled`, is
     /// what actually disables it.
     private var summarizeButton: some View {
@@ -461,7 +464,7 @@ struct ArticleReaderView: View {
 
     private var summarizeLabel: String {
         if summary.hasSummary { return "Show summary" }
-        if summary.isTooLong { return "Too long to summarize on this device" }
+        if summary.isTooLong { return "Too long to summarize" }
         return "Summarize article"
     }
 

@@ -28,6 +28,10 @@ final class ArticleSummaryModel {
 
     private let articles: any ArticleStore
     private let summarizer: any ArticleSummarizing
+    /// Private Cloud Compute (#76), or nil in a build without Apple's
+    /// entitlement. **Reach it only through `permittedCloud`**, which is where
+    /// the reader's choice in Settings is checked.
+    private let cloudSummarizer: (any ArticleSummarizing)?
     private let settings: AppSettings
     /// Turns the body on screen into the text the model is given. A parameter
     /// only so a test can hold one scan open and race another article past it;
@@ -42,9 +46,14 @@ final class ArticleSummaryModel {
     /// What the sheet shows. The cached summary on open, then each cumulative
     /// snapshot as the model writes a new one.
     private(set) var summary = ""
+    /// Which model wrote `summary`, or is writing it. The sheet says so.
+    private(set) var engine: SummaryEngine = .onDevice
     /// Nil until the pre-check has run, which needs the model and is therefore
     /// nil forever on a device that hasn't got one.
-    private(set) var lengthCheck: SummaryLengthCheck?
+    private var deviceCheck: SummaryLengthCheck?
+    /// Nil as well while Private Cloud Compute is off or unavailable.
+    private var cloudCheck: SummaryLengthCheck?
+    private var cloudAvailability: SummaryAvailability = .unknown
     /// True while `summary` is the one that came out of the cache rather than
     /// one generated this session.
     private(set) var isCached = false
@@ -60,14 +69,74 @@ final class ArticleSummaryModel {
     init(
         articles: any ArticleStore,
         summarizer: any ArticleSummarizing,
+        cloudSummarizer: (any ArticleSummarizing)? = nil,
         settings: AppSettings,
         plainText: @escaping @Sendable (_ title: String, _ html: String) async -> String
             = ArticleSummaryModel.plainText(title:html:)
     ) {
         self.articles = articles
         self.summarizer = summarizer
+        self.cloudSummarizer = cloudSummarizer
         self.settings = settings
         self.plainText = plainText
+    }
+
+    // MARK: - Which model
+
+    /// Private Cloud Compute, while the reader allows it (#76).
+    ///
+    /// Read at each use and never remembered, so turning it off in Settings
+    /// takes effect on the article already open. With it off the summarizer
+    /// isn't touched at all, not even to ask whether it's available, because
+    /// asking already contacts Apple.
+    private var permittedCloud: (any ArticleSummarizing)? {
+        settings.summaryPreference.allowsCloud ? cloudSummarizer : nil
+    }
+
+    /// The models to try with this article, in order. Empty when none will do.
+    private var route: [SummaryEngine] {
+        let device: [SummaryEngine] =
+            availability.isAvailable && deviceCheck?.fits != false ? [.onDevice] : []
+        let cloud: [SummaryEngine] =
+            permittedCloud != nil && cloudAvailability.isAvailable && cloudCheck?.fits == true
+                ? [.privateCloud] : []
+        switch settings.summaryPreference {
+        case .onDeviceOnly: return device
+        case .cloudForLongArticles: return device + cloud
+        case .cloudFirst: return cloud + device
+        }
+    }
+
+    /// Whether the next model on the route gets the article after this failure.
+    ///
+    /// On-device hands over only an article that turned out too long, so a short
+    /// one never leaves the device in that mode. Private Cloud Compute hands
+    /// over only when it couldn't be used at all.
+    private static func hands(_ error: SummarizationError, onFrom engine: SummaryEngine) -> Bool {
+        switch engine {
+        case .onDevice: error == .articleTooLong
+        case .privateCloud: error.isCloudOutage
+        }
+    }
+
+    /// The check that decides the verdict: the larger window's, where there is one.
+    var lengthCheck: SummaryLengthCheck? {
+        guard permittedCloud != nil, cloudAvailability.isAvailable else { return deviceCheck }
+        return cloudCheck ?? deviceCheck
+    }
+
+    /// Whether anything on this device can summarize under the current setting.
+    private var canSummarize: Bool {
+        if availability.isAvailable { return true }
+        // Not for long articles only: with the on-device model missing, every
+        // article would go to Apple, which isn't what that choice says.
+        return settings.summaryPreference == .cloudFirst
+            && permittedCloud != nil && cloudAvailability.isAvailable
+    }
+
+    private func refreshAvailability() {
+        availability = summarizer.availability
+        cloudAvailability = permittedCloud?.availability ?? .unknown
     }
 
     // MARK: - What the bar shows
@@ -77,9 +146,9 @@ final class ArticleSummaryModel {
     /// The plan is explicit that an unavailable model hides the button rather
     /// than showing a dead one, so the bar has two shapes: five controls where
     /// Apple Intelligence is available and four where it isn't.
-    var isButtonVisible: Bool { availability.isAvailable }
+    var isButtonVisible: Bool { canSummarize }
 
-    var isTooLong: Bool { lengthCheck.map { !$0.fits } ?? false }
+    var isTooLong: Bool { lengthCheck != nil && canSummarize && route.isEmpty }
 
     var hasSummary: Bool { !summary.isEmpty }
 
@@ -136,11 +205,13 @@ final class ArticleSummaryModel {
         }
 
         articleID = article.id
-        availability = summarizer.availability
+        refreshAvailability()
         summary = article.aiSummary ?? ""
+        engine = article.aiSummaryEngine ?? .onDevice
         isCached = article.aiSummary != nil
         phase = isCached ? .finished : .idle
-        lengthCheck = nil
+        deviceCheck = nil
+        cloudCheck = nil
 
         // Cleared before anything else can suspend: the previous article's text
         // must not be what a tap mid-scan summarizes, and on a device that
@@ -151,7 +222,7 @@ final class ArticleSummaryModel {
         // summarize must not pay for it even off the main actor: the button is
         // hidden there and nothing reads `text`. Same class as #39 and #40, and
         // the third step of #42.
-        guard availability.isAvailable else { return }
+        guard canSummarize else { return }
 
         // Off the main actor since #90 — a 200 KB extracted body was a 74 ms
         // stall on every open. Like `measure`, it can be outrun by the next
@@ -160,9 +231,41 @@ final class ArticleSummaryModel {
         guard token == prepareToken else { return }
         text = scanned
         guard !text.isEmpty else { return }
-        let check = await summarizer.measure(text: text, instructions: settings.aiSystemPrompt)
+        await measure(token: token)
+    }
+
+    /// Measures against each model that might be used. Private Cloud Compute's
+    /// answer is fetched only where it can matter, and sends no article text.
+    private func measure(token: Int) async {
+        let text = self.text
+        let instructions = settings.aiSystemPrompt
+        let device = await summarizer.measure(text: text, instructions: instructions)
         guard token == prepareToken else { return }
-        lengthCheck = check
+        deviceCheck = device
+
+        guard let cloud = permittedCloud, cloudAvailability.isAvailable else { return }
+        let check = await cloud.measure(text: text, instructions: instructions)
+        guard token == prepareToken else { return }
+        cloudCheck = check
+    }
+
+    /// Re-checks the open article when the setting changes, which on iPad and
+    /// Mac can happen with the reader still on screen. Leaves the summary alone.
+    func preferenceChanged(article: ArticleSnapshot?, html: String) async {
+        guard let article, article.id == articleID, phase != .streaming else { return }
+        prepareToken += 1
+        let token = prepareToken
+        refreshAvailability()
+        cloudCheck = nil
+        guard canSummarize else { return }
+        if text.isEmpty {
+            // Nothing could summarize before, so nothing was scanned.
+            let scanned = await plainText(article.title, html)
+            guard token == prepareToken else { return }
+            text = scanned
+        }
+        guard !text.isEmpty else { return }
+        await measure(token: token)
     }
 
     /// Builds the summary text without blocking the main actor.
@@ -182,8 +285,10 @@ final class ArticleSummaryModel {
         summary = ""
         isCached = false
         phase = .idle
-        lengthCheck = nil
-        availability = summarizer.availability
+        engine = .onDevice
+        deviceCheck = nil
+        cloudCheck = nil
+        refreshAvailability()
     }
 
     // MARK: - Generating
@@ -203,8 +308,8 @@ final class ArticleSummaryModel {
     private func generate() async {
         guard let id = articleID else { return }
 
-        availability = summarizer.availability
-        guard availability.isAvailable else {
+        refreshAvailability()
+        guard canSummarize else {
             phase = .failed(SummarizationError.unavailable(availability).localizedDescription)
             return
         }
@@ -212,8 +317,8 @@ final class ArticleSummaryModel {
             phase = .failed(SummarizationError.emptyArticle.localizedDescription)
             return
         }
-        if let lengthCheck, !lengthCheck.fits {
-            phase = .failed(SummarizationError.articleTooLong.localizedDescription)
+        guard !route.isEmpty else {
+            phase = .failed(tooLongMessage)
             return
         }
 
@@ -226,46 +331,83 @@ final class ArticleSummaryModel {
         let text = self.text
         let task = Task { @MainActor in
             do {
-                for try await snapshot in summarizer.summarize(
-                    text: text,
-                    instructions: instructions
-                ) {
-                    // The reader can move to another article mid-stream.
-                    guard articleID == id else { return }
-                    summary = snapshot
-                }
+                try await stream(text: text, instructions: instructions, id: id)
+                // The reader can move to another article mid-stream.
+                guard articleID == id else { return }
                 // A cancelled `AsyncThrowingStream` ends its iteration rather
                 // than throwing, so without this a summary abandoned halfway
                 // would be marked finished and written to the cache as if it
                 // were whole.
                 try Task.checkCancellation()
-                guard articleID == id else { return }
                 phase = .finished
                 // Cached only once it's whole. A cancelled or failed stream
                 // would otherwise leave half a summary on disk looking like a
                 // finished one.
-                try await articles.setAISummary(summary, id: id)
+                try await articles.setAISummary(summary, by: engine, id: id)
             } catch is CancellationError {
                 // Closing the sheet mid-stream isn't a failure to report.
             } catch {
                 guard articleID == id else { return }
                 let mapped = ArticleSummarizer.mapped(error)
-                // The pre-check said it fitted and the model disagreed. Believe
-                // the model: the button greys from here, rather than inviting
-                // the user to fail again.
-                if mapped == .articleTooLong, let check = lengthCheck {
-                    lengthCheck = SummaryLengthCheck(
-                        tokens: check.budget + 1,
-                        budget: check.budget,
-                        isExact: check.isExact
-                    )
-                }
                 summary = ""
-                phase = .failed(mapped.localizedDescription)
+                phase = .failed(
+                    mapped == .articleTooLong ? tooLongMessage : mapped.localizedDescription
+                )
             }
         }
         generation = task
         await task.value
+    }
+
+    private var tooLongMessage: String {
+        lengthCheck?.explanation ?? SummarizationError.articleTooLong.localizedDescription
+    }
+
+    /// Streams from the first model on the route, and from the next one when the
+    /// first fails in a way the setting says to hand over.
+    ///
+    /// The route is read again before each try, so a setting changed meanwhile
+    /// counts: nothing is sent to Apple after the reader turned that off.
+    private func stream(text: String, instructions: String, id: String) async throws {
+        var tried: Set<SummaryEngine> = []
+        var failure: SummarizationError?
+        while let next = route.first(where: { !tried.contains($0) }) {
+            guard let model = next == .onDevice ? summarizer : permittedCloud else { break }
+            tried.insert(next)
+            engine = next
+            summary = ""
+            do {
+                for try await snapshot in model.summarize(text: text, instructions: instructions) {
+                    guard articleID == id else { return }
+                    summary = snapshot
+                }
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                guard articleID == id else { return }
+                let mapped = PrivateCloudSummarizer.mapped(error)
+                if mapped == .articleTooLong { markTooLong(for: next) }
+                guard Self.hands(mapped, onFrom: next) else { throw mapped }
+                failure = mapped
+            }
+        }
+        throw failure ?? .articleTooLong
+    }
+
+    /// The pre-check said it fitted and the model disagreed. Believe the model:
+    /// the button greys from here, rather than inviting the user to fail again.
+    private func markTooLong(for engine: SummaryEngine) {
+        func over(_ check: SummaryLengthCheck?) -> SummaryLengthCheck? {
+            guard var check else { return nil }
+            check.tokens = check.budget + 1
+            return check
+        }
+        switch engine {
+        case .onDevice: deviceCheck = over(deviceCheck)
+        case .privateCloud: cloudCheck = over(cloudCheck)
+        }
     }
 
     /// Stops a stream the user has walked away from. The partial text is left

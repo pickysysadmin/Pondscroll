@@ -294,6 +294,7 @@ final class AppSettings {
         static let progressPlacement = "ca.pickysysadmin.Pondscroll.reading.progressPlacement"
         static let countsImageText = "ca.pickysysadmin.Pondscroll.reading.countsImageText"
         static let aiSystemPrompt = "ca.pickysysadmin.Pondscroll.ai.systemPrompt"
+        static let summaryPreference = "ca.pickysysadmin.Pondscroll.ai.summaryPreference"
         static let defaultSource = "ca.pickysysadmin.Pondscroll.service.defaultSource"
 
         static func serviceURL(_ service: FullTextService) -> String {
@@ -563,6 +564,15 @@ final class AppSettings {
 
     var isAISystemPromptDefault: Bool { aiSystemPrompt == Self.defaultAISystemPrompt }
 
+    /// Which model writes summaries (#76). **On-device only until the reader says
+    /// otherwise**, because the other choices send the article to Apple.
+    ///
+    /// Per device and never in `Key.synced`: it's consent to send something off
+    /// this device, and turning it on elsewhere isn't consent here.
+    var summaryPreference: SummaryPreference = .onDeviceOnly {
+        didSet { storage.setString(summaryPreference.rawValue, forKey: Key.summaryPreference) }
+    }
+
     func resetAISystemPrompt() {
         aiSystemPrompt = Self.defaultAISystemPrompt
     }
@@ -709,6 +719,11 @@ final class AppSettings {
         }
         if let stored = storage.string(forKey: Key.aiSystemPrompt) {
             aiSystemPrompt = stored
+        }
+        // An unknown value leaves the default, which keeps articles here.
+        if let raw = storage.string(forKey: Key.summaryPreference),
+           let stored = SummaryPreference(rawValue: raw) {
+            summaryPreference = stored
         }
         // An unrecognized id — a service this build dropped — leaves the
         // default where it is rather than clearing it.

@@ -184,6 +184,10 @@ final class AppEnvironment {
     /// Pane 3's Apple Intelligence summary. Shadows the reader — same one
     /// instance, pointed at whichever article the reader is showing.
     let summary: ArticleSummaryModel
+    /// Whether Settings offers Private Cloud Compute (#76). It needs the same
+    /// hardware as the on-device model, so that one is asked: asking Private
+    /// Cloud Compute itself would contact Apple before the reader chose to.
+    let offersPrivateCloud: Bool
     /// The one owner of every persisted setting except the account. Chunk 6
     /// built it for the reader's font; Chunk 7 grew it into the whole Settings
     /// screen and put the iCloud mirror underneath it.
@@ -330,6 +334,7 @@ final class AppEnvironment {
         cloudServiceKeys: (any ServiceKeyMirroring)? = nil,
         serviceKeys: (any ServiceKeyStoring)? = nil,
         summarizer: (any ArticleSummarizing)? = nil,
+        cloudSummarizer: (any ArticleSummarizing)? = nil,
         tips: (any TipStoring)? = nil
     ) {
         let uiTesting = ProcessInfo.processInfo.arguments.contains(Self.uiTestingArgument)
@@ -493,14 +498,27 @@ final class AppEnvironment {
             imageText: (uiTesting || Self.isHostingTests) ? nil : ImageTextCounter(session: session),
             countsImageText: { [settings] in settings.countsImageText }
         )
-        // On-device only: `SystemLanguageModel.default` is the model that ships
-        // with the OS, and there is no network call anywhere behind this. The
+        // `SystemLanguageModel.default` is the model that ships with the OS, and
+        // there is no network call anywhere behind it. The
         // summarizer is built unconditionally — asking it for `availability` is
         // what decides whether the button is drawn, and on a simulator or a Mac
         // with Apple Intelligence off that answer is "no".
+        //
+        // Private Cloud Compute only in a build Apple's entitlement signs, since
+        // using it without one crashes (#76). `ArticleSummaryModel` leaves it
+        // alone until the reader chooses it.
+        let onDevice = summarizer ?? ArticleSummarizer()
+        #if PONDSCROLL_PCC
+        let cloud: (any ArticleSummarizing)? = cloudSummarizer
+            ?? PrivateCloudSummarizer(counter: onDevice)
+        #else
+        let cloud = cloudSummarizer
+        #endif
+        self.offersPrivateCloud = cloud != nil && onDevice.availability != .deviceNotEligible
         self.summary = ArticleSummaryModel(
             articles: store,
-            summarizer: summarizer ?? ArticleSummarizer(),
+            summarizer: onDevice,
+            cloudSummarizer: cloud,
             settings: settings
         )
 

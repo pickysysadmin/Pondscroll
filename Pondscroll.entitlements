@@ -8,9 +8,15 @@
   The key-value store carries settings. The keychain group is what iCloud
   Keychain items live in, which is how the account and API keys sync. macOS
   needs it named for the data protection keychain.
+
+  Private Cloud Compute summaries, issue #76. Apple grants this to the account,
+  and a request sent without it crashes the app rather than failing. Set it and
+  PONDSCROLL_PCC together, or neither: see docs/notes/10-private-cloud-compute.md.
 -->
 <plist version="1.0">
 <dict>
+	<key>com.apple.developer.private-cloud-compute</key>
+	<true/>
 	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
 	<string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>
 	<key>keychain-access-groups</key>

@@ -31,6 +31,7 @@ public security policy.
 | `07-releasing.md` | The release steps, from version bump to tag, and the tags of past releases (#133) |
 | `08-hostile-servers.md` | The hostile-server rule (#135): limits on everything a server sends, one session that keeps nothing, redirects, one origin comparison, and the three checks that enforce it |
 | `09-threat-model-and-decision-checks.md` | The two checks that keep THREAT-MODEL.md and the settled decisions true (#137), and how to tag a test |
+| `10-private-cloud-compute.md` | Private Cloud Compute summaries (#76): the setting, which articles are sent, the entitlement and build flag, the store migration, and what changes in the privacy policy, website and listing |
 | `progress.md` | **Closed.** What was built, fixed, decided and ruled out up to 2026-12-31, newest last. Still worth searching before changing anything it covers |
 
 ### `docs/references/`

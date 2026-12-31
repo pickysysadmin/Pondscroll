@@ -53,6 +53,24 @@ struct AppSettingsTests {
         #expect(!AppSettings(storage: storage).countsImageText)
     }
 
+    // THREAT-MODEL I12
+    @Test("Summaries stay on the device by default, and the choice is per device (#76)")
+    func summaryPreferencePersists() {
+        let storage = InMemorySettingsStore()
+        let settings = AppSettings(storage: storage)
+        #expect(settings.summaryPreference == .onDeviceOnly)
+        #expect(!settings.summaryPreference.allowsCloud)
+        // Consent on one device isn't consent on another.
+        #expect(!AppSettings.Key.synced.contains(AppSettings.Key.summaryPreference))
+
+        settings.summaryPreference = .cloudFirst
+        #expect(AppSettings(storage: storage).summaryPreference == .cloudFirst)
+
+        // A value this build doesn't know mustn't be read as consent.
+        storage.setString("somethingNew", forKey: AppSettings.Key.summaryPreference)
+        #expect(AppSettings(storage: storage).summaryPreference == .onDeviceOnly)
+    }
+
     @Test("Size steps stop at the ends of the range")
     func sizeStepsClamp() {
         let settings = AppSettings(storage: InMemorySettingsStore())

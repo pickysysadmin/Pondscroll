@@ -10,7 +10,8 @@ import FoundationModels
 ///
 /// **On-device only.** There is no third-party API surface here and no network
 /// call of any kind: `SystemLanguageModel.default` is the model that ships with
-/// the OS, and an article's text never leaves the machine to be summarized.
+/// the OS, and an article given to this never leaves the machine. The one that
+/// does send it is `PrivateCloudSummarizer`, which the reader has to choose.
 ///
 /// A fresh `LanguageModelSession` per summary, deliberately. A session carries
 /// its transcript, and the transcript counts against the same context window the

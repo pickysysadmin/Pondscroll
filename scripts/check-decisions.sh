@@ -61,6 +61,17 @@ grep -qE '<key>com\.apple\.developer\.icloud' "$ENTITLEMENTS" \
 hits="$(code 'import CloudKit|url\(forUbiquityContainerIdentifier|cloudKitDatabase: \.[^n]')"
 [[ -z "$hits" ]] || fail "Articles don't sync through iCloud (#63):\n$hits"
 
+# --- Private Cloud Compute (#76, docs/notes/10-private-cloud-compute.md)
+# The entitlement and the build flag are set together or not at all. The flag
+# alone crashes the app at the first summary sent.
+pcc=0
+[[ "$(value "$ENTITLEMENTS" com.apple.developer.private-cloud-compute raw)" == true ]] && pcc=$((pcc + 1))
+grep -qF 'PONDSCROLL_PCC ' "$PROJECT" && pcc=$((pcc + 1))
+(( pcc == 1 )) && fail "$PROJECT: set PONDSCROLL_PCC and the private-cloud-compute entitlement together (#76)."
+# It reported a limit that wasn't enforced, and blocked summaries that worked.
+hits="$(code '\bquotaUsage\b')"
+[[ -z "$hits" ]] || fail "Let Apple refuse a request over the limit; quotaUsage is wrong too often to ask first (#76):\n$hits"
+
 # --- Pictures and icons have one way in each
 # An AsyncImage would fetch from whatever host a feed names, past FaviconLoader's
 # rules (I27). check-network-rules.sh sees only URLSession.

@@ -122,20 +122,32 @@ struct ArticleSummarySheet: View {
         .accessibilityIdentifier("summary.regenerate")
     }
 
+    /// Says so when the article left the device (#76).
+    private var attribution: String {
+        switch (model.engine, model.isCached) {
+        case (.onDevice, true): "Summarized on this device by Apple Intelligence."
+        case (.onDevice, false): "Summarized on this device by Apple Intelligence just now."
+        case (.privateCloud, true): "Summarized by Apple Intelligence on Private Cloud Compute."
+        case (.privateCloud, false): "Summarized by Apple Intelligence on Private Cloud Compute just now."
+        }
+    }
+
     /// Says where the words came from. A summary that looks like the article's
     /// own writing is worth labelling as not being it.
     @ViewBuilder
     private var footer: some View {
         if model.phase == .streaming {
-            Label("Summarizing on this device…", systemImage: "apple.intelligence")
+            Label(
+                model.engine == .onDevice
+                    ? "Summarizing on this device…"
+                    : "Summarizing with Private Cloud Compute…",
+                systemImage: "apple.intelligence")
                 .font(Typography.syncStatus)
                 .foregroundStyle(Palette.secondaryText)
                 .accessibilityIdentifier("summary.status")
         } else if model.hasSummary {
             Label(
-                model.isCached
-                    ? "Summarized on this device by Apple Intelligence."
-                    : "Summarized on this device by Apple Intelligence just now.",
+                attribution,
                 systemImage: "apple.intelligence"
             )
             .font(Typography.syncStatus)

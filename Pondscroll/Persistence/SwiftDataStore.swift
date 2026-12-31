@@ -189,10 +189,15 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
         try modelContext.save()
     }
 
-    func setAISummary(_ summary: String?, id: String) throws {
+    func setAISummary(
+        _ summary: String?,
+        by engine: SummaryEngine = .onDevice,
+        id: String
+    ) throws {
         guard let canonical = ItemIdentifier.canonical(id),
               let article = try articles(withIDs: [canonical])[canonical] else { return }
         article.aiSummary = summary
+        article.aiSummaryEngine = summary == nil ? nil : engine.rawValue
         try modelContext.save()
     }
 

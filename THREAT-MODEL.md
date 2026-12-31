@@ -16,7 +16,7 @@ SwiftData app with no extensions, no package dependencies and no server of its o
 to one FreshRSS server, syncs over the Google Reader API, keeps articles in a local SwiftData
 store, and shows them in a `WKWebView`. Full text comes from Mozilla's Readability.js, which is
 bundled and runs on the device, or from a FiveFilters or Mercury server the reader sets up.
-Summaries use Apple's on-device model. iCloud sync is optional. Tips go through StoreKit. There
+Summaries use Apple's on-device model, or its Private Cloud Compute if the reader turns that on. iCloud sync is optional. Tips go through StoreKit. There
 are no analytics. The Mac app is sandboxed with the hardened runtime.
 
 `PondscrollTests/`, `PondscrollUITests/`, `scripts/` and `docs/` don't ship.
@@ -40,7 +40,8 @@ are no analytics. The Mac app is sandboxed with the hardened runtime.
 - P6 Someone with the device, or with a backup of it. Out of scope while the device is unlocked
   (`SECURITY.md`, "Out of Scope").
 - P7 The reader: chooses the server, services, prompt and settings. Trusted for: everything.
-- P8 Apple: iCloud, Keychain, StoreKit and the on-device model. Trusted for: what each promises.
+- P8 Apple: iCloud, Keychain, StoreKit, the on-device model and Private Cloud Compute.
+  Trusted for: what each promises.
 - P9 Maintainer (Eric): signs and ships the build. Trusted for: everything.
 
 ## Assets
@@ -104,6 +105,9 @@ Accepted risks. Don't report these again unless something they rest on has chang
 - N14 The UI-test launch arguments work in release builds. Reason: only someone who can already run
   things as the reader can pass them, and they swap the real store and Keychain for empty ones.
   Source: audit 2, hardening note 11.
+- N15 With Private Cloud Compute on, Apple receives the article's text and the summary
+  instructions. Reason: the reader chose it, Settings says so, and Apple's published design keeps
+  neither. Source: `SECURITY.md`, #76.
 
 ## Validation
 
@@ -158,8 +162,14 @@ Accepted risks. Don't report these again unless something they rest on has chang
     `Pondscroll/Persistence/SwiftDataStore.swift` `setReadingProgress`.
   - I11 A feed's body is cut at 4,000,000 characters before it's parsed or stored (#42). Enforced:
     `Pondscroll/Networking/GReaderDTOs.swift` `cappedContentHTML`, `maximumContentCharacters`.
-  - I12 Article text is summarised on the device and sent nowhere. Enforced:
-    `Pondscroll/Intelligence/ArticleSummarizer.swift` `SystemLanguageModel`.
+  - I12 Article text is summarised on the device and sent nowhere, unless the reader chose Private
+    Cloud Compute in Settings (#76). It's off by default, chosen on each device and never synced.
+    While it's off, Apple isn't contacted at all. With "for Long Articles", only an article the
+    on-device model can't fit is sent. Enforced:
+    `Pondscroll/Features/Articles/ArticleSummaryModel.swift` `permittedCloud`, `route`;
+    `Pondscroll/Features/Settings/AppSettings.swift` `summaryPreference`;
+    `Pondscroll/Intelligence/ArticleSummarizer.swift` `SystemLanguageModel`;
+    `Pondscroll/Intelligence/PrivateCloudSummarizer.swift` `PrivateCloudComputeLanguageModel`.
   - I13 A summary is shown as plain text and never becomes part of the document. Enforced:
     `Pondscroll/Features/Articles/ArticleSummarySheet.swift` `Text`.
 

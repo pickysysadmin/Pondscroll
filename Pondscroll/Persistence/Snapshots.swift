@@ -57,6 +57,8 @@ nonisolated struct ArticleSnapshot: Sendable, Identifiable, Hashable {
     let contentHTML: String
     let extractedHTML: String?
     let aiSummary: String?
+    /// Which model wrote it, or nil without a summary.
+    let aiSummaryEngine: SummaryEngine?
     let isRead: Bool
     let readAt: Date?
     /// Where the reader stopped, 0…1, or nil for an article never opened. Pane 3
@@ -149,6 +151,9 @@ extension Article {
             contentHTML: contentHTML,
             extractedHTML: extractedHTML,
             aiSummary: aiSummary,
+            aiSummaryEngine: aiSummary.map { _ in
+                aiSummaryEngine.flatMap(SummaryEngine.init(rawValue:)) ?? .onDevice
+            },
             isRead: isRead,
             readAt: readAt,
             readingProgress: readingProgress

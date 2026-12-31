@@ -129,6 +129,10 @@ nonisolated final class Article {
     var extractedHTML: String?
     /// Apple Intelligence summary, cached per Chunk 9.
     var aiSummary: String?
+    /// Which model wrote `aiSummary`, as `SummaryEngine.rawValue` (#76). Nil for
+    /// one written before 1.0.3, when there was only the on-device model.
+    /// Optional for the reason `readingProgress` gives below.
+    var aiSummaryEngine: String?
     var isRead: Bool
     /// When this device marked it read. Informational — pruning goes by
     /// `crawledAt`, so an article read today can still age out.
@@ -158,6 +162,7 @@ nonisolated final class Article {
         contentHTML: String = "",
         extractedHTML: String? = nil,
         aiSummary: String? = nil,
+        aiSummaryEngine: String? = nil,
         isRead: Bool = false,
         readAt: Date? = nil,
         readingProgress: Double? = nil
@@ -172,6 +177,7 @@ nonisolated final class Article {
         self.contentHTML = contentHTML
         self.extractedHTML = extractedHTML
         self.aiSummary = aiSummary
+        self.aiSummaryEngine = aiSummaryEngine
         self.isRead = isRead
         self.readAt = readAt
         self.readingProgress = readingProgress
@@ -251,27 +257,76 @@ nonisolated final class PendingOperation {
 /// something to say. The store itself survives intact, which is the cruel part:
 /// a user who "fixes" it by reinstalling destroys data that was still there.
 ///
-/// `readingProgress` is the one change that has actually shipped, and it was
-/// additive and optional. That is luck rather than design, and this type is
-/// what turns it into design.
+/// `readingProgress` shipped before this type existed, additive and optional.
+/// That was luck rather than design, and this type is what turns it into design.
+///
+/// **Frozen: this is what 1.0 to 1.0.2 wrote.** `Article` is a copy from before
+/// `aiSummaryEngine`, because a version whose models have since changed matches
+/// no store on anyone's device. The other three haven't changed, so they're the
+/// live types; whoever changes one freezes a copy of it here first.
 nonisolated enum PondscrollSchemaV1: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
-        [FeedCategory.self, Feed.self, Article.self, PendingOperation.self]
+        [FeedCategory.self, Feed.self, PondscrollSchemaV1.Article.self, PendingOperation.self]
+    }
+
+    @Model
+    final class Article {
+        #Unique<Article>([\.id])
+        #Index<Article>([\.feedID], [\.isRead], [\.publishedAt], [\.crawledAt])
+
+        var id: String
+        var feedID: String
+        var title: String
+        var author: String?
+        var url: URL?
+        var publishedAt: Date
+        var crawledAt: Date
+        var contentHTML: String
+        var extractedHTML: String?
+        var aiSummary: String?
+        var isRead: Bool
+        var readAt: Date?
+        var readingProgress: Double?
+
+        init(id: String, feedID: String, title: String, publishedAt: Date, crawledAt: Date) {
+            self.id = id
+            self.feedID = feedID
+            self.title = title
+            self.publishedAt = publishedAt
+            self.crawledAt = crawledAt
+            self.contentHTML = ""
+            self.isRead = false
+        }
+    }
+}
+
+/// 1.0.3 on: `Article.aiSummaryEngine` (#76).
+nonisolated enum PondscrollSchemaV2: VersionedSchema {
+    static var versionIdentifier: Schema.Version { Schema.Version(2, 0, 0) }
+
+    static var models: [any PersistentModel.Type] {
+        [FeedCategory.self, Feed.self, Pondscroll.Article.self, PendingOperation.self]
     }
 }
 
 /// How to get from one `VersionedSchema` to the next.
 ///
-/// Empty today, on purpose — see `PondscrollSchemaV1`. Adding a version means
-/// adding it to `schemas` *and* adding the stage that populates whatever the
-/// new shape requires; a version added without a stage is the same bet this
-/// type exists to stop making.
+/// Adding a version means adding it to `schemas` *and* adding the stage that
+/// populates whatever the new shape requires; a version added without a stage is
+/// the bet `PondscrollSchemaV1` describes. `SchemaMigrationTests` opens a store
+/// each shipped shape wrote.
 nonisolated enum PondscrollMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [PondscrollSchemaV1.self] }
+    static var schemas: [any VersionedSchema.Type] {
+        [PondscrollSchemaV1.self, PondscrollSchemaV2.self]
+    }
 
-    static var stages: [MigrationStage] { [] }
+    /// Lightweight: the new attribute is optional, and nil already means "the
+    /// on-device model", the only one there was.
+    static var stages: [MigrationStage] {
+        [.lightweight(fromVersion: PondscrollSchemaV1.self, toVersion: PondscrollSchemaV2.self)]
+    }
 }
 
 /// The one place the model list lives, so a container built for tests and a
@@ -279,10 +334,14 @@ nonisolated enum PondscrollMigrationPlan: SchemaMigrationPlan {
 nonisolated enum PondscrollSchema {
     /// Delegated rather than duplicated: the versioned schema owns the list, so
     /// a model added to one is added to both.
-    static var models: [any PersistentModel.Type] { PondscrollSchemaV1.models }
+    static var models: [any PersistentModel.Type] { PondscrollSchemaV2.models }
 
     static func container(inMemory: Bool = false) throws -> ModelContainer {
-        let configuration = ModelConfiguration(isStoredInMemoryOnly: inMemory)
+        try container(ModelConfiguration(isStoredInMemoryOnly: inMemory))
+    }
+
+    /// Split out so a test can open a file an older version wrote.
+    static func container(_ configuration: ModelConfiguration) throws -> ModelContainer {
         return try ModelContainer(
             for: Schema(models),
             migrationPlan: PondscrollMigrationPlan.self,

@@ -625,6 +625,15 @@ struct SettingsView: View {
 
     private func aiSection(_ settings: Bindable<AppSettings>) -> some View {
         Section {
+            if environment.offersPrivateCloud {
+                Picker("Summarize With", selection: settings.summaryPreference) {
+                    ForEach(SummaryPreference.allCases) { preference in
+                        Text(preference.displayName).tag(preference)
+                    }
+                }
+                .accessibilityIdentifier("settings.ai.preference")
+            }
+
             TextEditor(text: settings.aiSystemPrompt)
                 .frame(minHeight: 110)
                 .font(Typography.syncStatus)
@@ -638,7 +647,22 @@ struct SettingsView: View {
         } header: {
             Text("Summaries")
         } footer: {
-            Text("Instructions given to Apple Intelligence when summarizing an article. Summaries run on this device.")
+            Text("Instructions given to Apple Intelligence when summarizing an article. \(summaryLocation)")
+        }
+    }
+
+    /// Where the article goes, for the choice that's in force (#76). Says what is
+    /// sent and to whom, because this is where the reader agrees to it.
+    private var summaryLocation: String {
+        guard environment.offersPrivateCloud else { return "Summaries run on this device." }
+        let sent = "Apple says it uses them only to write the summary and doesn't keep them. This setting applies to this device only."
+        switch settings.summaryPreference {
+        case .onDeviceOnly:
+            return "Summaries run on this device, and articles aren't sent anywhere. Private Cloud Compute can summarize longer articles, but sends them to Apple's servers."
+        case .cloudForLongArticles:
+            return "Summaries run on this device. When an article is too long for that, its text and these instructions are sent to Apple's Private Cloud Compute servers. \(sent)"
+        case .cloudFirst:
+            return "The text of each article you summarize and these instructions are sent to Apple's Private Cloud Compute servers. \(sent) If they can't be reached or you've reached Apple's daily limit, this device writes the summary."
         }
     }
 
@@ -667,7 +691,7 @@ struct SettingsView: View {
             Text("iCloud")
         } footer: {
             if settings.isCloudSyncAvailable {
-                Text("Shares your account, service addresses and API keys, default full text source, summary instructions and reading speed with your other devices that have this on. Your account and API keys also need iCloud Keychain turned on. Fonts, themes, the progress indicator and the cache stay separate on each device.")
+                Text("Shares your account, service addresses and API keys, default full text source, summary instructions and reading speed with your other devices that have this on. Your account and API keys also need iCloud Keychain turned on. Fonts, themes, the progress indicator, where summaries are written and the cache stay separate on each device.")
             } else {
                 Text("Sign in to iCloud on this device to use this.")
             }

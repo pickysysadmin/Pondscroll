@@ -16,7 +16,19 @@ import Foundation
 @MainActor
 final class FakeSummarizer: ArticleSummarizing {
 
-    var availability: SummaryAvailability = .available
+    var availability: SummaryAvailability {
+        get {
+            availabilityReads += 1
+            return answer
+        }
+        set { answer = newValue }
+    }
+    private var answer: SummaryAvailability = .available
+    private var availabilityReads = 0
+
+    /// Whether anything at all was asked of this model. For Private Cloud
+    /// Compute even asking about availability contacts Apple (#76).
+    var wasTouched: Bool { availabilityReads > 0 || !measured.isEmpty || !prompts.isEmpty }
 
     /// What `measure` answers. Defaults to a comfortable fit.
     var lengthCheck = SummaryLengthCheck(tokens: 100, budget: 3_072, isExact: true)

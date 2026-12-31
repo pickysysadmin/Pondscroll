@@ -104,11 +104,12 @@ require() {  # <id> <file> <fixed string> [count]
   local n; n=$(grep -vE '^[[:space:]]*//' "$2" 2>/dev/null | grep -cF -- "$3")
   (( n >= ${4:-1} )) || fail "$1" "$2 should have \`$3\`${4:+ ($4 times)}."
 }
-# Fails for each line of app code matching a pattern, except in one file.
+# Fails for each line of app code matching a pattern, except in the file allowed
+# to, which can be a glob naming two.
 only() {  # <id> <pattern> <file allowed to> <what>
   local hit
   while IFS= read -r hit; do
-    [[ -z "$hit" || "${hit%%:*}" == "$3" ]] && continue
+    [[ -z "$hit" || "${hit%%:*}" == ${~3} ]] && continue
     fail "$1" "${hit%%:*}:${${hit#*:}%%:*} $4."
   done < <(grep -rnE --include='*.swift' "$2" Pondscroll | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//')
 }
@@ -132,8 +133,15 @@ require I10 $WEB 'guard message.frameInfo.isMainFrame else { return }'
 
 # THREAT-MODEL I12
 SUMMARIZER=Pondscroll/Intelligence/ArticleSummarizer.swift
-only I12 '\bLanguageModelSession\(' $SUMMARIZER "talks to a language model. Only ArticleSummarizer does"
-only I12 'PrivateCloud' - "uses Apple's servers for a summary"
+CLOUD=Pondscroll/Intelligence/PrivateCloudSummarizer.swift
+SUMMARY=Pondscroll/Features/Articles/ArticleSummaryModel.swift
+only I12 '\bLanguageModelSession\(' 'Pondscroll/Intelligence/(ArticleSummarizer|PrivateCloudSummarizer).swift' "talks to a language model. Only the two summarizers do"
+# Making the model contacts Apple, so only its lazy property may.
+only I12 'PrivateCloudComputeLanguageModel\(' $CLOUD "uses Apple's servers. Only PrivateCloudSummarizer does"
+require I12 $CLOUD 'private lazy var model = PrivateCloudComputeLanguageModel()'
+only I12 '\bPrivateCloudSummarizer\(' $ENV "makes the summarizer that sends articles to Apple. Only AppEnvironment does, for ArticleSummaryModel"
+only I12 '\bcloudSummarizer\b' 'Pondscroll/(App/AppEnvironment|Features/Articles/ArticleSummaryModel).swift' "reaches Private Cloud Compute without the reader's choice being checked"
+require I12 $SUMMARY 'settings.summaryPreference.allowsCloud ? cloudSummarizer : nil'
 require I12 $SUMMARIZER 'private let model: SystemLanguageModel'
 require I12 $SUMMARIZER 'model: self.model,'
 

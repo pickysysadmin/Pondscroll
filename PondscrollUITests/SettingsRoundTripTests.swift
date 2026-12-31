@@ -228,4 +228,53 @@ nonisolated final class SettingsRoundTripTests: XCTestCase {
         XCTAssertTrue(lightAgain.isSelected, "The icon choice came back at its default")
         #endif
     }
+
+    /// Summaries stay on the device until the reader says otherwise, and the
+    /// choice is remembered (#76).
+    ///
+    /// Only the setting is under test. No article is summarized, so nothing is
+    /// sent to Private Cloud Compute.
+    @MainActor
+    func testSummaryPreferenceStartsOnDeviceAndSurvivesRelaunch() throws {
+        let app = UITest.launch(UITest.seeded)
+        XCTAssertTrue(UITest.openArticleList(in: app), "Pane 2 did not appear")
+        XCTAssertTrue(UITest.openSettings(in: app), "Settings did not open")
+        // The row under the picker, so a missing picker isn't just off-screen.
+        XCTAssertTrue(UITest.scrollTo("settings.ai.prompt", in: app), "No Summaries section")
+        let picker = UITest.element("settings.ai.preference", in: app)
+        try XCTSkipUnless(
+            picker.exists,
+            "This machine or build has no Private Cloud Compute to offer"
+        )
+        XCTAssertTrue(shows("This Device Only", picker), "Something is sent to Apple by default")
+
+        picker.tapOrClick()
+        let choice = app.descendants(matching: .any)["Private Cloud for Long Articles"]
+            .firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), "The picker's menu did not open")
+        choice.tapOrClick()
+        app.terminate()
+
+        let relaunched = UITest.launch(UITest.seeded, extra: [UITest.keepSettings])
+        XCTAssertTrue(UITest.openArticleList(in: relaunched), "Pane 2 did not appear on relaunch")
+        XCTAssertTrue(UITest.openSettings(in: relaunched), "Settings did not open on relaunch")
+        XCTAssertTrue(
+            UITest.scrollTo("settings.ai.preference", in: relaunched),
+            "The picker never appeared on relaunch"
+        )
+        XCTAssertTrue(
+            shows(
+                "Private Cloud for Long Articles",
+                UITest.element("settings.ai.preference", in: relaunched)
+            ),
+            "The choice came back at its default"
+        )
+    }
+
+    /// A menu picker reports its choice in its value on one platform and its
+    /// label on another.
+    @MainActor
+    private func shows(_ choice: String, _ picker: XCUIElement) -> Bool {
+        picker.label.contains(choice) || (picker.value as? String)?.contains(choice) == true
+    }
 }

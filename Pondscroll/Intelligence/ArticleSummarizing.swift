@@ -6,6 +6,43 @@
 import Foundation
 import FoundationModels
 
+/// The two models that can write a summary. The raw value is stored beside the
+/// summary, so don't rename a case.
+nonisolated enum SummaryEngine: String, Sendable {
+    case onDevice
+    /// Apple's servers. The article's text leaves the device.
+    case privateCloud
+}
+
+/// Which model summarizes, chosen in Settings (#76).
+///
+/// One choice rather than a switch plus a default, so no combination of the two
+/// can be contradictory. The raw value is what's stored.
+nonisolated enum SummaryPreference: String, CaseIterable, Identifiable, Sendable {
+    /// The default. Nothing leaves the device, and Private Cloud Compute isn't
+    /// even asked whether it's available.
+    case onDeviceOnly
+    /// Private Cloud Compute only for an article the on-device model can't fit.
+    case cloudForLongArticles
+    /// Private Cloud Compute, with the on-device model for when it can't be
+    /// reached or its daily limit is used up.
+    case cloudFirst
+
+    var id: String { rawValue }
+
+    var allowsCloud: Bool { self != .onDeviceOnly }
+
+    /// Short enough for an iPhone's picker row. The text below it in Settings
+    /// says "Private Cloud Compute" in full.
+    var displayName: String {
+        switch self {
+        case .onDeviceOnly: "This Device Only"
+        case .cloudForLongArticles: "Private Cloud for Long Articles"
+        case .cloudFirst: "Private Cloud First"
+        }
+    }
+}
+
 /// Whether the on-device model can be used, and why not when it can't.
 ///
 /// Pondscroll's own type rather than `SystemLanguageModel.Availability` for two
@@ -25,6 +62,21 @@ nonisolated enum SummaryAvailability: Equatable, Sendable {
     case modelNotReady
     /// A reason added after this build shipped.
     case unknown
+
+    init(_ availability: PrivateCloudComputeLanguageModel.Availability) {
+        switch availability {
+        case .available:
+            self = .available
+        case .unavailable(.deviceNotEligible):
+            self = .deviceNotEligible
+        case .unavailable(.systemNotReady):
+            self = .modelNotReady
+        case .unavailable:
+            self = .unknown
+        @unknown default:
+            self = .unknown
+        }
+    }
 
     init(_ availability: SystemLanguageModel.Availability) {
         switch availability {
@@ -95,6 +147,16 @@ nonisolated enum SummarizationError: Error, Equatable {
 
     case timedOut
 
+    /// Private Cloud Compute couldn't be reached: no network (#76).
+    case cloudUnreachable
+
+    /// Private Cloud Compute is down.
+    case cloudUnavailable
+
+    /// The reader's daily allowance is used up. Apple sets it per person, and
+    /// doesn't always say when it resets.
+    case cloudLimitReached(resetDate: Date?)
+
     case generationFailed(String)
 }
 
@@ -115,15 +177,37 @@ extension SummarizationError: LocalizedError {
             "Apple Intelligence is busy. Try again in a moment."
         case .timedOut:
             "Apple Intelligence took too long to respond. Try again."
+        case .cloudUnreachable:
+            "Private Cloud Compute couldn't be reached. Check your connection and try again."
+        case .cloudUnavailable:
+            "Private Cloud Compute isn't available right now. Try again later."
+        case .cloudLimitReached(let resetDate?):
+            "You've reached today's Private Cloud Compute limit. It resets \(resetDate.formatted(date: .abbreviated, time: .shortened))."
+        case .cloudLimitReached(nil):
+            "You've reached today's Private Cloud Compute limit. Try again tomorrow."
         case .generationFailed(let detail):
             "The summary couldn't be generated: \(detail)"
         }
     }
 }
 
+extension SummarizationError {
+
+    /// Whether the on-device model should have a go after Private Cloud Compute
+    /// failed this way (#76). Only the failures that say nothing about the
+    /// article: a refusal or an unsupported language would fail there too.
+    var isCloudOutage: Bool {
+        switch self {
+        case .cloudUnreachable, .cloudUnavailable, .cloudLimitReached: true
+        default: false
+        }
+    }
+}
+
 // MARK: - The seam
 
-/// One summarizer.
+/// One summarizer: the on-device model, or Private Cloud Compute (#76).
+/// `ArticleSummaryModel` decides which gets an article.
 ///
 /// A protocol for the same reason `FullTextExtracting` is one: the concrete
 /// implementation drives a system service the unit-test target cannot reach —

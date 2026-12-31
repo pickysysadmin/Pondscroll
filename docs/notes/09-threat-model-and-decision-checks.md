@@ -20,7 +20,7 @@ moved or removed six tags whose tests still passed, because another layer caught
 test only covered addresses that are allowed.
 
 Some rules are private code or WebKit's behaviour, which a unit test can't reach: the opener and
-share button (I6), the main-frame check (I10), the on-device model (I12), plain-text summaries
+share button (I6), the main-frame check (I10), which code may use each model (I12), plain-text summaries
 (I13), parts of the extraction web view (I17), where Readability.js comes from (I18), the stores a
 test launch gets (I34), and how the page session is used (I36). The script checks that those lines
 are still there. That's weaker than a test: it notices a line that's removed, not one that stops
@@ -36,6 +36,7 @@ Decisions no unit test can see. Each names its source.
 | Minimum of 27.0, not 27.1 | CLAUDE.md, Stack |
 | Mac app sandboxed, with the hardened runtime | THREAT-MODEL.md, System |
 | iCloud entitlements and `PONDSCROLL_ICLOUD` set together, and no CloudKit container | note 03, #63 |
+| The Private Cloud Compute entitlement and `PONDSCROLL_PCC` set together | note 10, #76 |
 | No `AsyncImage`, which skips the favicon rules | THREAT-MODEL.md, I27 |
 | Referrers left alone | SECURITY.md |
 | No `@AppStorage` | progress.md |

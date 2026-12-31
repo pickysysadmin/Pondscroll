@@ -129,6 +129,14 @@ The following are known security trade-offs that have been evaluated and accepte
   Mercury server for full-text extraction, it receives the URL of each article you fetch
   through it, plus its API key if you set one. Readability on the device needs no server.
 
+- **Private Cloud Compute summaries are off until you turn them on:** summaries are written
+  by the model on your device. If you choose Private Cloud Compute in Settings, the text of
+  the article and your summary instructions are sent to Apple's servers, either for every
+  article you summarize or only for ones too long for your device. Apple's
+  [published design](https://security.apple.com/blog/private-cloud-compute/) is that they're
+  used only to answer the request and aren't kept. The choice is made on each device and
+  doesn't sync. *From version 1.0.3.*
+
 - **Cached articles use the system's default file protection:** the local cache (article
   text, extracted full text, AI summaries and reading progress) is encrypted until the
   device is unlocked for the first time after a restart, and readable by the system after
@@ -138,4 +146,4 @@ The following are known security trade-offs that have been evaluated and accepte
 
 ---
 
-*This policy was last updated: 2026-11-21*
+*This policy was last updated: 2026-12-31*

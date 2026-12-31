@@ -53,13 +53,14 @@ struct SummaryAvailabilityTests {
 
     @Test("Every framework reason maps to one of ours")
     func mapsEveryReason() {
-        #expect(SummaryAvailability(.available) == .available)
-        #expect(SummaryAvailability(.unavailable(.deviceNotEligible)) == .deviceNotEligible)
+        typealias Model = SystemLanguageModel.Availability
+        #expect(SummaryAvailability(Model.available) == .available)
+        #expect(SummaryAvailability(Model.unavailable(.deviceNotEligible)) == .deviceNotEligible)
         #expect(
-            SummaryAvailability(.unavailable(.appleIntelligenceNotEnabled))
+            SummaryAvailability(Model.unavailable(.appleIntelligenceNotEnabled))
                 == .appleIntelligenceNotEnabled
         )
-        #expect(SummaryAvailability(.unavailable(.modelNotReady)) == .modelNotReady)
+        #expect(SummaryAvailability(Model.unavailable(.modelNotReady)) == .modelNotReady)
     }
 
     @Test("Only the available case has no message")
@@ -181,11 +182,53 @@ struct SummarizationErrorTests {
         )
     }
 
+    /// Private Cloud Compute's own errors (#76), which send the article to the
+    /// on-device model instead. A refusal mustn't.
+    @Test("Private Cloud Compute's errors map to outages, and the shared ones don't")
+    func cloudErrorsMap() {
+        let reset = Date(timeIntervalSince1970: 1_800_000_000)
+        typealias Cloud = PrivateCloudComputeLanguageModel.Error
+        #expect(
+            PrivateCloudSummarizer.mapped(Cloud.networkFailure(.init(debugDescription: "")))
+                == .cloudUnreachable
+        )
+        #expect(
+            PrivateCloudSummarizer.mapped(Cloud.serviceUnavailable(.init(debugDescription: "")))
+                == .cloudUnavailable
+        )
+        #expect(
+            PrivateCloudSummarizer.mapped(
+                Cloud.quotaLimitReached(.init(resetDate: reset, debugDescription: ""))
+            ) == .cloudLimitReached(resetDate: reset)
+        )
+        for outage: SummarizationError in [
+            .cloudUnreachable, .cloudUnavailable, .cloudLimitReached(resetDate: nil),
+        ] {
+            #expect(outage.isCloudOutage)
+        }
+
+        let refusal = PrivateCloudSummarizer.mapped(
+            LanguageModelError.guardrailViolation(.init(debugDescription: "no"))
+        )
+        #expect(refusal == .guardrailViolation)
+        #expect(!refusal.isCloudOutage)
+    }
+
+    @Test("Private Cloud Compute's availability maps to ours")
+    func cloudAvailabilityMaps() {
+        typealias Cloud = PrivateCloudComputeLanguageModel.Availability
+        #expect(SummaryAvailability(Cloud.available) == .available)
+        #expect(SummaryAvailability(Cloud.unavailable(.deviceNotEligible)) == .deviceNotEligible)
+        #expect(SummaryAvailability(Cloud.unavailable(.systemNotReady)) == .modelNotReady)
+    }
+
     @Test("Every error has user-facing text")
     func everyErrorReads() {
         let errors: [SummarizationError] = [
             .unavailable(.deviceNotEligible), .articleTooLong, .emptyArticle,
             .guardrailViolation, .unsupportedLanguage, .busy, .timedOut,
+            .cloudUnreachable, .cloudUnavailable, .cloudLimitReached(resetDate: nil),
+            .cloudLimitReached(resetDate: Date(timeIntervalSince1970: 1_800_000_000)),
             .generationFailed("detail"),
         ]
         for error in errors {

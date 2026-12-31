@@ -26,7 +26,7 @@ A minimal FreshRSS reader
 ## Promotional text (170)
 
 ```none
-A simple, fast RSS reader for your own FreshRSS server. Three panes, no clutter, full text on device, and summaries from Apple Intelligence that never leave your device.
+A simple, fast RSS reader for your own FreshRSS server. Three panes, no clutter, full text on device, and article summaries that run on your device by default.
 ```
 
 ## Keywords (100 bytes, comma-separated, no spaces)
@@ -59,8 +59,8 @@ A READER THAT GETS OUT OF THE WAY
 • Choose the font and text size for the list and the reader separately
 • Light, dark or follow the system, and a choice of app icons
 
-SUMMARIES THAT STAY ON YOUR DEVICE
-On devices with Apple Intelligence, Pondscroll can summarize a long article in a few lines. Summaries run on your device using Apple's on-device model. No article text is sent anywhere to be summarized, and you can change the instructions it follows.
+SUMMARIES ON YOUR DEVICE
+On devices with Apple Intelligence, Pondscroll can summarize an article in a few lines, and you can change the instructions it follows. Summaries run on your device using Apple's on-device model, and no article text is sent anywhere. For very long articles you can choose to turn on Apple's Private Cloud Compute, which is off unless you do.
 
 QUICK TO TRIAGE
 • Swipe an article to mark it read or unread, or mark a whole folder read at once
@@ -69,7 +69,7 @@ QUICK TO TRIAGE
 • Share an article, copy its title or open the original page
 
 PRIVATE BY DESIGN
-No accounts with us, no analytics, no ads, no tracking. Pondscroll talks to your FreshRSS server and to the sites your articles come from, and that's it. Turn on iCloud and your account and settings follow you to your other devices through your own iCloud.
+No accounts with us, no analytics, no ads, no tracking. Pondscroll talks to your FreshRSS server and to the sites your articles come from, and that's it unless you turn on something more. Turn on iCloud and your account and settings follow you to your other devices through your own iCloud.
 
 WHAT YOU NEED
 A FreshRSS server reachable over HTTPS, with API access turned on and an API password set in your FreshRSS profile. Pondscroll does not host feeds, and it doesn't work with other RSS services.
@@ -143,6 +143,7 @@ Things to try:
 - The text size button at the top of the reader changes the font and size.
 - The document button in the reader's bottom bar fetches the full article text on device.
 - On a device with Apple Intelligence turned on, the Apple Intelligence button in the bottom bar summarizes the article on device. On other devices that button is not shown.
+- Settings > Summaries > Summarize With can use Apple's Private Cloud Compute instead. It is off by default, and the setting says what is sent.
 - Swipe right on an article in the list to mark it read or unread.
 - The gear in the sidebar opens Settings.
 
@@ -160,8 +161,9 @@ an empty sidebar.
 
 **Data Not Collected.** The app sends nothing to Eric or any third party: the only
 network traffic is to the user's own FreshRSS server, the article sites, and Apple
-(iCloud, StoreKit). Apple's definition of "collect" is transmitting data off device
-in a way the developer or a partner can access, and none of that does.
+(iCloud, StoreKit, and Private Cloud Compute if the user turns it on). Apple's definition of "collect" is transmitting data off device
+in a way the developer or a partner can access, and none of that does. `docs/notes/10-private-cloud-compute.md` has the
+reasoning for Private Cloud Compute.
 
 ## Age rating
 

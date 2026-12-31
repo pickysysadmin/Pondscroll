@@ -70,7 +70,7 @@ nonisolated final class AccessibilityTests: XCTestCase {
                 isOneOf: [
                     "Summarize article",
                     "Show summary",
-                    "Too long to summarize on this device"
+                    "Too long to summarize"
                 ],
                 in: app
             )

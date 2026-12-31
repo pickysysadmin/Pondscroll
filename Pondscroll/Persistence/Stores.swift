@@ -55,7 +55,10 @@ nonisolated protocol ArticleStore: Sendable {
     /// so not part of `upsert`, and `Article.apply` leaves `aiSummary` alone so
     /// a re-synced article keeps a summary the model already spent time
     /// generating.
-    func setAISummary(_ summary: String?, id: String) async throws
+    ///
+    /// `engine` is which model wrote it, because the summary sheet says whether
+    /// the article left the device (#76). Ignored when clearing.
+    func setAISummary(_ summary: String?, by engine: SummaryEngine, id: String) async throws
 
     /// Records how far through the body the reader had scrolled, 0…1, or clears
     /// it with nil.
