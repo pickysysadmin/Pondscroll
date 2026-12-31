@@ -6,6 +6,9 @@ Nothing here is referenced by `Pondscroll.xcodeproj`. The Xcode project uses
 file-system synchronized groups, which auto-add anything inside `Pondscroll/`
 to the app target — so design artifacts live here at the repo root instead.
 
+The threat model is at the repo root, in [`THREAT-MODEL.md`](../THREAT-MODEL.md), next to the
+public security policy.
+
 ## Layout
 
 | Path | Contents |
