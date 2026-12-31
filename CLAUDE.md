@@ -170,6 +170,22 @@ it stays current across Xcode updates. Don't export or copy skills by hand, and 
 - Views read from protocols and stores, not straight from a `ModelContext`. Use
   `#if os(macOS)` only where the platforms really differ.
 
+## Hostile servers
+
+Treat everything a server, feed or web page sends as chosen by an attacker (#135,
+`docs/notes/08-hostile-servers.md`):
+
+- Read responses with `BoundedResponse.data`, on `URLSession.keepingNothing`. A sync answer over
+  its limit throws. Never use part of one.
+- Check a number before converting it. `Int(_:)` and `.seconds(_:)` crash on NaN and on anything
+  out of range.
+- Give every `FetchDescriptor` a limit, or page with `ModelContext.forEachPage`.
+- Compare addresses with `WebOrigin`, never by host or port.
+
+`scripts/run-tests.sh` checks this first. A line that has to differ says why on the line above:
+`// network-rule:`, `// fetch-rule:` or `// origin-rule:`. The reason must be true every time.
+Never add one only to make the check pass.
+
 ## Settled decisions
 
 `docs/notes/` records what was decided and fixed, and why. Reading it when you touch the code

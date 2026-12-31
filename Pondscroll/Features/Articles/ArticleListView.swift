@@ -653,10 +653,12 @@ private struct ArticleListBottomBar: View {
                 .accessibilityLabel("Smaller text")
                 .accessibilityIdentifier("articles.type.smaller")
 
+                // network-rule: `AppSettings.clamp` bounded it.
                 Text("\(Int(settings.listFontSize.rounded()))")
                     .monospacedDigit()
                     .frame(minWidth: 28)
                     .foregroundStyle(Palette.secondaryText)
+                    // network-rule: `AppSettings.clamp` bounded it.
                     .accessibilityLabel("Text size \(Int(settings.listFontSize.rounded()))")
                     .accessibilityIdentifier("articles.type.size")
 

@@ -150,6 +150,7 @@ struct SettingsView: View {
     }
 
     private static func describe(_ account: GReaderCredentials) -> String {
+        // origin-rule: only names the account.
         "\(account.username) on \(account.serverURL.host() ?? account.serverURL.absoluteString)"
     }
 
@@ -587,6 +588,7 @@ struct SettingsView: View {
             return "The stored key will be pinned to this address the first time it is used."
         }
         let configured = ServiceKeyHost.of(settings.setting(for: .fiveFilters).url)
+        // origin-rule: only picks the sentence. `ServiceKeyStoring` decides where the key goes.
         guard configured != keyHost else { return "The stored key is sent only to \(keyHost)." }
         return "The stored key is pinned to \(keyHost) and will not be sent to this address. "
             + "Save it again to move it."

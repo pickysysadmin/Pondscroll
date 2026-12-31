@@ -619,10 +619,12 @@ struct ArticleReaderView: View {
                 .accessibilityLabel("Smaller text")
                 .accessibilityIdentifier("reader.type.smaller")
 
+                // network-rule: `AppSettings.clamp` bounded it.
                 Text("\(Int(settings.fontSize.rounded()))")
                     .monospacedDigit()
                     .frame(minWidth: 28)
                     .foregroundStyle(Palette.secondaryText)
+                    // network-rule: `AppSettings.clamp` bounded it.
                     .accessibilityLabel("Text size \(Int(settings.fontSize.rounded()))")
                     .accessibilityIdentifier("reader.type.size")
 
@@ -867,6 +869,7 @@ private struct DismissingBarMessage: View {
             }
             .task {
                 do {
+                    // network-rule: a constant from the caller, in this file.
                     try await Task.sleep(for: .seconds(duration))
                     onDismiss()
                 } catch {

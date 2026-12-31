@@ -40,7 +40,7 @@ final class LocalReadabilityExtractor {
     private var webView: WKWebView?
     private var loader: LoadObserver?
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = .keepingNothing) {
         self.session = session
     }
 
@@ -71,9 +71,13 @@ final class LocalReadabilityExtractor {
         // Bounded rather than buffered whole: the URL came from the feed and the
         // page at it chooses its own length. `BoundedResponse` also makes the
         // `HTTPURLResponse` check, for the reason it documents there.
+        //
+        // Its own cookies, for this page only. See `withOwnCookies`.
+        let pageSession = session.withOwnCookies()
+        defer { pageSession.finishTasksAndInvalidate() }
         let (data, http) = try await BoundedResponse.data(
             for: request,
-            on: session,
+            on: pageSession,
             delegate: redirectPolicy
         )
         // The redirect policy refuses a hop by stopping the chain, which hands

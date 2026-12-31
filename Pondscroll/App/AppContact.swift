@@ -38,6 +38,7 @@ nonisolated enum AppContact {
         guard let url = bundle.url(forResource: "Readability-LICENSE", withExtension: "txt") else {
             return nil
         }
+        // network-rule: a file in the app bundle.
         return try? String(contentsOf: url, encoding: .utf8)
     }
 }

@@ -95,32 +95,38 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
             descriptor.propertiesToFetch = properties
         }
 
-        let search = query.normalizedSearchText
-
-        // The limit can only be pushed into the fetch when nothing filters
-        // afterwards; otherwise it would cap the candidates, not the results.
-        if search == nil, let limit = query.limit {
-            descriptor.fetchLimit = limit
+        guard let search = query.normalizedSearchText else {
+            // The limit can only be pushed into the fetch when nothing filters
+            // afterwards; otherwise it would cap the candidates, not the results.
+            if let limit = query.limit { descriptor.fetchLimit = limit }
+            return try modelContext.fetch(descriptor)
         }
 
-        var results = try modelContext.fetch(descriptor)
-
-        if let search {
-            // Filtered in memory rather than in the predicate: SwiftData's
-            // predicate support for case- and diacritic-insensitive string
-            // matching is uneven across releases, and Pane 2's search is always
-            // scoped to the current selection, so the candidate set is small.
-            // Body text has no index that a predicate could use anyway.
-            results = results.filter {
+        // Filtered in memory rather than in the predicate: SwiftData's
+        // predicate support for case- and diacritic-insensitive string
+        // matching is uneven across releases, and body text has no index that a
+        // predicate could use anyway.
+        //
+        // A page at a time (#135), because a search reads whole bodies and the
+        // server decides how many there are. It stops once there are enough
+        // results. The id settles ties, so no page repeats or skips a row.
+        descriptor.sortBy.append(SortDescriptor(\.id))
+        descriptor.fetchLimit = Self.fetchBatchSize
+        var results: [Article] = []
+        var offset = 0
+        while true {
+            descriptor.fetchOffset = offset
+            let page = try modelContext.fetch(descriptor)
+            results += page.filter {
                 $0.title.localizedStandardContains(search)
                     || $0.contentHTML.localizedStandardContains(search)
             }
-            if let limit = query.limit {
-                results = Array(results.prefix(limit))
+            if let limit = query.limit, results.count >= limit {
+                return Array(results.prefix(limit))
             }
+            guard page.count == Self.fetchBatchSize else { return results }
+            offset += page.count
         }
-
-        return results
     }
 
     func article(id: String) throws -> ArticleSnapshot? {
@@ -209,14 +215,19 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
 
     func unreadIDs(inScope scope: ArticleQuery.Scope) throws -> Set<String> {
         let (anyFeed, scopeFeedIDs) = try resolve(scope)
-        var descriptor = FetchDescriptor<Article>(
-            predicate: #Predicate<Article> { article in
+        // In pages (#135): unread articles are never pruned, so the server
+        // decides how many there are. Bodies are the bulk of an article row and
+        // nothing here reads them.
+        var ids: Set<String> = []
+        try modelContext.forEachPage(
+            matching: #Predicate<Article> { article in
                 (anyFeed || scopeFeedIDs.contains(article.feedID)) && !article.isRead
-            }
-        )
-        // Bodies are the bulk of an article row and nothing here reads them.
-        descriptor.propertiesToFetch = [\.id]
-        return Set(try modelContext.fetch(descriptor).map(\.id))
+            },
+            fetching: [\.id]
+        ) { page in
+            for article in page { ids.insert(article.id) }
+        }
+        return ids
     }
 
     func unreadCount(inScope scope: ArticleQuery.Scope) throws -> Int {
@@ -248,6 +259,7 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
         // this runs after every open, toggle and sync, and the old cost grew
         // with the unread backlog. Feeds carry their icons, so fetch only the
         // two columns the roll-up reads.
+        // fetch-rule: no more feeds than one subscription list held, since `replaceFeeds` deletes the rest.
         var feedDescriptor = FetchDescriptor<Feed>()
         feedDescriptor.propertiesToFetch = [\.id, \.categoryID]
         let feeds = try modelContext.fetch(feedDescriptor)
@@ -275,12 +287,13 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
         )
         if byFeed.values.reduce(0, +) < total {
             let known = feeds.map(\.id)
-            var orphans = FetchDescriptor<Article>(
-                predicate: #Predicate { !$0.isRead && !known.contains($0.feedID) }
-            )
-            orphans.propertiesToFetch = [\.feedID]
-            for article in try modelContext.fetch(orphans) {
-                byFeed[article.feedID, default: 0] += 1
+            // In pages (#135): the server names each article's feed, so it could
+            // send any number that belong to none.
+            try modelContext.forEachPage(
+                matching: #Predicate<Article> { !$0.isRead && !known.contains($0.feedID) },
+                fetching: [\.feedID]
+            ) { page in
+                for article in page { byFeed[article.feedID, default: 0] += 1 }
             }
         }
 
@@ -321,16 +334,12 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
     /// this method just stamped are still nil to the predicate below, and every
     /// one of them survives a prune it should not have.
     private func stampUnreadableReadDates() throws {
-        let unstamped = FetchDescriptor<Article>(
-            predicate: #Predicate { $0.isRead && $0.readAt == nil }
-        )
-        let articles = try modelContext.fetch(unstamped)
-        guard !articles.isEmpty else { return }
-
-        for article in articles {
-            article.readAt = article.crawledAt
+        // Each page is saved as it's done (#135).
+        try modelContext.forEachPage(
+            matching: #Predicate<Article> { $0.isRead && $0.readAt == nil }
+        ) { page in
+            for article in page { article.readAt = article.crawledAt }
         }
-        try modelContext.save()
     }
 
     // MARK: - Whole-cache deletion
@@ -359,6 +368,7 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
     // MARK: - Pending operations
 
     func pendingOperations() throws -> [PendingOperationSnapshot] {
+        // fetch-rule: one row for each article the reader changed and each Mark All Read. No server adds any.
         let descriptor = FetchDescriptor<PendingOperation>(
             sortBy: [SortDescriptor(\PendingOperation.createdAt)]
         )
@@ -406,6 +416,7 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
     // MARK: - Feeds and categories
 
     func categories() throws -> [CategorySnapshot] {
+        // fetch-rule: no more folders than one tag list held, since `replaceCategories` deletes the rest.
         let descriptor = FetchDescriptor<FeedCategory>(
             sortBy: [SortDescriptor(\FeedCategory.sortIndex)]
         )
@@ -413,12 +424,14 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
     }
 
     func feeds() throws -> [FeedSnapshot] {
+        // fetch-rule: no more feeds than one subscription list held, since `replaceFeeds` deletes the rest.
         let descriptor = FetchDescriptor<Feed>(sortBy: [SortDescriptor(\Feed.sortIndex)])
         return try modelContext.fetch(descriptor).map(\.snapshot)
     }
 
     func feeds(inCategory categoryID: String) throws -> [FeedSnapshot] {
         let target: String? = categoryID
+        // fetch-rule: no more feeds than one subscription list held, since `replaceFeeds` deletes the rest.
         let descriptor = FetchDescriptor<Feed>(
             predicate: #Predicate { $0.categoryID == target },
             sortBy: [SortDescriptor(\Feed.sortIndex)]
@@ -432,6 +445,7 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
         let folders = tags.filter(\.isFolder)
 
         var known = Dictionary(
+            // fetch-rule: no more folders than one tag list held, since `replaceCategories` deletes the rest.
             try modelContext.fetch(FetchDescriptor<FeedCategory>()).map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
@@ -475,6 +489,7 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
         guard !subscriptions.isEmpty else { return }
 
         var known = Dictionary(
+            // fetch-rule: no more feeds than one subscription list held, since `replaceFeeds` deletes the rest.
             try modelContext.fetch(FetchDescriptor<Feed>()).map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
@@ -539,6 +554,7 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
 
     private func feedIDs(inCategory categoryID: String) throws -> [String] {
         let target: String? = categoryID
+        // fetch-rule: no more feeds than one subscription list held, since `replaceFeeds` deletes the rest.
         var descriptor = FetchDescriptor<Feed>(predicate: #Predicate { $0.categoryID == target })
         descriptor.propertiesToFetch = [\.id]
         return try modelContext.fetch(descriptor).map(\.id)
@@ -550,6 +566,7 @@ actor SwiftDataStore: ArticleStore, FeedStore, PendingOperationStore {
 
         for start in stride(from: 0, to: ids.count, by: Self.fetchBatchSize) {
             let batch = Array(ids[start..<min(start + Self.fetchBatchSize, ids.count)])
+            // fetch-rule: at most `fetchBatchSize` rows, one for each id in the batch, since `id` is unique.
             let descriptor = FetchDescriptor<Article>(
                 predicate: #Predicate { batch.contains($0.id) }
             )

@@ -177,7 +177,7 @@ Accepted risks. Don't report these again unless something they rest on has chang
   - I15 Every redirect of those fetches passes the same check. Enforced:
     `Pondscroll/Extraction/PrivateNetworkGuard.swift` `PublicHostRedirectPolicy`.
   - I16 A page is refused past 16 MB and an image past 8 MB, counted as it arrives. Enforced:
-    `Pondscroll/Extraction/BoundedResponse.swift` `data`, `maximumBytes`;
+    `Pondscroll/Extraction/BoundedResponse.swift` `data`, `BoundedBodyReader`, `maximumBytes`;
     `Pondscroll/Intelligence/ImageText.swift` `maximumBytes`.
   - I17 Readability works on the page with its own JavaScript off, every subresource blocked, no
     navigation, no lasting storage and a 30-second limit. Enforced:
@@ -185,6 +185,11 @@ Accepted risks. Don't report these again unless something they rest on has chang
     `LoadObserver`, `timeout`.
   - I18 Readability.js comes only from the app bundle. Enforced:
     `Pondscroll/Extraction/BundledReadability.swift` `script`.
+  - I36 The app's own requests keep no cookies, cache or credentials. The one exception is an
+    article page, which has cookies of its own until that fetch ends (#135). Enforced:
+    `Pondscroll/Networking/PrivateSession.swift` `keepingNothing`, `withOwnCookies`,
+    `SharedSessionLeftovers`; `Pondscroll/Extraction/LocalReadability.swift` `withOwnCookies`;
+    `scripts/check-network-rules.sh`.
 
 ### S3 Sync with FreshRSS, and the store
 
@@ -208,7 +213,9 @@ Accepted risks. Don't report these again unless something they rest on has chang
     `Pondscroll/Persistence/SwiftDataStore.swift` `replaceFeeds`.
   - I23 A time from the server is held to a plausible range, and turning one into an integer can't
     trap (#37). Enforced: `Pondscroll/Networking/GReaderDTOs.swift` `plausibleSeconds`, `crawledAt`;
-    `Pondscroll/Networking/GReaderClient.swift` `epochUnits`.
+    `Pondscroll/Networking/GReaderClient.swift` `epochUnits`. The same goes for a number in the
+    settings, which can come from iCloud (#135). Enforced:
+    `Pondscroll/Features/Settings/AppSettings.swift` `wholeNumber`, `clamp`.
   - I24 Mark All Read never covers a time later than now. Enforced:
     `Pondscroll/Sync/PendingOperationQueue.swift` `markAllRead`;
     `Pondscroll/Networking/GReaderDTOs.swift` `storedCrawledAt`.
@@ -221,6 +228,18 @@ Accepted risks. Don't report these again unless something they rest on has chang
     It's at most 512 KB and has to begin like an image. Enforced:
     `Pondscroll/Networking/FaviconLoader.swift` `fetch`, `matches`, `SameHostRedirectPolicy`,
     `maxBytes`, `looksLikeImage`.
+  - I35 Every sync answer has a size limit, counted as it arrives. One that goes over is an error,
+    and no part of it is used (#135). Enforced: `Pondscroll/Networking/GReaderClient.swift`
+    `bounded`, `maxResponseBytes`, `maxContentsResponseBytes`, `maxTokenResponseBytes`;
+    `scripts/check-network-rules.sh`.
+  - I37 A sign-in is followed only within the server's own scheme, host and port, and every other
+    sync or service request only to `https`. An address with a part that can't be read matches
+    nothing (#135). Enforced: `Pondscroll/Networking/GReaderClient.swift` `performLogin`,
+    `RedirectRecorder`; `Pondscroll/Extraction/RemoteExtractionService.swift` `RedirectRecorder`;
+    `Pondscroll/Networking/WebOrigin.swift` `isSame`; `scripts/check-origin-rules.sh`.
+  - I38 A fetch from the store has a limit, goes a page at a time, or says what bounds it (#135).
+    Enforced: `Pondscroll/Persistence/PagedFetch.swift` `forEachPage`;
+    `Pondscroll/Persistence/SwiftDataStore.swift` `matches`; `scripts/check-fetch-rules.sh`.
   - I28 Removing or switching the account waits for the running sync to stop, then deletes
     everything cached (#43). Enforced: `Pondscroll/App/AppEnvironment.swift` `stopSync`, `signOut`,
     `purgeCachedData`; `Pondscroll/Persistence/SwiftDataStore.swift` `deleteEverything`.

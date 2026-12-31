@@ -38,6 +38,14 @@ nonisolated enum GReaderError: Error, Equatable {
     /// and was refused. The address is the server's problem to fix, not the
     /// account's — which is the whole reason this is not `unauthorized`.
     case redirectedAndUnauthorized(host: String)
+
+    /// A redirect pointed somewhere the request mustn't go: anywhere but the
+    /// server in Settings for a login, or plain http for the rest (#135).
+    case redirectRefused(host: String)
+
+    /// An answer ran past its limit in `GReaderClient`, so it was dropped whole
+    /// rather than used in part (#135).
+    case responseTooLarge(megabytes: Int)
 }
 
 extension GReaderError: LocalizedError {
@@ -63,6 +71,13 @@ extension GReaderError: LocalizedError {
             sign-in credentials, and then refused it. Check the server address \
             in Settings — this isn't a problem with your username or password.
             """
+        case .redirectRefused(let host):
+            """
+            The server tried to send Pondscroll to \(host.isEmpty ? "another address" : host), \
+            so it stopped. Check the server address in Settings.
+            """
+        case .responseTooLarge(let megabytes):
+            "The server sent more than \(megabytes) MB in one answer, so Pondscroll stopped reading it."
         }
     }
 }

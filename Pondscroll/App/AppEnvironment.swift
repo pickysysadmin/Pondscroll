@@ -279,6 +279,7 @@ final class AppEnvironment {
     var needsAccount: Bool { credentials == nil }
 
     /// The FreshRSS host, shown at the top of Pane 1.
+    // origin-rule: only shows the server's name in the sidebar.
     var serverHost: String { credentials?.serverURL.host() ?? "No account" }
 
     /// The two accounts behind `accountConflict`.
@@ -323,7 +324,7 @@ final class AppEnvironment {
         credentialStore: (any CredentialStoring)? = nil,
         defaults: UserDefaults? = nil,
         inMemory: Bool? = nil,
-        session: URLSession = .shared,
+        session: URLSession = .keepingNothing,
         cloudSettings: (any KeyValueStoring)? = nil,
         cloudCredentials: (any CredentialStoring)? = nil,
         cloudServiceKeys: (any ServiceKeyMirroring)? = nil,
@@ -550,6 +551,13 @@ final class AppEnvironment {
     func applyRetention() {
         let policy = settings.retentionPolicy
         Task { await pruner.setPolicy(policy) }
+    }
+
+    /// Clears what earlier builds left in the shared cache and cookie store.
+    /// Those belong to the whole process, so tests leave them alone.
+    func purgeSharedSessionLeftovers() async {
+        guard !isUITesting, !Self.isHostingTests else { return }
+        await SharedSessionLeftovers.purge()
     }
 
     /// Hands the icon setting to the system.

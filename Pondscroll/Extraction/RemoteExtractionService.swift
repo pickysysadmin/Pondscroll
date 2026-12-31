@@ -35,7 +35,7 @@ nonisolated struct RemoteExtractionService: ArticleExtracting {
         service: FullTextService,
         baseURL: URL,
         apiKey: String? = nil,
-        session: URLSession = .shared
+        session: URLSession = .keepingNothing
     ) throws {
         guard baseURL.scheme?.lowercased() == "https" else {
             throw ExtractionError.insecureScheme(baseURL.scheme ?? "")
@@ -58,7 +58,10 @@ nonisolated struct RemoteExtractionService: ArticleExtracting {
         // its JSON reaches the decoder before anything has looked at its size.
         let (data, http) = try await BoundedResponse.data(
             for: try request(for: url),
-            on: session
+            on: session,
+            // The service's address has to be https, so a redirect does too. The
+            // refused hop comes back as the redirect, which isn't a 2xx below.
+            delegate: RedirectRecorder { $0.scheme?.lowercased() == "https" }
         )
         guard (200..<300).contains(http.statusCode) else {
             throw ExtractionError.httpFailure(status: http.statusCode)

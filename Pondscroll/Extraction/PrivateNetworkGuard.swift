@@ -40,6 +40,7 @@ nonisolated enum PrivateNetworkGuard {
         guard url.scheme?.lowercased() == "https" else {
             throw ExtractionError.insecureArticleLink(url.scheme ?? "")
         }
+        // origin-rule: asks whether the host is private, not whether two match.
         guard let host = url.host(percentEncoded: false), !host.isEmpty else {
             throw ExtractionError.privateAddress("")
         }
@@ -63,6 +64,7 @@ nonisolated enum PrivateNetworkGuard {
     /// afford to wait — ``validate(_:)`` is the version that gets that right.
     static func validateBlocking(_ url: URL) throws {
         try validateWithoutResolving(url)
+        // origin-rule: the name to look up.
         guard let host = url.host(percentEncoded: false) else { return }
 
         // Resolution *failing* is not evidence of anything. A proxied client
@@ -289,6 +291,7 @@ nonisolated final class PublicHostRedirectPolicy: NSObject, URLSessionTaskDelega
             // chain actually died on, and a later one would only describe
             // wherever a retry wandered to next.
             lock.withLock {
+                // origin-rule: only names the host in the error message.
                 if refused == nil { refused = request.url?.host() ?? "" }
             }
             completionHandler(nil)

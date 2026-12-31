@@ -216,7 +216,7 @@ struct PrivateNetworkGuardTests {
     /// `URLSession` looks for compiles perfectly and is then never called, which
     /// is precisely how this bug would come back. This drives a real redirect
     /// through a real `URLSession` and asserts the hop was refused.
-    @Test("URLSession actually consults the policy, and honours a refusal", .serialized)
+    @Test("URLSession actually consults the policy, and honours a refusal")
     func sessionConsultsThePolicy() async throws {
         defer { StubURLProtocol.reset() }
         let loopback = try url("http://127.0.0.1:8080/admin")
@@ -243,7 +243,7 @@ struct PrivateNetworkGuardTests {
         #expect(policy.refusedHost == "127.0.0.1")
     }
 
-    @Test("A redirect the policy allows is followed to its target", .serialized)
+    @Test("A redirect the policy allows is followed to its target")
     func allowedRedirectIsFollowed() async throws {
         defer { StubURLProtocol.reset() }
         let canonical = try url("https://93.184.216.34/canonical")

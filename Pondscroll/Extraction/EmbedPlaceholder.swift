@@ -363,7 +363,9 @@ nonisolated enum EmbedPlaceholder {
     private static func soundCloud(query: [String: String]) -> String? {
         guard let target = query["url"],
               let components = URLComponents(string: target),
+              // origin-rule: picks which card to draw. Its link goes out as an ordinary link.
               let host = components.host?.lowercased(),
+              // origin-rule: as above.
               host == "soundcloud.com" || host == "www.soundcloud.com" || host == "m.soundcloud.com"
         else { return nil }
         let segments = components.path.split(separator: "/").map(String.init)
@@ -437,6 +439,7 @@ nonisolated enum EmbedPlaceholder {
         // A protocol-relative `//player.vimeo.com/video/1` parses here with a
         // host and no scheme, which is right — feeds write embeds that way, and
         // the renderer resolves the scheme from the document's own base.
+        // origin-rule: picks which card to draw. Nothing is fetched from it.
         guard let host = URLComponents(string: url)?.host?.lowercased(),
               host.split(separator: ".").count >= 2
         else { return nil }
@@ -451,6 +454,7 @@ nonisolated enum EmbedPlaceholder {
     /// The host as the card prints it. `www.` carries no information and costs
     /// four characters of a line that has to fit on a phone.
     private static func displayHost(_ host: String) -> String {
+        // origin-rule: only shown.
         host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 

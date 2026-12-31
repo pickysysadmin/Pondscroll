@@ -62,6 +62,7 @@ nonisolated enum SummaryBudget {
     /// The conservative fallback count. Rounded up, so a text that lands
     /// between two tokens is treated as the larger.
     static func estimatedTokens(in text: String) -> Int {
+        // network-rule: a string's length over a constant.
         Int((Double(text.count) / charactersPerToken).rounded(.up))
     }
 }

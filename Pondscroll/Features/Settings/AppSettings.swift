@@ -686,16 +686,16 @@ final class AppSettings {
         // before the picker existed, so an existing install can carry a number no
         // case names. Snapping to the closest one keeps 12 at 2 weeks instead of
         // silently widening it to the default month.
-        if let stored = storage.double(forKey: Key.retentionDays) {
-            retentionPolicy = .nearest(toDays: Int(stored.rounded()))
+        if let stored = storage.double(forKey: Key.retentionDays).flatMap(Self.wholeNumber) {
+            retentionPolicy = .nearest(toDays: stored)
         }
         // Clamped, not snapped to a preset: this key held one of nine fixed
         // rates before the field existed, and every one of them is inside the
         // range the field accepts — so an existing install, and a device still
         // mirroring in one of those numbers, both land on their own value
         // unchanged.
-        if let stored = storage.double(forKey: Key.wordsPerMinute) {
-            wordsPerMinute = ReadingSpeed.clamped(Int(stored.rounded()))
+        if let stored = storage.double(forKey: Key.wordsPerMinute).flatMap(Self.wholeNumber) {
+            wordsPerMinute = ReadingSpeed.clamped(stored)
         }
         // A raw value no case names — a placement some later build offered,
         // arriving through the mirror — leaves the default where it is, the same
@@ -745,7 +745,22 @@ final class AppSettings {
         fontFamily = .system
     }
 
-    nonisolated private static func clamp(_ size: Double) -> Double {
-        min(max(size, fontSizeRange.lowerBound), fontSizeRange.upperBound)
+    /// A stored number as an `Int`, which traps on NaN and on anything out of
+    /// range (#135). These are read at launch, and one of them can come from
+    /// iCloud, so a bad value would crash the app every time it opened.
+    ///
+    /// Nil for one no version ever wrote, and the setting keeps its default. A
+    /// guess would be worse: retention reads a low number as "delete".
+    nonisolated static func wholeNumber(_ stored: Double) -> Int? {
+        // False for NaN as well.
+        guard abs(stored) <= 1_000_000 else { return nil }
+        // network-rule: well inside `Int`'s range, from the line above.
+        return Int(stored.rounded())
+    }
+
+    nonisolated static func clamp(_ size: Double) -> Double {
+        // NaN passes straight through `min` and `max`.
+        guard !size.isNaN else { return defaultFontSize }
+        return min(max(size, fontSizeRange.lowerBound), fontSizeRange.upperBound)
     }
 }

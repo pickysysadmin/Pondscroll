@@ -445,6 +445,7 @@ nonisolated enum ReaderDocument {
 
     /// Whole points, so the CSS never carries a float's trailing noise.
     private static func size(_ points: Double) -> String {
+        // network-rule: the reader's text size, which `AppSettings.clamp` bounded.
         "\(Int(points.rounded()))px"
     }
 

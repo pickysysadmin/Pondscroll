@@ -33,6 +33,7 @@ nonisolated enum BundledReadability {
     @concurrent
     static func script(in bundle: Bundle = .main) async throws -> String {
         guard let url = bundle.url(forResource: "Readability", withExtension: "js"),
+              // network-rule: a file in the app bundle.
               let text = try? String(contentsOf: url, encoding: .utf8) else {
             throw Failure.scriptMissing
         }

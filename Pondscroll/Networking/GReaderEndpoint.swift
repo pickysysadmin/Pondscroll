@@ -52,7 +52,9 @@ nonisolated struct GReaderEndpoint: Sendable, Equatable {
         guard scheme == "https" else {
             throw GReaderError.insecureScheme(scheme)
         }
-        guard let host = serverURL.host(), !host.isEmpty else {
+        // A host or port that can't be read clearly is refused here, because
+        // `URLSession` would still connect somewhere (#135).
+        guard WebOrigin(serverURL) != nil else {
             throw GReaderError.malformedServerURL(serverURL.absoluteString)
         }
 

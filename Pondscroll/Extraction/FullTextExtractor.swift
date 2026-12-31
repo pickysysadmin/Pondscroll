@@ -40,7 +40,7 @@ final class FullTextExtractor: FullTextExtracting {
     init(
         settings: AppSettings,
         keys: any ServiceKeyStoring = KeychainServiceKeyStore(),
-        session: URLSession = .shared
+        session: URLSession = .keepingNothing
     ) {
         self.settings = settings
         self.keys = keys
@@ -110,7 +110,7 @@ final class FullTextExtractor: FullTextExtracting {
             // the pin doesn't match, and Full-Text RSS answers an unkeyed
             // request with its own error rather than the app inventing one.
             let apiKey = service == .fiveFilters
-                ? keys.key(for: service, host: ServiceKeyHost.of(baseURL) ?? "")
+                ? ServiceKeyHost.of(baseURL).flatMap { keys.key(for: service, host: $0) }
                 : nil
             let remote = try RemoteExtractionService(
                 service: service,

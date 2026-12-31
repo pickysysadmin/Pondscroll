@@ -182,6 +182,7 @@ struct FeedSidebarView: View {
                 withAnimation(.linear(duration: Self.arrowTurn)) {
                     arrowAngle += 360
                 }
+                // network-rule: a constant.
                 try? await Task.sleep(for: .seconds(Self.arrowTurn))
             } while environment.syncState.isSyncing
 

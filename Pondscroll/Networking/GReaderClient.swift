@@ -140,7 +140,7 @@ actor GReaderClient: GReaderAPI {
     /// In-flight login, so concurrent first calls share one round trip.
     private var loginTask: Task<String, Error>?
 
-    init(credentials: GReaderCredentials, session: URLSession = .shared) throws {
+    init(credentials: GReaderCredentials, session: URLSession = .keepingNothing) throws {
         self.endpoint = try GReaderEndpoint(serverURL: credentials.serverURL)
         self.credentials = credentials
         self.session = session
@@ -172,8 +172,18 @@ actor GReaderClient: GReaderAPI {
             username: credentials.username,
             password: credentials.password
         )
-        let (data, response) = try await session.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        // The username and password are in the body, and a 307 or 308 sends the
+        // body again to wherever it points. So a login goes only to the origin
+        // in Settings (#135). A server that has moved doesn't sync either way:
+        // the calls that follow would lose their token to the same redirect.
+        let origin = request.url.flatMap { WebOrigin($0) }
+        let recorder = RedirectRecorder { url in
+            WebOrigin(url)?.isSame(as: origin) ?? false
+        }
+        let (data, response) = try await bounded(
+            request, recorder: recorder, limit: Self.maxTokenResponseBytes
+        )
+        let status = response.statusCode
 
         guard (200..<300).contains(status) else {
             // 401/403 here means bad credentials, not an expired session.
@@ -238,7 +248,9 @@ actor GReaderClient: GReaderAPI {
 
     private func currentEditToken() async throws -> String {
         if let editToken { return editToken }
-        let data = try await authenticatedData { _ in self.endpoint.get("token", json: false) }
+        let data = try await authenticatedData(limit: Self.maxTokenResponseBytes) { _ in
+            self.endpoint.get("token", json: false)
+        }
         let token = String(decoding: data, as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         // Bounded for the reason `maxTokenCharacters` documents: this is cached
@@ -252,6 +264,47 @@ actor GReaderClient: GReaderAPI {
     }
 
     // MARK: - Transport
+
+    /// The most one answer may hold, in bytes (#135). Past it the read stops
+    /// and the call throws, so a cut-off answer is never decoded, and sync
+    /// stops before it can mark anything read or delete a feed.
+    ///
+    /// For the lists: ids, feeds and folders. A page of 1,000 ids is about
+    /// 60 KB, and all 25,000 in one answer would be under 2 MB. This much is
+    /// tens of thousands of feeds.
+    static let maxResponseBytes = 32 * 1_024 * 1_024
+
+    /// For a batch of article bodies, up to `contentsBatchSize` of them.
+    ///
+    /// Far above a real batch, because going over it stops sync until the
+    /// server's answer changes. A full-text feed runs to tens of kilobytes an
+    /// article, and one with its images inside the text to a few megabytes.
+    static let maxContentsResponseBytes = 256 * 1_024 * 1_024
+
+    /// For the sign-in and edit-token answers, which are a line or two. Room is
+    /// left for an error page, so its status is what gets reported.
+    static let maxTokenResponseBytes = 1_024 * 1_024
+
+    /// Every request this client makes, bounded.
+    private func bounded(
+        _ request: URLRequest,
+        recorder: RedirectRecorder,
+        limit: Int
+    ) async throws -> (Data, HTTPURLResponse) {
+        let answer: (Data, HTTPURLResponse)
+        do {
+            answer = try await BoundedResponse.data(
+                for: request, on: session, delegate: recorder, limit: limit
+            )
+        } catch ExtractionError.responseTooLarge(let megabytes) {
+            throw GReaderError.responseTooLarge(megabytes: megabytes)
+        } catch ExtractionError.malformedResponse(let detail) {
+            throw GReaderError.malformedResponse(detail)
+        }
+        // A refused hop comes back as the redirect itself.
+        if let host = recorder.refused { throw GReaderError.redirectRefused(host: host) }
+        return answer
+    }
 
     /// Runs a request with the auth header attached, refreshing both tokens and
     /// retrying exactly once when the server says a token was no good.
@@ -267,6 +320,7 @@ actor GReaderClient: GReaderAPI {
     /// server that does is cheaper than dropping the user's mutation.
     private func authenticatedData(
         needsEditToken: Bool = false,
+        limit: Int = GReaderClient.maxResponseBytes,
         build: (String?) throws -> URLRequest
     ) async throws -> Data {
         var hasRetried = false
@@ -278,13 +332,13 @@ actor GReaderClient: GReaderAPI {
             var request = try build(edit)
             request.setValue("GoogleLogin auth=\(auth)", forHTTPHeaderField: "Authorization")
 
-            // The recorder only watches. Following the hop is `URLSession`'s
-            // decision and re-attaching the header is deliberately not this
-            // client's — see `RedirectRecorder`.
-            let recorder = RedirectRecorder()
-            let (data, response) = try await session.data(for: request, delegate: recorder)
-            let http = response as? HTTPURLResponse
-            let status = http?.statusCode ?? 0
+            // Any https hop is followed, and re-attaching the header is
+            // deliberately not this client's job. See `RedirectRecorder`.
+            // Plain http is refused: the address in Settings has to be https,
+            // and the system would allow http to a host on the local network.
+            let recorder = RedirectRecorder { $0.scheme?.lowercased() == "https" }
+            let (data, http) = try await bounded(request, recorder: recorder, limit: limit)
+            let status = http.statusCode
 
             if Self.signalsStaleToken(status: status, response: http) {
                 // A hop is a complete explanation for this 401, and re-fetching
@@ -478,7 +532,7 @@ actor GReaderClient: GReaderAPI {
         var items: [ItemDTO] = []
         for batch in stride(from: 0, to: ids.count, by: Self.contentsBatchSize) {
             let slice = ids[batch..<min(batch + Self.contentsBatchSize, ids.count)]
-            let data = try await authenticatedData { _ in
+            let data = try await authenticatedData(limit: Self.maxContentsResponseBytes) { _ in
                 self.endpoint.post(
                     "stream/items/contents",
                     form: slice.map { ("i", $0) },
@@ -553,7 +607,8 @@ private extension Date {
     }
 }
 
-/// Notes whether a task was redirected, for the sake of the error message.
+/// Notes whether a task was redirected, for the sake of the error message, and
+/// refuses a hop its rule doesn't allow (#135).
 ///
 /// CFNetwork strips `Authorization` on every redirect — cross-host *and*
 /// same-host, verified dynamically — which is why a sync token cannot leak that
@@ -575,6 +630,17 @@ nonisolated final class RedirectRecorder: NSObject, URLSessionTaskDelegate, @unc
 
     private let lock = NSLock()
     private var target: String?
+    private var refusal: String?
+    private let allows: @Sendable (URL) -> Bool
+
+    init(allows: @escaping @Sendable (URL) -> Bool) {
+        self.allows = allows
+    }
+
+    /// The host of a hop that was refused, or nil when none was.
+    var refused: String? {
+        lock.withLock { refusal }
+    }
 
     /// The host of the first hop, or nil when there was none. Written on
     /// `URLSession`'s delegate queue and read after `data(for:delegate:)` has
@@ -594,13 +660,17 @@ nonisolated final class RedirectRecorder: NSObject, URLSessionTaskDelegate, @unc
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
+        // origin-rule: only names the host in the error message.
+        let host = request.url?.host() ?? request.url?.absoluteString ?? ""
+        let isAllowed = request.url.map(allows) ?? false
         lock.withLock {
+            if !isAllowed { refusal = host }
             // The first hop is the one that dropped the header. A later one
             // only says where an already-doomed request wandered to.
             if target == nil {
-                target = request.url?.host() ?? request.url?.absoluteString ?? ""
+                target = host
             }
         }
-        completionHandler(request)
+        completionHandler(isAllowed ? request : nil)
     }
 }

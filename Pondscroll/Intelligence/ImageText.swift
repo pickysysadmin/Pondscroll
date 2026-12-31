@@ -133,7 +133,7 @@ actor ImageTextCounter: ImageTextCounting {
     private let session: URLSession
     private var cache: [URL: Int] = [:]
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = .keepingNothing) {
         self.session = session
     }
 

@@ -34,7 +34,7 @@ actor FaviconLoader {
     /// an icon nobody has tried yet.
     private var failed: Set<String> = []
 
-    init(feeds: any FeedStore, session: URLSession = .shared) {
+    init(feeds: any FeedStore, session: URLSession = .keepingNothing) {
         self.feeds = feeds
         self.session = session
     }
@@ -124,6 +124,7 @@ actor FaviconLoader {
             // every hop — otherwise `f.php` answering
             // `302 Location: http://192.168.1.1/` walks straight back through.
             let redirectPolicy = SameHostRedirectPolicy(authority: authority)
+            // network-rule: `collect` stops at `maxBytes`, counting as it reads.
             let (bytes, response) = try await session.bytes(
                 for: URLRequest(url: url),
                 delegate: redirectPolicy
@@ -245,55 +246,21 @@ extension FaviconLoader {
     /// Both sides default to 443 when no port is written, so a server on the
     /// standard port and an icon URL that spells `:443` out still match, and a
     /// server the user configured on `:8443` still fetches its own icons.
+    ///
+    /// The comparison itself is `WebOrigin`'s, so an address with a part that
+    /// can't be read matches nothing (#135).
     nonisolated static func matches(authority: String, url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https" else { return false }
-        guard let candidate = url.host(percentEncoded: false) else { return false }
-        let configured = split(authority)
-        guard normalized(candidate) == normalized(configured.host) else { return false }
-        return (url.port ?? defaultHTTPSPort) == configured.port
+        guard let configured = WebOrigin("https://\(authority)") else { return false }
+        return configured.isSame(as: WebOrigin(url))
     }
 
     /// The authority string `matches(authority:url:)` expects, for a configured
-    /// server URL. Nil for a URL with no host.
+    /// server URL. Nil for a URL with no clear host and port.
     ///
     /// An IPv6 literal is bracketed, because that is the only way `::1` with a
     /// port stays distinguishable from `::1` without one.
     nonisolated static func authority(of url: URL) -> String? {
-        guard let host = url.host(percentEncoded: false) else { return nil }
-        let name = host.contains(":") ? "[\(host)]" : host
-        guard let port = url.port else { return name }
-        return "\(name):\(port)"
-    }
-
-    /// Splits `host`, `host:port`, `[v6]` or `[v6]:port` into a host and a port,
-    /// defaulting the port to 443.
-    ///
-    /// A bare IPv6 literal is all colons and no port, so a colon only separates
-    /// a port when it follows a `]` or is the only one in the string. Reading
-    /// `::1` as host `::` on port 1 would compare the configured server against
-    /// a name it never names.
-    private nonisolated static func split(_ authority: String) -> (host: String, port: Int) {
-        if authority.hasPrefix("["), let close = authority.firstIndex(of: "]") {
-            let name = String(authority[authority.index(after: authority.startIndex)..<close])
-            let rest = authority[authority.index(after: close)...]
-            guard rest.hasPrefix(":"), let port = Int(rest.dropFirst()) else {
-                return (name, defaultHTTPSPort)
-            }
-            return (name, port)
-        }
-        let parts = authority.split(separator: ":", omittingEmptySubsequences: false)
-        guard parts.count == 2, let port = Int(parts[1]) else {
-            return (authority, defaultHTTPSPort)
-        }
-        return (String(parts[0]), port)
-    }
-
-    private nonisolated static let defaultHTTPSPort = 443
-
-    private nonisolated static func normalized(_ host: String) -> String {
-        var name = host.lowercased()
-        while name.hasSuffix(".") { name.removeLast() }
-        return name
+        WebOrigin(url)?.authority
     }
 }
 

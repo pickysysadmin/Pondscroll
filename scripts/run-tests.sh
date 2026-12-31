@@ -379,6 +379,16 @@ if [[ -n "$ONLY" ]]; then
   done
 fi
 
+# The hostile-server rule (#135) is three greps, so it runs before anything
+# boots: a break fails in a second instead of after a simulator run.
+if [[ "$TARGETS" != "ui" ]]; then
+  scripts/check-network-rules.sh || exit 1
+  # Every store fetch has a limit, pages, or says why it's bounded.
+  scripts/check-fetch-rules.sh || exit 1
+  # Only WebOrigin reads a port or compares a host.
+  scripts/check-origin-rules.sh || exit 1
+fi
+
 # Devices outermost, so a sweep boots each simulator once rather than once per
 # repeat. A failure on one device does not stop the next: the point of `both` is
 # to learn about the iPad on the same run, not to stop at the iPhone.

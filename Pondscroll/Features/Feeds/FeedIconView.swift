@@ -81,6 +81,7 @@ final class FeedIconCache {
     /// The image to draw for these bytes, or nil for the fallback glyph.
     func image(for data: Data?, scale: CGFloat) -> Image? {
         guard let data else { return nil }
+        // network-rule: a constant times the display's scale.
         let pixelSize = Int((Metrics.faviconSize * scale).rounded(.up))
         let key = Key(data: data, pixelSize: pixelSize)
         if let cached = images[key] { return cached }

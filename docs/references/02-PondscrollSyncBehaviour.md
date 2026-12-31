@@ -262,6 +262,8 @@ setting means, which is a window, not a bookmark.
 | `GReaderClient.maxUnreadIDs` | 25 000 | BazQux's recommendation. An account can hold a million unread; paging all of them spends battery to no purpose. `r=n` keeps the newest, which is what makes truncation tolerable |
 | `GReaderClient.maxReadBackfillIDs` | 2 000 | Far below the unread ceiling on purpose: this is a convenience fetch, so it gets a budget rather than a best effort. It is also the *only* bound when the policy is `always` |
 | `SyncEngine.contentBatchSize` | 100 | Keeps the POST body inside any proxy's limits; also bounds memory on a first sync and means a failure halfway through keeps the batches before it |
+| `GReaderClient.maxResponseBytes` | 32 MB | The most a list may send (#135). Over it the call throws and sync stops, because a cut-off list would look like articles read or feeds removed |
+| `GReaderClient.maxContentsResponseBytes` | 256 MB | The same for one batch of article bodies |
 
 ---
 

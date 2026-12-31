@@ -79,12 +79,12 @@ private extension SwiftDataStore {
 private func longestMainActorGap(_ work: () async -> Void) async -> Duration {
     let clock = ContinuousClock()
     var longest = Duration.zero
-    var running = true
+    let state = Beat()
     var started = false
     let beat = Task { @MainActor in
         started = true
         var last = clock.now
-        while running {
+        while state.running {
             try? await Task.sleep(for: .milliseconds(1))
             let now = clock.now
             longest = max(longest, now - last)
@@ -94,7 +94,14 @@ private func longestMainActorGap(_ work: () async -> Void) async -> Duration {
     while !started { await Task.yield() }
     try? await Task.sleep(for: .milliseconds(5))
     await work()
-    running = false
+    state.running = false
     await beat.value
     return longest
+}
+
+/// Whether the loop above should go on. A class, so the loop's task reads the
+/// caller's change instead of a copy.
+@MainActor
+private final class Beat {
+    var running = true
 }

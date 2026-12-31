@@ -87,6 +87,7 @@ nonisolated struct CloudBackedServiceKeyStore: ServiceKeyStoring {
     func publishMissingKeys() throws {
         for service in FullTextService.allCases where cloud.entry(for: service) == nil {
             if let entry = local.entry(for: service) {
+                // origin-rule: copies a saved pin.
                 try cloud.setKey(entry.key, for: service, host: entry.host)
             }
         }
@@ -98,6 +99,7 @@ nonisolated struct CloudBackedServiceKeyStore: ServiceKeyStoring {
         for service in FullTextService.allCases {
             let shared = cloud.entry(for: service)
             if shared != local.entry(for: service) {
+                // origin-rule: copies a saved pin.
                 try? local.setKey(shared?.key, for: service, host: shared?.host)
             }
         }
@@ -113,8 +115,15 @@ nonisolated struct CloudBackedServiceKeyStore: ServiceKeyStoring {
 /// there is only one value it can take.
 nonisolated enum ServiceKeyHost {
 
+    /// Nil for an address with no clear origin, so it's never given a key: a
+    /// port too large to read is nil here, and would pass for no port (#135).
+    ///
+    /// Written this way, not as `WebOrigin.authority`, because saved keys are
+    /// already pinned to it. Writing it differently would orphan them.
     static func of(_ url: URL?) -> String? {
-        guard let url, let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
+        // origin-rule: names the pin. `WebOrigin` has already read every part.
+        guard let url, WebOrigin(url) != nil, let host = url.host()?.lowercased() else { return nil }
+        // origin-rule: as above.
         guard let port = url.port else { return host }
         return "\(host):\(port)"
     }
@@ -134,16 +143,20 @@ nonisolated final class EphemeralServiceKeyStore: ServiceKeyMirroring, @unchecke
     private var keys: [FullTextService: Entry] = [:]
 
     func entry(for service: FullTextService) -> ServiceKeyEntry? {
+        // origin-rule: copies a saved pin.
         lock.withLock { keys[service].map { ServiceKeyEntry(key: $0.key, host: $0.host) } }
     }
 
     func key(for service: FullTextService, host: String) -> String? {
         lock.withLock {
             guard let stored = keys[service] else { return nil }
+            // origin-rule: a saved pin.
             guard let pinned = stored.host else {
+                // origin-rule: writes the pin.
                 keys[service]?.host = host
                 return stored.key
             }
+            // origin-rule: a saved pin, compared as the text `ServiceKeyHost.of` wrote.
             return pinned == host ? stored.key : nil
         }
     }
@@ -153,6 +166,7 @@ nonisolated final class EphemeralServiceKeyStore: ServiceKeyMirroring, @unchecke
     }
 
     func pinnedHost(for service: FullTextService) -> String? {
+        // origin-rule: a saved pin.
         lock.withLock { keys[service]?.host }
     }
 
@@ -252,6 +266,7 @@ nonisolated struct KeychainServiceKeyStore: ServiceKeyMirroring {
             pin(host, for: service)
             return text
         }
+        // origin-rule: a saved pin, compared as the text `ServiceKeyHost.of` wrote.
         return pinned == host ? text : nil
     }
 
