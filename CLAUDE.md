@@ -18,12 +18,33 @@ the App Store. The website is a separate repo, `Pondscroll-Website`.
   writes in a call of their own, not chained with `git`. Each release has a milestone
   named for its version, for example `1.0.3`, which holds its issues. From 1.0.3 on there
   is no separate tracking issue (1.0.2 used #116).
-- **GitHub** (`github.com/pickysysadmin/Pondscroll`) is a public mirror. Public bug reports
-  and pull requests arrive there. Accepted changes are merged here and pushed back.
 - **Pondping** (`~/Documents/Gitrepos/Pondping`) started from this repo's layout, design
-  tokens and test scripts. Lessons learned in one are often brought back to the other.
+  tokens and test scripts, and **Pondcast** (`~/Documents/Gitrepos/Pondcast`) followed.
+  Lessons learned in one are often brought back to the others.
 - **License:** GPL-3.0-or-later. `CONTRIBUTING.md` carries the App Store distribution grant.
   Readability.js is bundled under Apache 2.0.
+
+## GitHub mirror
+
+`github.com/pickysysadmin/Pondscroll` is the public, read-only mirror of this repo. Forgejo
+is the main repository, and it's private.
+
+- **Treat every push to `main` as public right away.** The mirror pushes on every commit.
+  Never put secrets, or details of a security problem that isn't fixed and released yet, in
+  a commit, its message or a doc.
+- **A security fix waits off `main`.** Commit it, with its test and notes, to a
+  `security/<issue>` branch on Forgejo, and leave the issue open. It's merged when Eric says
+  the release with the fix is available. Until then `main` would tell everyone about a hole
+  that readers can't update away from.
+- Only `main` is mirrored (the push mirror's `branch_filter`), so other branches stay
+  private. Keep the filter: SECURITY.md promises that fixes are worked on in private.
+- **Never merge or push on GitHub.** The mirror overwrites it. Public bug reports and pull
+  requests arrive there. Read an outside pull request before building or testing it, and
+  merge it here with its commits unchanged. The mirror then pushes them to GitHub, which
+  marks the pull request as merged.
+- Issue numbers in commits and docs (`#17`) mean Forgejo issues, not GitHub ones.
+- If GitHub falls behind, look at `last_error` in
+  `gt api repos/eric/Pondscroll/push_mirrors`. An expired GitHub token is the likely cause.
 
 ## Stack
 
@@ -137,12 +158,41 @@ it stays current across Xcode updates. Don't export or copy skills by hand, and 
 - Views read from protocols and stores, not straight from a `ModelContext`. Use
   `#if os(macOS)` only where the platforms really differ.
 
+## Settled decisions
+
+`docs/notes/` records what was decided and fixed, and why. Reading it when you touch the code
+it covers is what stops a session from undoing an old fix or changing something already
+settled.
+
+- **Before changing existing behaviour**, search `docs/notes/` (`progress.md` included) for
+  the file name, the symbol and any issue number cited in the code, for example
+  `grep -rnw '#50' docs/notes`, and read the parts that match. **Read the Forgejo issue too**
+  (`gt issue view <n> --comments`): many issues from #59 on are only written up there.
+- **If the change would reverse a recorded decision or undo a fix, stop and ask Eric.** Name
+  the note or issue and say what has changed since. When Eric agrees, update the note in the
+  same commit.
+- **Every bug or vulnerability fix gets a test that fails if the fix is undone**, with the
+  issue number in its comment. The test catches a regression when a session misses the note.
+
 ## Session workflow
+
+Work one issue per session.
 
 1. Read this file, the issue (`gt issue view <n> --comments`), and the relevant parts of
    `docs/`.
-2. At the end of a code change, run `scripts/run-tests.sh` (unit tests) and make sure it's
+2. Check that the issues it **depends on** are closed. If one isn't, stop and say so.
+3. At the end of a code change, run `scripts/run-tests.sh` (unit tests) and make sure it's
    green. Run UI tests only when "Which tests to run" above calls for them.
-3. Record what was done, decided and ruled out in `docs/notes/progress.md`.
-4. Commit with a message that references the issue, for example `Debounce Pane 2 search
-   (#91)`, then push to `origin main`.
+4. Record what was done, decided and ruled out in `docs/notes/progress.md`. A finding that
+   changes future work also goes into the issue it affects, because the next session reads
+   its own issue first.
+5. Commit with a message that references the issue, for example `Debounce Pane 2 search
+   (#91)`, then push to `origin main`. Keep one commit per issue, so a bad one can be
+   reverted on its own.
+6. Close the issue with `gt issue close <n>`.
+
+Eric has approved steps 5 and 6 in advance (2026-12-31): once the fitting tests are green,
+commit, push to `origin main` and close the issue without asking. For those actions this
+overrides the `gt` skill's rule to ask first. It doesn't cover force pushes, history
+rewrites, deleting branches or anything on GitHub, or pushing a security fix to `main` before
+its release ("GitHub mirror", above).
