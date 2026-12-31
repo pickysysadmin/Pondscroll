@@ -6,10 +6,11 @@ the App Store. The website is a separate repo, `Pondscroll-Website`.
 
 ## Where things are
 
-- **Progress and decisions:** `docs/notes/progress.md`, one section per chunk or issue,
-  newest last. It records dead ends so they don't get retried. Search it before trying
-  something that sounds like it might already have been tried.
-- **Design docs:** `docs/README.md` indexes `docs/`. **Read
+- **Notes and decisions:** `docs/notes/`, one file per topic, indexed in `docs/README.md`.
+  They record dead ends so they don't get retried. Search them before trying something
+  that sounds like it might already have been tried. `docs/notes/progress.md` holds
+  everything up to 2026-12-31 and is closed (#132): search it, but don't add to it.
+- **Design docs:** `docs/README.md` indexes these too. **Read
   `docs/references/02-PondscrollSyncBehaviour.md` before touching `Pondscroll/Sync/` or
   `Pondscroll/Networking/`.** Breaking its rules loses data silently.
 - **Issues** are on Forgejo at `git.pickysysadmin.ca`, which is also the git remote. It
@@ -189,7 +190,9 @@ Work one issue per session.
 2. Check that the issues it **depends on** are closed. If one isn't, stop and say so.
 3. At the end, run `scripts/run-tests.sh changed` and make sure it's green. Don't run the
    full suite for a commit.
-4. Record what was done, decided and ruled out in `docs/notes/progress.md`. A finding that
+4. Record what was done, decided and ruled out in a note in `docs/notes/`: the topic's own
+   file if it has one, otherwise a new numbered one with a row in `docs/README.md`. A small
+   change with nothing to decide needs only the issue's closing comment. A finding that
    changes future work also goes into the issue it affects, because the next session reads
    its own issue first.
 5. Commit with a message that references the issue, for example `Debounce Pane 2 search

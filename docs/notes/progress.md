@@ -1,5 +1,8 @@
 # Pondscroll — Chunk Progress
 
+**Closed on 2026-12-31 (#132), and kept as history.** New notes go in their own file in
+`docs/notes/`, indexed in [docs/README.md](../README.md).
+
 Cross-session handoff. Read this plus [the implementation plan](02-implementationPlan.md)
 before starting a chunk. Append a new entry at the bottom when a chunk lands — newest last.
 

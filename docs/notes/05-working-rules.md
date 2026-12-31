@@ -35,3 +35,10 @@ Checked on 2026-12-31 with `gt api repos/eric/Pondscroll/push_mirrors`: one push
 - `CONTRIBUTING.md` was right about outside pull requests: they're merged here, and GitHub
   marks them as merged once the mirror pushes the same commits. That only works if the
   commits keep their hashes, so merge them unchanged, not squashed or rebased.
+
+## One note per topic
+
+Since #132, on 2026-12-31. `progress.md` had grown past 3,600 lines, and finding what applied
+to a change meant searching all of it. New notes go in a file per topic, listed in
+`docs/README.md`, as in Pondping. `progress.md` stays whole: code comments, tests and issues
+point at it, and splitting it would break those for no gain.

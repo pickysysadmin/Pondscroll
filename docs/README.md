@@ -15,6 +15,18 @@ to the app target — so design artifacts live here at the repo root instead.
 | `docs/screenshots/` | Reference screenshots, mockups, inspiration |
 | `docs/appstore/` | App Store listing copy, review notes, and the store screenshots |
 
+### `docs/notes/`
+
+| File | Contents |
+|------|----------|
+| `01-startingPlace.md` | Eric's original brief: why Pondscroll exists and what it should do |
+| `02-implementationPlan.md` | The plan for 1.0: the architecture and the eleven chunks it was built in. History now, but the reasons still hold |
+| `03-iCloudImplementation.md` | iCloud sync of settings, the account and API keys (#63): what syncs, the decisions, and the two-device checks |
+| `04-tipJar.md` | The tip jar (#64): design, StoreKit constraints and the switch-on checklist |
+| `05-working-rules.md` | The practices brought back from Pondping and Pondcast (#130): settled decisions, standing approval to commit and push, what the GitHub mirror makes public, and one note per topic (#132) |
+| `06-tests-before-a-commit.md` | `scripts/run-tests.sh changed` and `scripts/ui-tests-for.sh` (#131): what they pick and why, and when the full sweep runs |
+| `progress.md` | **Closed.** What was built, fixed, decided and ruled out up to 2026-12-31, newest last. Still worth searching before changing anything it covers |
+
 ### `docs/references/`
 
 | File | Contents |
@@ -29,4 +41,6 @@ the raw source material behind it.
 
 - Markdown for everything textual. Reference images relatively: `![](../screenshots/foo.png)`
 - Prefix screenshots with a topic and date: `feed-layout-2026-08-04.png`
-- Requirements go in `notes/`; keep one file per topic rather than one growing file.
+- Notes go in `notes/`, one file per topic, numbered in order. Add a row to the table above
+  in the same commit. A later change to the same topic updates its note rather than adding
+  another.
