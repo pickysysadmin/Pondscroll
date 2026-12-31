@@ -15,8 +15,10 @@ the App Store. The website is a separate repo, `Pondscroll-Website`.
   `Pondscroll/Networking/`.** Breaking its rules loses data silently.
 - **Threat model:** `THREAT-MODEL.md` says who might attack the app, which rules keep them
   out, and which risks are accepted. Each rule ends with "Enforced:" and the code that does
-  it. A change that moves or replaces that code updates the file in the same commit. Run
-  `security-audit` against it, and start a full audit only when Eric asks.
+  it. A change that moves or replaces that code updates the file in the same commit. **Start
+  a security audit only when Eric personally asks for one.** An audit uses a very large number
+  of tokens. That covers anything like one too, such as a sweep for vulnerabilities or a set
+  of reviewer subagents. A finished fix or a release isn't a reason to start one.
 - **Issues** are on Forgejo at `git.pickysysadmin.ca`, which is also the git remote. It
   isn't GitHub, so `gh` doesn't work here. Use the `gt` CLI (see the global `gt` skill).
   For example, `gt issue view <n> --comments` and `gt issue list --state all`. Run `gt`

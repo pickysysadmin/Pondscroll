@@ -43,7 +43,8 @@ system allows plain http to a host on the local network. Now:
 - **a sign-in is followed only within the server's own origin**, because a 307 or 308 sends the
   password again. This changes what #47 left alone on purpose. A server that has moved fails at
   sign-in with "the server tried to send Pondscroll to …", where before it failed on the next
-  request, since the system drops the `Authorization` header on every redirect.
+  request, since the system drops the `Authorization` header on every redirect. Eric confirmed
+  this on 2026-12-31.
 
 ## Sessions
 
