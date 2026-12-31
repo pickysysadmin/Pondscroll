@@ -26,6 +26,7 @@ own.
 ## Tests
 
 ```sh
+scripts/run-tests.sh changed     # before a commit: unit tests, plus the UI tests for what changed
 scripts/run-tests.sh             # unit tests, iPhone simulator
 scripts/run-tests.sh unit mac    # unit tests, macOS
 scripts/run-tests.sh ui          # UI tests, iPhone simulator

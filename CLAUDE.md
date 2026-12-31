@@ -70,28 +70,34 @@ is the main repository, and it's private.
 ## Building and testing
 
 ```sh
+scripts/run-tests.sh changed     # before a commit: unit tests, plus the UI tests for what changed
 scripts/run-tests.sh             # unit tests, iPhone simulator (the default)
 scripts/run-tests.sh unit mac    # unit tests, macOS
 ONLY=LayoutTests scripts/run-tests.sh ui        # chosen UI test classes, iPhone
 ONLY=LayoutTests scripts/run-tests.sh ui ipad   # the same, iPad
 scripts/run-tests.sh ui both     # every UI test, iPhone then iPad
-scripts/run-tests.sh all both    # the full pre-release sweep (then `all mac`)
+scripts/run-tests.sh all both    # the full sweep: weekly, and before a release
 GENTLE=1 scripts/run-tests.sh    # slower and cooler: stays under ~80% CPU
 scripts/bench-tests.sh           # measure CPU and wall time per mode
 ```
 
 The script header lists the other options (`fast`, `REPEAT`, `WORKERS`).
 
-**Which tests to run (#128).** These are rules, not suggestions:
+**Before a commit, run `scripts/run-tests.sh changed` and nothing wider** (#131,
+`docs/notes/06-tests-before-a-commit.md`, which replaces #128's rules).
 
-- **Every code change:** run the unit tests. A change to documents only needs no tests.
-- **UI tests only when the change can affect what they check:** views, navigation, layout,
-  gestures, accessibility labels or identifiers, app launch, or the UI tests and their
-  support code. Run just the classes that cover the change, with `ONLY=`. Add iPad only if
-  the change touches iPad layout or behaviour.
-- **The full sweep** (`all both`, then `all mac`) only before a release, or when Eric asks.
-- **Anything else:** if UI tests seem worth running outside these cases, ask Eric first.
-- **Record it:** say in `progress.md` which UI tests ran, or that none did and why.
+- It runs every unit test, on the Mac too when a changed file has code of its own per
+  platform, and only the UI tests that cover the changed files. Documents and scripts alone
+  run nothing. `DRY=1` shows the choice without running it.
+- Use `changed both` only when the change lays out differently on the iPad.
+- `changed` picks UI tests from the table in `scripts/ui-tests-for.sh`. A new screen or UI
+  test class gets a line there in the same commit. If a change clearly affects a screen the
+  table misses, add that too, rather than running the full suite.
+- While working, run only the tests you need with `ONLY=`.
+- **The full sweep** (`all both`, then `unit mac`, and `ui mac` with Eric at the machine) is
+  for a release, and about once a week or after a batch of issues. Run it, or `ui` without
+  `ONLY`, only then or when Eric asks.
+- **Record it:** say in the issue's note, or its closing comment, which tests ran.
 
 **Be gentle with the machine.** It's a fanless MacBook Air with four performance cores.
 Two simulators up at once have overheated it and crashed unrelated system processes.
@@ -181,8 +187,8 @@ Work one issue per session.
 1. Read this file, the issue (`gt issue view <n> --comments`), and the relevant parts of
    `docs/`.
 2. Check that the issues it **depends on** are closed. If one isn't, stop and say so.
-3. At the end of a code change, run `scripts/run-tests.sh` (unit tests) and make sure it's
-   green. Run UI tests only when "Which tests to run" above calls for them.
+3. At the end, run `scripts/run-tests.sh changed` and make sure it's green. Don't run the
+   full suite for a commit.
 4. Record what was done, decided and ruled out in `docs/notes/progress.md`. A finding that
    changes future work also goes into the issue it affects, because the next session reads
    its own issue first.
