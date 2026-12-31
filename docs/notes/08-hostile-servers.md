@@ -56,6 +56,10 @@ older builds left in the shared ones.
 redirect until it comes back. `withOwnCookies` makes a store in memory that goes when the fetch
 ends.
 
+**The session also sends `Sec-GPC: 1`** (#136). Only the reader's web view did, though
+`SECURITY.md` promises it on every request. It's on the session and not on each request, so a new
+one can't miss it. FreshRSS and a full-text service get it too, which does no harm.
+
 ## Decided along the way
 
 - `BoundedResponse` reads in chunks through a delegate. It read byte by byte, which is fine for one

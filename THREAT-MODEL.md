@@ -186,7 +186,8 @@ Accepted risks. Don't report these again unless something they rest on has chang
   - I18 Readability.js comes only from the app bundle. Enforced:
     `Pondscroll/Extraction/BundledReadability.swift` `script`.
   - I36 The app's own requests keep no cookies, cache or credentials. The one exception is an
-    article page, which has cookies of its own until that fetch ends (#135). Enforced:
+    article page, which has cookies of its own until that fetch ends (#135). Every one of them
+    asks for Global Privacy Control (#136). Enforced:
     `Pondscroll/Networking/PrivateSession.swift` `keepingNothing`, `withOwnCookies`,
     `SharedSessionLeftovers`; `Pondscroll/Extraction/LocalReadability.swift` `withOwnCookies`;
     `scripts/check-network-rules.sh`.

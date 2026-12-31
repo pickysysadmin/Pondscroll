@@ -28,6 +28,10 @@ nonisolated extension URLSession {
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
+        // Global Privacy Control, as the reader's web view sends (#136). Set
+        // here so no request can leave without it. `withOwnCookies` copies it.
+        configuration.httpAdditionalHeaders = (configuration.httpAdditionalHeaders ?? [:])
+            .merging(["Sec-GPC": "1"]) { _, new in new }
         // network-rule: the factory itself.
         return URLSession(configuration: configuration)
     }

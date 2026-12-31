@@ -176,6 +176,49 @@ struct HostileServerTests {
         #expect(configuration.urlCredentialStorage == nil)
     }
 
+    /// `SECURITY.md` promises it on every request (#136). The page and the image
+    /// go to publishers; the rest are here because they share the session.
+    @Test("Every kind of request asks for Global Privacy Control")
+    func requestsAskForPrivacy() async throws {
+        defer { StubURLProtocol.reset() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        let session = URLSession.makeKeepingNothing(configuration)
+        StubURLProtocol.install { request in
+            request.path.hasSuffix("accounts/ClientLogin")
+                ? .ok(Fixture.data("client-login", extension: "txt"))
+                : .status(404)
+        }
+        // Numeric, so nothing is looked up.
+        let page = URL(string: "https://93.184.216.34/post")!
+        let store = try makeTestStore()
+        try await store.replaceFeeds(from: [
+            Sample.subscription(id: "feed/2", iconURL: "https://rss.example.com/f.php?h=abc")
+        ])
+
+        _ = try? await LocalReadabilityExtractor(session: session).extract(from: page)
+        _ = await ImageTextCounter(session: session).wordCount(in: [page.appending(path: "a.png")])
+        _ = try? await RemoteExtractionService(
+            service: .fiveFilters, baseURL: URL(string: "https://service.example.com")!,
+            apiKey: "key", session: session
+        ).extract(from: page)
+        _ = await FaviconLoader(feeds: store, session: session)
+            .fetchMissing(for: try await store.feeds(), from: "rss.example.com")
+        _ = try? await GReaderClient(
+            credentials: GReaderCredentials(
+                serverURL: URL(string: Self.server)!, username: "claude", password: "api-password"
+            ),
+            session: session
+        ).subscriptions()
+
+        let requests = StubURLProtocol.requests
+        #expect(Set(requests.map(\.path)).isSuperset(of: ["/post", "/post/a.png", "/f.php"]))
+        #expect(requests.count == 6)
+        for request in requests {
+            #expect(request.headers["Sec-GPC"] == "1", "\(request.url)")
+        }
+    }
+
     /// A publisher that sets a cookie and redirects still loads, and what it
     /// set isn't there for the next article.
     @Test("An article page's cookies are its own")
