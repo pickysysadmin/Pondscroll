@@ -158,6 +158,7 @@ nonisolated struct NavigationPolicyTableTests {
     /// once: the main frame, an outstanding load, and a URL that resolves to
     /// the base the reader passed to `loadHTMLString` — `about:blank` when it
     /// passed none. Nothing else in 1,080 rows may reach it.
+    // THREAT-MODEL I5
     @Test("Only the reader's own document load proceeds in place")
     func onlyTheDocumentLoadProceedsInPlace() {
         for row in Self.table where row.route == .allowDocumentLoad {
@@ -215,6 +216,7 @@ nonisolated struct NavigationPolicyTableTests {
     /// So the assertion is not "a subframe form is blocked". It is that no
     /// combination of frame, target, destination, base or load state produces
     /// anything but `.block` for a submission.
+    // THREAT-MODEL I5
     @Test("A form submission never leaves, whatever it targets")
     func formSubmissionsNeverLeave() {
         // Both spellings. `.formResubmitted` is the back-forward replay of a
@@ -242,6 +244,7 @@ nonisolated struct NavigationPolicyTableTests {
     /// local documents and launching applications. A feed writing
     /// `<a href="shortcuts://run-shortcut?name=x">` would otherwise be choosing
     /// what a tap in the reader launches.
+    // THREAT-MODEL I6
     @Test("Only an http or https tap reaches the system opener")
     func externalOpeningIsTapsAndWebSchemesOnly() {
         for row in Self.table {

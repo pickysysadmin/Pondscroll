@@ -76,6 +76,7 @@ struct GReaderClientTests {
         #expect(GReaderClient.parseAuthToken(from: Data(), mimeType: "text/plain") == nil)
     }
 
+    // THREAT-MODEL I26
     @Test("An Auth line inside an HTML error page is not a token")
     func authTokenParsingRejectsMarkup() {
         // A 200 answering a login with a web page that happens to quote the
@@ -101,6 +102,7 @@ struct GReaderClientTests {
         )
     }
 
+    // THREAT-MODEL I26
     @Test("An absurd auth token is refused rather than sent on every request")
     func authTokenParsingRejectsOversizedToken() {
         let huge = String(repeating: "A", count: GReaderClient.maxTokenCharacters + 1)
@@ -379,6 +381,7 @@ struct GReaderClientTests {
         #expect(StubURLProtocol.requests.filter { $0.path.hasSuffix("stream/items/ids") }.count == 2)
     }
 
+    // THREAT-MODEL I20, I21
     @Test("Paging stops at the ceiling and says the list is truncated")
     func pagingStopsAtMaximum() async throws {
         // Two pages, each with a fresh continuation, so nothing but the ceiling
@@ -469,6 +472,7 @@ struct GReaderClientTests {
         #expect(idRequests.count == 3)
     }
 
+    // THREAT-MODEL I21
     @Test("Paging is bounded by requests, not only by accepted ids")
     func pagingIsBoundedByRequestCount() async throws {
         // Every page yields exactly one accepted id out of a full page's worth,
@@ -696,6 +700,7 @@ struct GReaderClientTests {
         }
     }
 
+    // THREAT-MODEL I26
     @Test("An absurd edit token blocks the mutation instead of riding every one")
     func oversizedEditTokenThrows() async throws {
         // Cached for the actor's lifetime and percent-encoded into every

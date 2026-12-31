@@ -98,6 +98,7 @@ struct CloudSettingsStoreTests {
         #expect(rig.store.double(forKey: AppSettings.Key.fontSize) == 14)
     }
 
+    // THREAT-MODEL I33
     @Test("The synced list is exactly what issue 63 decided")
     func syncedListIsTheAgreedOne() {
         let expected: Set<String> = [
@@ -223,6 +224,7 @@ struct CloudSettingsStoreTests {
         #expect(!rig.cloud.keys.isEmpty)
     }
 
+    // THREAT-MODEL I33
     @Test("No key the mirror carries is credential-shaped")
     func syncedKeysCarryNoCredentials() {
         // The account is not a settings key at all — it goes to the Keychain

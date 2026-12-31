@@ -14,6 +14,7 @@ import WebKit
 struct LocalReadabilityConfigurationTests {
 
     @MainActor
+    // THREAT-MODEL I17
     @Test("The page's own JavaScript does not run and nothing persists")
     func contentJavaScriptOffAndStoreNonPersistent() {
         let configuration = LocalReadabilityExtractor.makeConfiguration()

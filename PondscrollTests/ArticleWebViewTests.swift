@@ -30,6 +30,7 @@ struct ArticleWebViewTests {
         #expect(ArticleWebView.webBaseURL(URL(string: "HTTPS://example.com/a")) != nil)
     }
 
+    // THREAT-MODEL I7
     @Test("A feed cannot name a non-web origin")
     func webBaseURLRejectsEverythingElse() {
         // `decodeLenientURL` is a bare `URL(string:)`, so each of these reaches
@@ -59,6 +60,7 @@ struct ArticleWebViewTests {
         #expect(ArticleWebView.isWebURL(URL(string: "HTTPS://example.com/a")!))
     }
 
+    // THREAT-MODEL I6
     @Test("A feed cannot pick which app a tap launches")
     func externalOpenerRefusesEverythingElse() {
         // Each of these is a registered handler on one platform or the other,
@@ -275,6 +277,7 @@ struct ArticleWebViewTests {
     }
 
     @MainActor
+    // THREAT-MODEL I1, I9
     @Test("The feed's own JavaScript does not run")
     func configurationDisablesContentJavaScript() {
         let configuration = ArticleWebView.makeConfiguration(ArticleWebView.Coordinator())
@@ -283,6 +286,7 @@ struct ArticleWebViewTests {
     }
 
     @MainActor
+    // THREAT-MODEL I9
     @Test("Requests the reader makes carry Global Privacy Control")
     func configurationEnablesGlobalPrivacyControl() {
         let configuration = ArticleWebView.makeConfiguration(ArticleWebView.Coordinator())

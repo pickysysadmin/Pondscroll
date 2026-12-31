@@ -42,6 +42,7 @@ nonisolated struct BoundedResponseTests {
     /// The enforcement, as distinct from the shortcut. No `Content-Length`, so
     /// nothing declares the size and the only thing that can stop it is the
     /// count kept while reading.
+    // THREAT-MODEL I16
     @Test("A body over the budget is refused while it streams")
     func overTheBudgetIsRefusedWhileStreaming() async throws {
         defer { StubURLProtocol.reset() }
@@ -104,6 +105,7 @@ nonisolated struct BoundedResponseTests {
         }
     }
 
+    // THREAT-MODEL I16
     @Test("The shipping ceiling is the one the extractors get")
     func theShippingCeilingIsSixteenMegabytes() {
         #expect(BoundedResponse.maximumBytes == 16 * 1_024 * 1_024)
@@ -114,6 +116,7 @@ nonisolated struct BoundedResponseTests {
     /// The remote path goes through the budget, asserted without building a
     /// 16 MB fixture: the service declares a length past the ceiling and the
     /// error surfaces as the reader's, not as a decode failure.
+    // THREAT-MODEL I30
     @Test("A remote service cannot hand back an unbounded body")
     func remoteServiceIsBounded() async throws {
         defer { StubURLProtocol.reset() }

@@ -191,6 +191,7 @@ struct FeedStoreTests {
         #expect(try await store.unreadCounts().total == 1)
     }
 
+    // THREAT-MODEL I22
     @Test("An empty subscription list is refused, not applied")
     func emptySubscriptionListIsRefused() async throws {
         // The one response shape that would otherwise name no feed and so delete

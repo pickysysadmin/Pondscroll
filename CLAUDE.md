@@ -15,7 +15,8 @@ the App Store. The website is a separate repo, `Pondscroll-Website`.
   `Pondscroll/Networking/`.** Breaking its rules loses data silently.
 - **Threat model:** `THREAT-MODEL.md` says who might attack the app, which rules keep them
   out, and which risks are accepted. Each rule ends with "Enforced:" and the code that does
-  it. A change that moves or replaces that code updates the file in the same commit. **Start
+  it. A change that moves or replaces that code updates the file in the same commit, and a new
+  rule needs a tagged test (`docs/notes/09-threat-model-and-decision-checks.md`). **Start
   a security audit only when Eric personally asks for one.** An audit uses a very large number
   of tokens. That covers anything like one too, such as a sweep for vulnerabilities or a set
   of reviewer subagents. A finished fix or a release isn't a reason to start one.
@@ -203,6 +204,7 @@ settled.
   same commit.
 - **Every bug or vulnerability fix gets a test that fails if the fix is undone**, with the
   issue number in its comment. The test catches a regression when a session misses the note.
+- A decision no test can reach, such as an entitlement, goes in `scripts/check-decisions.sh`.
 
 ## Session workflow
 

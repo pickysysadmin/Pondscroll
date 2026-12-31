@@ -49,6 +49,7 @@ struct HTMLSanitizerTests {
 
     // MARK: - Embeds that can never play (#67)
 
+    // THREAT-MODEL I4
     @Test("No iframe reaches the reader, whatever it says")
     func sanitizeEmitsNoFrames() {
         // The property the whole of #67 rests on, asserted on its own so it
@@ -73,6 +74,7 @@ struct HTMLSanitizerTests {
         }
     }
 
+    // THREAT-MODEL I4
     @Test("A player embed leaves as a card that names its provider")
     func sanitizeReplacesKnownEmbedsWithACard() {
         // #66's body verbatim in shape: this frame could only ever have drawn
@@ -302,6 +304,7 @@ struct HTMLSanitizerTests {
 
     // MARK: - URLs
 
+    // THREAT-MODEL I2
     @Test("Only schemes the app will carry stay in a URL attribute")
     func sanitizeFiltersSchemes() {
         for allowed in [
@@ -331,6 +334,7 @@ struct HTMLSanitizerTests {
         }
     }
 
+    // THREAT-MODEL I3
     @Test("A scheme cannot hide in an entity or behind whitespace")
     func sanitizeDecodesBeforeCheckingSchemes() {
         // The renderer decodes these before it reads them, so a check against

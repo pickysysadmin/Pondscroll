@@ -12,6 +12,7 @@ struct BundledReadabilityTests {
 
     /// The real Readability out of the app bundle, not a stub. If it's ever
     /// missing the extractor has nothing to inject.
+    // THREAT-MODEL I18
     @Test("The script ships in the app bundle")
     func scriptIsBundled() async throws {
         let text = try await BundledReadability.script()

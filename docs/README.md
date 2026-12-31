@@ -30,6 +30,7 @@ public security policy.
 | `06-tests-before-a-commit.md` | `scripts/run-tests.sh changed` and `scripts/ui-tests-for.sh` (#131): what they pick and why, and when the full sweep runs |
 | `07-releasing.md` | The release steps, from version bump to tag, and the tags of past releases (#133) |
 | `08-hostile-servers.md` | The hostile-server rule (#135): limits on everything a server sends, one session that keeps nothing, redirects, one origin comparison, and the three checks that enforce it |
+| `09-threat-model-and-decision-checks.md` | The two checks that keep THREAT-MODEL.md and the settled decisions true (#137), and how to tag a test |
 | `progress.md` | **Closed.** What was built, fixed, decided and ruled out up to 2026-12-31, newest last. Still worth searching before changing anything it covers |
 
 ### `docs/references/`

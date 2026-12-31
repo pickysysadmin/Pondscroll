@@ -193,6 +193,7 @@ struct AccountRemovalRaceTests {
     ///
     /// So the assertion is on the *contents*, not on a count. A count of three
     /// is also what a correct sync of a three-article account looks like.
+    // THREAT-MODEL I28
     @Test("Signing in to another server after a removal does not merge the caches")
     @MainActor
     func signingInToAnotherServerDoesNotMerge() async throws {

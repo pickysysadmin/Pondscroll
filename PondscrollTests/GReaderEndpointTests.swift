@@ -12,6 +12,7 @@ struct GReaderEndpointTests {
 
     // MARK: Transport policy
 
+    // THREAT-MODEL I19
     @Test("http:// is rejected outright")
     func plaintextIsRejected() throws {
         // Not a warn-and-proceed: the plan settled on https everywhere, so this

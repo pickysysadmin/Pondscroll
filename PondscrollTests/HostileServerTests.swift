@@ -37,6 +37,7 @@ struct HostileServerTests {
 
     /// The body is a complete, valid answer, so a pass can only come from the
     /// limit, and nothing of it may be returned.
+    // THREAT-MODEL I35
     @Test("A sync answer past its limit throws rather than returning a part")
     func oversizedListThrows() async throws {
         defer { StubURLProtocol.reset() }
@@ -50,6 +51,7 @@ struct HostileServerTests {
         }
     }
 
+    // THREAT-MODEL I35
     @Test("A declared length past the limit is refused, for each kind of answer")
     func declaredLengths() async throws {
         defer { StubURLProtocol.reset() }
@@ -99,6 +101,7 @@ struct HostileServerTests {
 
     // MARK: - Redirects
 
+    // THREAT-MODEL I37
     @Test("A login goes to no other origin", arguments: [
         "https://elsewhere.example.com/api", "https://rss.example.com:8443/api", "http://rss.example.com/api",
     ])
@@ -128,6 +131,7 @@ struct HostileServerTests {
         try await makeClient().authenticate()
     }
 
+    // THREAT-MODEL I37
     @Test("A sync request isn't followed to plain http")
     func syncRefusesPlainHTTP() async throws {
         defer { StubURLProtocol.reset() }
@@ -144,6 +148,7 @@ struct HostileServerTests {
         #expect(!StubURLProtocol.requests.contains { $0.url.scheme == "http" })
     }
 
+    // THREAT-MODEL I37
     @Test("An extraction service isn't followed to plain http")
     func serviceRefusesPlainHTTP() async throws {
         defer { StubURLProtocol.reset() }
@@ -167,6 +172,7 @@ struct HostileServerTests {
 
     // MARK: - Sessions
 
+    // THREAT-MODEL I36
     @Test("The app's session keeps no cookies, cache or credentials")
     func sessionKeepsNothing() {
         let configuration = URLSession.keepingNothing.configuration
@@ -178,6 +184,7 @@ struct HostileServerTests {
 
     /// `SECURITY.md` promises it on every request (#136). The page and the image
     /// go to publishers; the rest are here because they share the session.
+    // THREAT-MODEL I36
     @Test("Every kind of request asks for Global Privacy Control")
     func requestsAskForPrivacy() async throws {
         defer { StubURLProtocol.reset() }
@@ -221,6 +228,7 @@ struct HostileServerTests {
 
     /// A publisher that sets a cookie and redirects still loads, and what it
     /// set isn't there for the next article.
+    // THREAT-MODEL I36
     @Test("An article page's cookies are its own")
     func articleCookiesAreItsOwn() throws {
         let base = URLSession.keepingNothing
@@ -245,6 +253,7 @@ struct HostileServerTests {
 
     // MARK: - One origin
 
+    // THREAT-MODEL I37
     @Test("An address with a part that can't be read has no origin", arguments: [
         "https://rss.example.com:99999999999999999999/", "https://rss.example.com:80000/",
         "https://rss.example.com:0/", "https://a..b/", "https://a%2eb/", "ftp://rss.example.com/", "https:///x", "",
@@ -283,6 +292,7 @@ struct HostileServerTests {
 
     // MARK: - Numbers
 
+    // THREAT-MODEL I23
     @Test("A stored number that would trap leaves the setting at its default", arguments: [
         Double.nan, .infinity, -.infinity, 1e300, -1e300,
     ])
@@ -303,6 +313,7 @@ struct HostileServerTests {
 
     // MARK: - Paged store reads
 
+    // THREAT-MODEL I38
     @Test("Pages cover every row once, even as rows stop matching")
     func pagesCoverEveryRow() throws {
         let context = ModelContext(try PondscrollSchema.container(inMemory: true))

@@ -130,6 +130,7 @@ struct PrivateNetworkGuardTests {
         }
     }
 
+    // THREAT-MODEL I14
     @Test("An https URL at a private address is refused, and names the host")
     func privateURLIsRefused() throws {
         #expect(throws: ExtractionError.privateAddress("192.168.1.1")) {
@@ -145,6 +146,7 @@ struct PrivateNetworkGuardTests {
         try PrivateNetworkGuard.validateBlocking(try url("https://93.184.216.34/post"))
     }
 
+    // THREAT-MODEL I14
     @Test("The resolving form refuses the numeric shorthands too")
     func resolvingFormRefusesShorthand() throws {
         #expect(throws: ExtractionError.privateAddress("2130706433")) {
@@ -216,6 +218,7 @@ struct PrivateNetworkGuardTests {
     /// `URLSession` looks for compiles perfectly and is then never called, which
     /// is precisely how this bug would come back. This drives a real redirect
     /// through a real `URLSession` and asserts the hop was refused.
+    // THREAT-MODEL I15
     @Test("URLSession actually consults the policy, and honours a refusal")
     func sessionConsultsThePolicy() async throws {
         defer { StubURLProtocol.reset() }
@@ -313,6 +316,7 @@ struct PrivateNetworkGuardTests {
         }
     }
 
+    // THREAT-MODEL I14
     @Test("And still refuses cleartext, naming the scheme")
     @MainActor
     func extractorRefusesCleartext() async throws {

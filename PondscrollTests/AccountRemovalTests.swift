@@ -180,6 +180,7 @@ struct AccountRemovalTests {
         )
     }
 
+    // THREAT-MODEL I28
     @Test("Signing out stops a sync that is already in flight")
     @MainActor
     func signOutStopsAnInFlightSync() async throws {
@@ -254,6 +255,7 @@ struct AccountRemovalTests {
         return (environment, defaults)
     }
 
+    // THREAT-MODEL I28
     @Test("Signing out forgets the account and empties the cache")
     @MainActor
     func signOutClearsEverything() async throws {
@@ -300,6 +302,7 @@ struct AccountRemovalTests {
         #expect(environment.needsAccount)
     }
 
+    // THREAT-MODEL I34
     @Test("A test launch does not bind the real service-key store")
     @MainActor
     func testLaunchesStayOutOfTheKeychain() {

@@ -195,6 +195,7 @@ struct ArticleStoreTests {
     /// This is the value a later launch scrolls to, and there is no second
     /// chance to sanitise it: one out-of-range fraction stored would send every
     /// reopen of that article to the wrong place.
+    // THREAT-MODEL I10
     @Test("A stored position is clamped to 0…1")
     func readingProgressIsClamped() async throws {
         let store = try makeTestStore()

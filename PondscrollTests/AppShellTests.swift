@@ -26,6 +26,7 @@ struct AppShellTests {
         #expect(url.absoluteString == "https://rss.pickysysadmin.ca/")
     }
 
+    // THREAT-MODEL I19
     @Test("http:// is rejected, not silently upgraded")
     func insecureSchemeIsRejected() {
         // Quietly changing what the user asked for is how a transport rule

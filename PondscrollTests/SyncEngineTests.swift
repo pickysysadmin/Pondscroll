@@ -109,6 +109,7 @@ struct SyncEngineTests {
         #expect(feeds.first?.categoryID == StreamID.category("Technology").rawValue)
     }
 
+    // THREAT-MODEL I22
     @Test("An empty subscription list leaves the whole tree alone")
     func emptySubscriptionListSkipsTheTree() async throws {
         // `replaceFeeds` refuses the empty list on its own, but the categories
@@ -154,6 +155,7 @@ struct SyncEngineTests {
         #expect(requested == [[fresh]])
     }
 
+    // THREAT-MODEL I2
     @Test("A body fetched by sync is sanitized before it's stored")
     func fetchedBodiesAreSanitized() async throws {
         // The sync path filters bodies before handing them to the store. If
@@ -366,6 +368,7 @@ struct SyncEngineTests {
         #expect(report.serverUnreadCount == 1)
     }
 
+    // THREAT-MODEL I20
     @Test("A truncated pull does not mark anything read by absence")
     func truncationSuppressesTheAbsenceDiff() async throws {
         let rig = try Rig(maxUnreadIDs: 1)

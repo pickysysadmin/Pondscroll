@@ -466,6 +466,7 @@ struct CloudAccountSyncTests {
 
     // MARK: Keychain queries
 
+    // THREAT-MODEL I32
     @Test("A device's own items are never synced and can't leave in a backup")
     func thisDeviceItemsStayPut() {
         let credentials = KeychainCredentialStore()
@@ -529,6 +530,7 @@ struct CloudServiceKeyTests {
         #expect(!cloud.hasKey(for: .fiveFilters))
     }
 
+    // THREAT-MODEL I31
     @Test("Publishing keeps the pin, so a copy can't be sent to a different host")
     func publishKeepsThePin() throws {
         let (store, local, cloud, _) = makeStore(enabled: false)

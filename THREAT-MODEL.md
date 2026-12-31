@@ -6,7 +6,8 @@ What Pondscroll protects, from whom, and which rules in the code do it. It was w
 the code. `SECURITY.md` is the public policy; this is the detail behind it.
 
 **Read it before changing anything an "Enforced:" line names.** A change that moves or replaces
-one of those checks updates this file in the same commit.
+one of those checks updates this file in the same commit. `scripts/check-threat-model.sh` checks
+that each rule's code is still there and that a test or check pins it (#137).
 
 ## System
 

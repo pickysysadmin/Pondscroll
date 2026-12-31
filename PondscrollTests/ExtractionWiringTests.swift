@@ -122,6 +122,7 @@ struct ExtractionSourceTests {
     /// reader is behind it. A remote service is somebody else's machine with
     /// somebody else's sanitizer settings, and its answer used to reach the
     /// reader as written.
+    // THREAT-MODEL I2, I30
     @Test("What a service returns is filtered before the reader sees it")
     func remoteContentIsSanitized() async throws {
         let settings = makeSettings(services: [.fiveFilters: "rss-ft.example.com"])
@@ -285,6 +286,7 @@ struct ServiceKeyStoreTests {
         #expect(store.key(for: .fiveFilters, host: Self.host) == nil)
     }
 
+    // THREAT-MODEL I31
     @Test("A key is not handed to a host it wasn't saved for")
     func refusesOtherHost() throws {
         // The whole point: the address lives in plain `UserDefaults`, so a

@@ -151,6 +151,7 @@ struct RemoteExtractionServiceTests {
 
     /// The same rule the account and the settings layer apply, enforced again
     /// where the request is actually built.
+    // THREAT-MODEL I29
     @Test("An http service address is refused")
     func refusesInsecureService() {
         #expect(throws: ExtractionError.insecureScheme("http")) {
@@ -164,6 +165,7 @@ struct RemoteExtractionServiceTests {
     /// A different case from the one above, and deliberately so: this is the
     /// feed's link rather than an address the user typed into Settings, and the
     /// two need different sentences.
+    // THREAT-MODEL I29
     @Test("An http article URL is refused too")
     func refusesInsecureArticle() async throws {
         await #expect(throws: ExtractionError.insecureArticleLink("http")) {

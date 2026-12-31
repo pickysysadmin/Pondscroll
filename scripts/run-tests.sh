@@ -387,6 +387,11 @@ if [[ "$TARGETS" != "ui" ]]; then
   scripts/check-fetch-rules.sh || exit 1
   # Only WebOrigin reads a port or compares a host.
   scripts/check-origin-rules.sh || exit 1
+  # THREAT-MODEL.md's pointers and pins (#137): a renamed function or an
+  # untested rule fails here, not at the next audit.
+  scripts/check-threat-model.sh || exit 1
+  # Settled decisions no unit test can reach (#137).
+  scripts/check-decisions.sh || exit 1
 fi
 
 # Devices outermost, so a sweep boots each simulator once rather than once per

@@ -210,6 +210,7 @@ struct GReaderDTOTests {
         #expect(items[0].crawlTimeMsec == "1785885508354")
     }
 
+    // THREAT-MODEL I23
     @Test("A numeric crawlTimeMsec is still range-checked")
     func numericCrawlTimeIsStillBounded() throws {
         // Leniency is about the JSON type only; the plausibility bound is
@@ -222,6 +223,7 @@ struct GReaderDTOTests {
         #expect(items[0].crawledAt == nil)
     }
 
+    // THREAT-MODEL I24
     @Test("The stored crawl time never falls in the future")
     func storedCrawlTimeIsBoundedAtNow() throws {
         // `published` is the publisher's own claim — stock FreshRSS stores it as
@@ -309,6 +311,7 @@ struct GReaderDTOTests {
     /// The body is the one field on this DTO whose size a feed publisher picks,
     /// and everything downstream walks it end to end. #42 is what an unbounded
     /// one cost; the cap is defence in depth behind the `collapse` rewrite.
+    // THREAT-MODEL I11
     @Test("A body larger than any real article is cut to the cap")
     func oversizedBodyIsCapped() throws {
         let body = String(repeating: "a", count: ItemDTO.maximumContentCharacters + 5_000)

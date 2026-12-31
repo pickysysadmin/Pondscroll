@@ -146,6 +146,7 @@ struct ReaderDocumentTests {
         #expect(!document.contains("<a href="))
     }
 
+    // THREAT-MODEL I6
     @Test("A non-web item link is drawn as words rather than a dead link")
     func headlineWithNonWebURLIsPlain() {
         // `decodeLenientURL` puts any scheme on `Article.url`, and the opener
@@ -236,6 +237,7 @@ struct ReaderDocumentTests {
         #expect(script.contains(".reader-header .reader-byline"))
     }
 
+    // THREAT-MODEL I8
     @Test("Header text is escaped, unlike the body")
     func headerTextIsEscaped() {
         // The one rule that makes this file's two inputs different: `body` is

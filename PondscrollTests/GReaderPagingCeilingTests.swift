@@ -78,6 +78,7 @@ nonisolated struct GReaderPagingCeilingTests {
     /// No `pageSize:` or `maximum:` is passed, deliberately. Raising
     /// `maxUnreadIDs` or lowering `defaultPageSize` without thinking about
     /// their ratio fails here, which is the mistake #44 was.
+    // THREAT-MODEL I21
     @Test("At the shipping defaults, a hostile server gets a bounded number of requests")
     func defaultsBoundTheRequestCount() async throws {
         defer { StubURLProtocol.reset() }
@@ -335,6 +336,7 @@ nonisolated struct GReaderPagingCeilingTests {
     /// engine only marks-read-by-absence against a list it believes is whole —
     /// so "the loop stopped" is not enough on its own. Every way of stopping
     /// has to report which kind of stop it was.
+    // THREAT-MODEL I20
     @Test("Every way of stopping reports whether the list is complete")
     func truncationIsReportedForEveryStop() async throws {
         defer { StubURLProtocol.reset() }

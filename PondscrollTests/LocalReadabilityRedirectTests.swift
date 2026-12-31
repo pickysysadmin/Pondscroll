@@ -67,6 +67,7 @@ struct LocalReadabilityRedirectTests {
     /// the audit established that carefully after an earlier attempt reached the
     /// opposite conclusion from its own harness. `NSLocalNetworkUsageDescription`
     /// being absent leaves loopback on iOS, and macOS reaches loopback freely.
+    // THREAT-MODEL I15
     @Test(
         "A redirect off the public web is refused rather than followed",
         arguments: [

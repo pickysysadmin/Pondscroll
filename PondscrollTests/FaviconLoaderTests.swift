@@ -57,6 +57,7 @@ nonisolated struct FaviconLoaderTests {
         #expect(FeedIcon.resolve(feed.iconData) == .fallback)
     }
 
+    // THREAT-MODEL I27
     @Test("An http icon URL is never requested")
     func rejectsInsecureIconURL() async throws {
         // Same transport rule as the API. No ATS exception exists, so the
@@ -75,6 +76,7 @@ nonisolated struct FaviconLoaderTests {
         #expect(StubURLProtocol.requests.isEmpty)
     }
 
+    // THREAT-MODEL I27
     @Test("A 200 that isn't an image is not cached")
     func rejectsNonImageBody() async throws {
         defer { StubURLProtocol.reset() }
@@ -94,6 +96,7 @@ nonisolated struct FaviconLoaderTests {
         #expect(feed.iconData == nil)
     }
 
+    // THREAT-MODEL I27
     @Test("An oversized body is not cached")
     func rejectsOversizedBody() async throws {
         // No `Content-Length`, so the declared-length check below cannot be
@@ -281,6 +284,7 @@ nonisolated struct FaviconLoaderTests {
     /// The port is part of the origin. Comparing names alone let a redirect to
     /// `https://rss.pickysysadmin.ca:8443/` through on a server configured for 443, which
     /// is a way to reach any TCP port on that machine.
+    // THREAT-MODEL I27
     @Test("A different port on the server's own host is refused")
     func otherPortOnServerHostIsRefused() async throws {
         defer { StubURLProtocol.reset() }
@@ -386,6 +390,7 @@ nonisolated struct FaviconLoaderTests {
     /// The initial check vets one URL. Without the same rule on every hop, the
     /// server could answer `302 Location: http://192.168.1.1/` and the fetch
     /// would follow it straight off the host.
+    // THREAT-MODEL I27
     @Test("A redirect off the server's host is not followed")
     func offHostRedirectIsRefused() async throws {
         defer { StubURLProtocol.reset() }

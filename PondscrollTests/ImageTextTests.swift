@@ -74,7 +74,7 @@ struct ComicImagesTests {
     }
 }
 
-@Suite("Recognising text in an image")
+@Suite("Recognising text in an image", .serialized)
 struct ImageTextRecognitionTests {
 
     @Test("Vision reads the words drawn into an image")
@@ -87,6 +87,40 @@ struct ImageTextRecognitionTests {
     func tinyImagesAreSkipped() async throws {
         let data = try ImageFixture.png(lines: ["HI"], width: 100, lineHeight: 40)
         #expect(try await ImageTextCounter.words(inImageData: data) == 0)
+    }
+
+    /// The extractor's page fetch has its own tests. This is the image fetch,
+    /// which has its own limit (#137). The picture is whole, so only the limit
+    /// can turn its words into none.
+    // THREAT-MODEL I16
+    @Test("An image past the limit is refused, and one under it is read")
+    func oversizedImagesAreRefused() async throws {
+        defer { StubURLProtocol.reset() }
+        let picture = try ImageFixture.png(lines: ["THE LICH INSPECTS THE LATEST PIT", "WATCH YOUR STEP"])
+        let padding = Data(count: ImageTextCounter.maximumBytes)
+        StubURLProtocol.install { request in
+            .ok(request.path == "/big.png" ? picture + padding : picture)
+        }
+        let counter = ImageTextCounter(session: StubURLProtocol.makeSession())
+        // Numeric, so nothing is looked up.
+        let host = URL(string: "https://93.184.216.34")!
+
+        #expect(await counter.wordCount(in: [host.appending(path: "ok.png")]) == 9)
+        #expect(await counter.wordCount(in: [host.appending(path: "big.png")]) == 0)
+    }
+
+    // THREAT-MODEL I14, I15
+    @Test("An image at a private address is never requested, redirected there or not")
+    func privateImagesAreRefused() async throws {
+        defer { StubURLProtocol.reset() }
+        StubURLProtocol.install { _ in .redirect(to: URL(string: "https://10.0.0.5/b.png")!) }
+        let counter = ImageTextCounter(session: StubURLProtocol.makeSession())
+
+        _ = await counter.wordCount(in: [URL(string: "https://10.0.0.5/a.png")!])
+        #expect(StubURLProtocol.requests.isEmpty)
+
+        _ = await counter.wordCount(in: [URL(string: "https://93.184.216.34/a.png")!])
+        #expect(StubURLProtocol.requests.map { $0.url.host() } == ["93.184.216.34"])
     }
 
     @Test("Bytes that aren't an image count nothing")

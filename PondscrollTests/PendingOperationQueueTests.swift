@@ -98,6 +98,7 @@ struct PendingOperationQueueTests {
         #expect(operation.streamID == StreamID.readingList.rawValue)
     }
 
+    // THREAT-MODEL I24
     @Test("A future crawl time can't push the mark-all cutoff past now")
     func markAllCutoffIsBoundedAtNow() async throws {
         let store = try makeTestStore()

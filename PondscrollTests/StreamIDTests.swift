@@ -80,6 +80,7 @@ struct StreamIDTests {
         #expect(ItemIdentifier.canonical("1785885508354392") == long)
     }
 
+    // THREAT-MODEL I25
     @Test("An off-spelled long id is re-canonicalised, not trusted")
     func canonicalRepairsLongFormSpelling() {
         let canonical = "tag:google.com,2005:reader/item/00065840df55c158"
