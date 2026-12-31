@@ -126,7 +126,8 @@ Two simulators up at once have overheated it and crashed unrelated system proces
 - App Store screenshots and the review-account reset go through
   `scripts/store-screenshots.sh`. Run `reset` before every submission. Releases are
   archived and uploaded from the terminal with `xcodebuild archive` and
-  `-exportArchive`. The last release's section in `progress.md` has the exact steps.
+  `-exportArchive`, then the archived commit is tagged. `docs/notes/07-releasing.md` has
+  the exact steps.
 
 ### Xcode-provided skills and MCP tools
 

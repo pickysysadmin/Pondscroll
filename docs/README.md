@@ -25,6 +25,7 @@ to the app target — so design artifacts live here at the repo root instead.
 | `04-tipJar.md` | The tip jar (#64): design, StoreKit constraints and the switch-on checklist |
 | `05-working-rules.md` | The practices brought back from Pondping and Pondcast (#130): settled decisions, standing approval to commit and push, what the GitHub mirror makes public, and one note per topic (#132) |
 | `06-tests-before-a-commit.md` | `scripts/run-tests.sh changed` and `scripts/ui-tests-for.sh` (#131): what they pick and why, and when the full sweep runs |
+| `07-releasing.md` | The release steps, from version bump to tag, and the tags of past releases (#133) |
 | `progress.md` | **Closed.** What was built, fixed, decided and ruled out up to 2026-12-31, newest last. Still worth searching before changing anything it covers |
 
 ### `docs/references/`
